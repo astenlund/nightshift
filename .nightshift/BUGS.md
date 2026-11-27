@@ -566,14 +566,6 @@ Decide whether such a record gets an administrative route, such as a close that 
 
 **Requires:** none.
 
-### A minor finding re-validated after its repair loses its repair marker
-
-Noticed by the controller on 2026-11-27 while tracing `validate` and the gate's repair check in `internal/runtime/lifecycle.js` during delivery `a92716e9`, which built candidate 3.3.45; no reviewer raised it and it has not been reproduced. The user chose to track it at that run's triage. `validate` clears a finding's `repaired` flag and `repairRevision`. Under the earlier rule a repaired finding also carried pending closure, which survives re-validation, so a resumed closure still followed. On records created by 3.3.45 a repaired minor finding carries no pending closure, so when a dialogue turn re-validates it after its repair and the controller then disposes it skip or refuted, the gate's check that an assessment of the kind postdates the repair no longer sees the repair. Where the repair touched only documentation paths, which a code assessment ignores for currency, an assessment from before the repair can then pass the gate. The task's `lastRepair` still records the batch.
-
-A likely fix keys "repaired after the latest assessment of its kind" on a per-record repair record that re-validation does not clear, rather than on finding state. Runtime changes ship with a version increase. Tracking does not authorize implementation.
-
-**Requires:** none.
-
 ### The review-model test of a moved checkout fails intermittently with EPERM
 
 Observed twice on 2026-11-27 during delivery `a92716e9` and tracked by the user's decision at its triage. In the recorded Runtime tests check, `tests/runtime-review-model.test.js` "a moved checkout with a completed setup but no review-model lock can establish one at its original path" threw `EPERM` renaming its fixture directory under `.tmp/review-model-tests` to a `-before-review-model` sibling; each immediate rerun passed every test. The change under delivery touched neither that test nor the setup code it exercises. The cause, perhaps another process briefly holding a handle in the fixture directory on Windows, is unconfirmed.
