@@ -225,6 +225,67 @@ test('a repaired minor finding owes no closure, and only a fresh assessment afte
   assert.deepEqual({ next: f.brief().review.next, gate: gate() }, { next: null, gate: true });
 });
 
+// The skeptic that validated a finding gives a new verdict in a dialogue turn, which returns the finding to disposition, and the
+// controller then settles it without an edit.
+async function revalidateAndSettle(f, skeptic, id, disposition) {
+  const outcome = disposition === 'refuted' ? 'refuted' : 'confirmed';
+  const turn = await f.dispatch({ kind: 'skeptic', resume: skeptic.receipt.requestId, dialogue: { findingIds: [id], message: 'Is the finding still worth a repair?' } }, { findings: [verdict(id, outcome)] });
+  await f.act({ action: 'validate', receipt: f.receipt(turn), findingId: id });
+  await f.act({ action: 'dispose', findingId: id, disposition, reason: 'Settled after the dialogue', ...(outcome === 'confirmed' ? { obligation: { classification: 'optional', basis: 'The accepted outcome' } } : {}) });
+}
+
+for (const disposition of ['skip', 'refuted']) {
+  test(`a repaired minor finding that is re-validated and then disposed ${disposition} still needs a fresh assessment after its repair`, async t => {
+    // Arrange
+    const f = fixture(t);
+    await f.check();
+    const { skeptic, findings } = await raise(f, ['wording'], { wording: 'minor' });
+    await repairInDocumentation(f, [findings[0].id], '# Project, reworded\r\n');
+    const gate = () => reviewGate(f.root, f.task(), f.store.read());
+    const afterRepair = gate();
+
+    // Act
+    await revalidateAndSettle(f, skeptic, findings[0].id, disposition);
+    const settled = f.task().findings.find(item => item.id === findings[0].id);
+    const afterSettlement = { next: f.brief().review.next, freshDue: f.brief().review.freshDue, gate: gate() };
+    const fresh = await f.dispatch({ kind: 'code', candidates: [LEAD] });
+    await f.act({ action: 'review', receipt: f.receipt(fresh) });
+
+    // Assert
+    assert.equal(afterRepair, false);
+    assert.equal(settled.disposition, disposition);
+    // The lead assessment stays current through the documentation-path repair, so only the repair withholds the gate, and neither a
+    // new verdict nor a new disposition makes the assessment from before the repair one that saw it.
+    assert.deepEqual(afterSettlement, { next: 'fresh-assessment', freshDue: ['code'], gate: false });
+    assert.deepEqual({ next: f.brief().review.next, gate: gate() }, { next: null, gate: true });
+  });
+}
+
+test('a preserving relevance decision cannot stand in for the fresh assessment that a re-validated minor repair needs', async t => {
+  // Arrange
+  const f = fixture(t);
+  await f.check();
+  const { lead, skeptic, findings } = await raise(f, ['wording'], { wording: 'minor' });
+  await disposeImplement(f, findings[0].id);
+  // The repair edits an input of the code assessment, so that assessment is stale until its reviewer decides that it still applies.
+  writeNestedDoc(f, 'Repaired description');
+  await f.act({ action: 'repair', findingIds: [findings[0].id] });
+  await revalidateAndSettle(f, skeptic, findings[0].id, 'skip');
+  const gate = () => reviewGate(f.root, f.task(), f.store.read());
+
+  // Act
+  const relevance = await f.dispatch({ kind: 'code', resume: lead.receipt.requestId, relevance: { requestId: lead.receipt.requestId, taskIds: ['task'] } });
+  await f.act({ action: 'review', receipt: f.receipt(relevance) });
+  const afterDecision = { freshDue: f.brief().review.freshDue, gate: gate() };
+  const fresh = await f.dispatch({ kind: 'code', candidates: [LEAD] });
+  await f.act({ action: 'review', receipt: f.receipt(fresh) });
+
+  // Assert
+  assert.equal(relevance.receipt.applicability[0].outcome, 'preserve');
+  assert.deepEqual(afterDecision, { freshDue: ['code'], gate: false });
+  assert.equal(gate(), true);
+});
+
 test('a mixed batch resumes only the lineage that raised its important finding, and its minor finding owes no closure', async t => {
   // Arrange
   const f = fixture(t);
@@ -1622,6 +1683,97 @@ test('a repaired minor closing finding is carried across a replaced closing reco
 
   // Assert
   assert.deepEqual({ carried: Boolean(carried?.repaired), route, beforeFresh, afterFresh }, { carried: true, route: { next: 'fresh-assessment', resumeTargets: [], freshDue: ['docs'] }, beforeFresh: 'closing-review-unresolved', afterFresh: 'complete' });
+});
+
+// Gives a repaired finding a new skeptic verdict, which returns it to disposition, and settles it without a further edit.
+function revalidateWithoutEdit(f, taskId, repaired, file, disposition) {
+  const outcome = disposition === 'refuted' ? 'refuted' : 'confirmed';
+  f.act({ action: 'validate', taskId, findingId: repaired.id, validation: { session: `${taskId}-second-skeptic`, attributionVerified: true, verdict: outcome, evidence: 'Judged again after the repair', repairProposal: outcome === 'confirmed' ? 'Reword the sentence' : '', snapshot: snapshot(f.root, [file]) } });
+  f.act({ action: 'dispose', taskId, findingId: repaired.id, disposition, reason: 'Settled without a further edit', ...(outcome === 'confirmed' ? { obligation: { classification: 'optional', basis: 'Clarity' } } : {}) });
+}
+
+test('a re-validated minor repair of a spec task is still routed to a fresh whole-spec assessment', t => {
+  // Arrange
+  const f = lifecycleFixture(t, [{ id: 'spec', title: 'Spec', kind: 'spec', agreement: { source: 'User', outcome: 'Accepted behavior', spec: 'spec.md' } }]);
+  f.review('spec', f.assessment('spec', ['spec'], { findings: [finding('wording', 'minor')] }));
+  const repaired = repairLatestFinding(f, 'spec', 'spec.md', '# Spec\n\nReworded.\n');
+
+  // Act
+  revalidateWithoutEdit(f, 'spec', repaired, 'spec.md', 'refuted');
+  const route = routing(obligationBrief(f.store.read()).next.find(item => item.id === 'spec').review);
+  f.review('spec', f.assessment('spec', ['spec']));
+
+  // Assert
+  assert.deepEqual(route, { next: 'fresh-assessment', resumeTargets: [], freshDue: ['spec'] });
+  assert.equal(reviewGate(f.root, f.task('spec'), f.store.read()), true);
+});
+
+test('a re-validated minor docs repair still needs a fresh docs review before its task leaves review', t => {
+  // Arrange
+  const f = lifecycleFixture(t, [{ id: 'code', title: 'Code', agreement: { source: 'User', outcome: 'Accepted behavior' } }]);
+  f.check('code');
+  f.review('code', f.assessment('code', ['code']));
+  f.act({ action: 'advance', taskId: 'code' });
+  f.review('code', f.assessment('docs', ['code'], { findings: [finding('wording', 'minor')] }));
+  // The repair needs no edit, so both assessments stay current and only the recorded repair can withhold the docs gate.
+  const repaired = repairLatestFinding(f, 'code', 'src.js', 'module.exports = 1;\n');
+  const attempt = request => { try { f.act(request); return f.task('code').stage; } catch (error) { return error.code; } };
+
+  // Act
+  revalidateWithoutEdit(f, 'code', repaired, 'src.js', 'skip');
+  const beforeFresh = attempt({ action: 'advance', taskId: 'code' });
+  f.review('code', f.assessment('docs', ['code']));
+  const afterFresh = [attempt({ action: 'advance', taskId: 'code' }), attempt({ action: 'advance', taskId: 'code', evidence: 'Documented' })];
+
+  // Assert
+  assert.deepEqual({ beforeFresh, afterFresh }, { beforeFresh: 'docs-review-required', afterFresh: ['documentation', 'complete'] });
+});
+
+// A completed code task and a closing record whose review raised a minor finding, which was then repaired without an edit, so that the
+// closing review stays current and only the recorded repair can withhold completion; then a new verdict and a skip disposition.
+function revalidatedClosingRepair(t) {
+  const f = lifecycleFixture(t, [{ id: 'code', title: 'Code', agreement: { source: 'User', outcome: 'Accepted behavior' } }]);
+  f.check('code');
+  f.review('code', f.assessment('code', ['code']));
+  f.act({ action: 'advance', taskId: 'code' });
+  f.review('code', f.assessment('docs', ['code']));
+  f.act({ action: 'advance', taskId: 'code' });
+  f.act({ action: 'advance', taskId: 'code', evidence: 'Documented' });
+  f.act({ action: 'retrospective', evidence: 'Retrospective recorded' });
+  f.act({ action: 'triage', evidence: 'Follow-ups triaged' });
+  f.write('.nightshift/BUGS.md', '# Bugs\n\nTracked follow-up.\n');
+  f.review(CLOSING_TARGET, f.assessment('docs', ['code'], { findings: [finding('wording', 'minor')] }));
+  const repaired = repairLatestFinding(f, CLOSING_TARGET, '.nightshift/BUGS.md', '# Bugs\n\nTracked follow-up.\n');
+  revalidateWithoutEdit(f, CLOSING_TARGET, repaired, '.nightshift/BUGS.md', 'skip');
+  const attempt = () => { try { return f.act({ action: 'complete' }).status; } catch (error) { return error.code; } };
+  return { f, repaired, attempt };
+}
+
+test('a re-validated minor repair of the closing record still holds completion until a fresh closing review', t => {
+  // Arrange
+  const { f, attempt } = revalidatedClosingRepair(t);
+
+  // Act
+  const route = routing(obligationBrief(f.store.read()).closing.docsReview.review);
+  const beforeFresh = attempt();
+  f.review(CLOSING_TARGET, f.assessment('docs', ['code']));
+  const afterFresh = attempt();
+
+  // Assert
+  assert.deepEqual({ route, beforeFresh, afterFresh }, { route: { next: 'fresh-assessment', resumeTargets: [], freshDue: ['docs'] }, beforeFresh: 'closing-review-unresolved', afterFresh: 'complete' });
+});
+
+test('a re-validated minor closing repair is carried across a replaced closing record and still holds completion', t => {
+  // Arrange
+  const { f, repaired, attempt } = revalidatedClosingRepair(t);
+
+  // Act
+  f.act({ action: 'triage', evidence: 'Triage recorded again' });
+  const carried = f.store.read().closing.docs.findings.some(item => item.id === repaired.id);
+  const beforeFresh = attempt();
+
+  // Assert
+  assert.deepEqual({ carried, beforeFresh }, { carried: true, beforeFresh: 'closing-review-unresolved' });
 });
 
 test('a closing review assessed before a minor closing repair and imported after it does not stop the carry across a replaced closing record', t => {

@@ -161,9 +161,17 @@ function assessedFrom(state, review) {
   return state?.minorClosureAtFreshGate ? assessedRevision(state, review) : review.revision;
 }
 
+// Whether a repair of the finding is recorded. `repair` sets the marker and the repair's revision. A new verdict clears the marker, so
+// that an implement disposition awaits its edit again, and keeps the revision: the repair is still in the change, and an assessment from
+// before it has not seen it, whatever the finding's later verdict or disposition. A finding that an earlier release re-validated has
+// neither, and a finding whose marker stands without a revision keeps the reading it had.
+function repairRecorded(finding) {
+  return finding.repaired === true || finding.repairRevision !== undefined;
+}
+
 // Whether a finding was repaired at or after the revision from which the assessment could have seen the repair.
 function repairedAfter(state, finding, review) {
-  return finding.repaired === true && finding.repairRevision >= assessedFrom(state, review);
+  return repairRecorded(finding) && finding.repairRevision >= assessedFrom(state, review);
 }
 
 // Whether repairing a finding sets its pending closure. On a record created with the fresh-gate rule only a critical or important
@@ -413,7 +421,7 @@ function carriedFindings(state) {
 // which has no review that saw it. Once a complete review could have seen the repair, the record's own gate, which accepts only a fresh
 // latest review, and the triage baseline's coverage decide the rest, as for a finding whose closure was recorded.
 function awaitsClosingReview(state, finding, reviews) {
-  return finding.repaired === true && !reviews.some(review => !repairedAfter(state, finding, review));
+  return repairRecorded(finding) && !reviews.some(review => !repairedAfter(state, finding, review));
 }
 
 function completeClosingReviews(record) {
@@ -739,7 +747,7 @@ function latestByKind(owner, state) {
 }
 
 // A task's latest repair batch: its revision and the kinds of the findings it repaired. Each repair records it on its target, so
-// neither re-validation, which clears a finding's repair state, nor closure, which ends its pending closure, erases it; a task
+// neither re-validation, which clears a finding's repaired marker, nor closure, which ends its pending closure, erases it; a task
 // repaired by an earlier release falls back to its findings' repair state.
 function latestRepair(task) {
   if (task.lastRepair) return task.lastRepair;
@@ -784,9 +792,9 @@ function reviewProgress(root, state, target, options = {}) {
   const findings = target.findings;
   const latest = latestByKind(target, state);
   // A finding repaired with no closure pending, such as a repaired minor finding, is settled only by a fresh assessment of its kind later
-  // than its repair, as the gates demand; a record with no assessment of that kind, such as a replaced closing record carrying it, has
-  // none that saw the repair.
-  const awaiting = findings.filter(finding => finding.repaired && !finding.pendingClosure);
+  // than its repair, as the gates demand, also after a new verdict or disposition; a record with no assessment of that kind, such as a
+  // replaced closing record carrying it, has none that saw the repair.
+  const awaiting = findings.filter(finding => repairRecorded(finding) && !finding.pendingClosure);
   const kinds = [...new Set([...latest.keys(), ...awaiting.map(finding => findingKind(finding, target))])];
   const assessments = target.reviews.filter(review => !review.relevance);
   // Only a complete fresh assessment of the kind that examined its inputs after the repair has seen it; an incomplete or continued one,
@@ -1147,14 +1155,14 @@ function transition(state, request, integration = null) {
       const commitmentBinding = validation.commitmentBinding === undefined ? commitmentBindingFor(commitmentsFor(state.tasks)) : validation.commitmentBinding;
       requireCondition(evidenceCommitmentsCurrent(state, task, { ...validation, commitmentBinding }), 'stale-validation', 'Skeptic evidence must match current accepted commitments');
       requireCondition(validation.verdict !== 'confirmed' || typeof validation.repairProposal === 'string' && validation.repairProposal.trim(), 'missing-repair-proposal', 'A confirmed verdict carries the approach a repair would take');
-      // A new verdict replaces the proposal with it and returns the finding to disposition; a pending closure is kept, because the
-      // repair it waits on is still in the change.
+      // A new verdict replaces the proposal with it and returns the finding to disposition. A pending closure and the revision of a
+      // recorded repair are kept, because that repair is still in the change: the closure still waits on it, and the gate of the
+      // finding's kind still needs an assessment that could have seen it.
       if (validation.dialogue) finding.dialogue = [...(finding.dialogue ?? []), { requestId: validation.requestId, session: validation.session, role: 'skeptic', commitmentBinding, message: validation.dialogue, verdict: validation.verdict, evidence: validation.evidence, revision: state.revision + 1 }];
       finding.validation = { ...validation, commitmentBinding };
       if (task.kind === 'closing') finding.validation.progressBinding = structuredClone(finding.progressBinding);
       finding.disposition = null;
       finding.repaired = false;
-      delete finding.repairRevision;
       break;
     }
     case 'dialogue': {
