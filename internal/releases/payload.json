@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 199015,
-      "sha256": "8919396822546b8511fef49a2f89a8d92b93f38e29dbd7739dbb0dbeca37607a"
+      "bytes": 199818,
+      "sha256": "638c9e76c00e2543d7edc465546282e030ed40a44a847a366ff57ea8a137339a"
     },
     {
       "path": "internal/runtime/actions.js",
@@ -335,8 +335,8 @@
     },
     {
       "path": "internal/runtime/lifecycle.js",
-      "bytes": 125279,
-      "sha256": "34d734e47262ee7a375b538a8259da48e845660762512cb6836f0c500fe12932"
+      "bytes": 128009,
+      "sha256": "dc204884d3bc39ad6ae3b0193b114b6dffc39f4726b8b32520ce9090c1f00f0c"
     },
     {
       "path": "internal/runtime/limits.js",
