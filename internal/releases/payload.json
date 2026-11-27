@@ -1,17 +1,17 @@
 {
   "schema": 1,
   "name": "nightshift",
-  "version": "3.3.45",
+  "version": "3.3.46",
   "files": [
     {
       "path": ".claude-plugin/plugin.json",
       "bytes": 641,
-      "sha256": "ffe303859d28d18689fa59ec470e2e007092b6958bd867539b6d356965b6e419"
+      "sha256": "158cd913493d16cff93ceddd72c8fb574e180d58e872f379688c1b2085e782bc"
     },
     {
       "path": ".codex-plugin/plugin.json",
       "bytes": 1161,
-      "sha256": "6f88b5b1187e3c1970acab456f1b91305e2784a647df4fd18b79674af78e6487"
+      "sha256": "83ed2b755554c2d88bb3efdf57964dca8ea4112164c49bdc8934d07028f9409c"
     },
     {
       "path": "LICENSE",
@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 198438,
-      "sha256": "d9133d381d8da0495a3b8a37481d009434e39fd763aaa566dc31de98fb26489b"
+      "bytes": 199015,
+      "sha256": "8919396822546b8511fef49a2f89a8d92b93f38e29dbd7739dbb0dbeca37607a"
     },
     {
       "path": "internal/runtime/actions.js",
@@ -290,8 +290,8 @@
     },
     {
       "path": "internal/runtime/hook.js",
-      "bytes": 7919,
-      "sha256": "a93a79411883ebe6e278678f817bce564206ff2595ed774816ab30a29e454165"
+      "bytes": 8706,
+      "sha256": "65708083488d1dad6bb45c12133cbd4a18aa244edc749f1294f5bb31e42eacc8"
     },
     {
       "path": "internal/runtime/hosts.js",
@@ -590,8 +590,8 @@
     },
     {
       "path": "internal/workflow.md",
-      "bytes": 45821,
-      "sha256": "a25f644f62ad1f7b9e577d05d24e63935b750a2cc7074495353ff305c14abddc"
+      "bytes": 46386,
+      "sha256": "4bdf820975bdde99ba19faf234a60e800743cca3fd5789315336e9de003ffaa8"
     },
     {
       "path": "skills/exploring/SKILL.md",
@@ -600,8 +600,8 @@
     },
     {
       "path": "skills/handover/SKILL.md",
-      "bytes": 12436,
-      "sha256": "88addc918ffd22be49ddb7936eab77a400ed4d93274e578e59b48e77e4ab34b6"
+      "bytes": 12754,
+      "sha256": "3d03206a83749400fac23d23b7ba1c4e3eedfbfc836e5f9f6b4207bf06183c72"
     },
     {
       "path": "skills/init-backlog/SKILL.md",
