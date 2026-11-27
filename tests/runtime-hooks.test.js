@@ -152,3 +152,111 @@ test('unattended Stop permits a pause on user decisions and keeps resisting ever
   staffed.update({ action: 'worker-finished', workerId: 'lead', status: 'complete', evidence: 'Reviewer process exited 0' });
   assert.equal(staffed.stop().decision, undefined);
 });
+
+// A handed-over run in a repository of its own, where a docs task completes on a mechanical exemption, so the run reaches its closing
+// stages with that task complete. Each name in extraTasks adds a code task, which a case blocks before closing.
+function closingRun(t, extraTasks = []) {
+  const parent = path.resolve(__dirname, '../.tmp/hook-tests');
+  fs.mkdirSync(parent, { recursive: true });
+  const root = fs.mkdtempSync(path.join(parent, 'triage-'));
+  const initialized = spawnSync('git', ['init', '--quiet'], { cwd: root, windowsHide: true, encoding: 'utf8' });
+  assert.equal(initialized.status, 0, initialized.stderr);
+  fs.writeFileSync(path.join(root, 'notes.md'), '# Maintained notes\n');
+  const store = new RunStore(root, { create: true });
+  t.after(() => { store.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  const actor = { host: 'claude', session: 'owner' };
+  const agreement = { source: 'User', outcome: 'Reconciled documentation' };
+  store.create({ mechanism: fixtureContinuation(), objective: 'Deliver accepted maintenance', authority: 'User handover', controller: actor, tasks: [{ id: 'docs', title: 'Maintenance', kind: 'docs', agreement }, ...extraTasks.map(id => ({ id, title: id, agreement }))] });
+  const update = request => store.update(actor, store.read().revision, request.action, state => transition(state, request));
+  update({ action: 'continuation', mechanism: { verified: true, kind: 'goal', evidence: 'Actual recovery observed in fixture' } });
+  update({ action: 'advance', taskId: 'docs', evidence: 'Documentation matches delivered behavior', docsExemption: 'Fixture maintenance changes no documentation by judgment' });
+  return {
+    store, update,
+    block: (taskId, kind) => update({ action: 'block', taskId, blocker: { kind, reason: 'Fixture blocker', recoveryAttempted: 'Checked prior agreement' } }),
+    followup: id => update({ action: 'followup', item: { id, context: 'Optional cleanup', recommendation: 'Track' } }),
+    resolve: id => update({ action: 'resolve-followup', followupId: id, decision: 'track', authority: 'User replied: track it' }),
+    retrospective: () => update({ action: 'retrospective', evidence: 'Considered' }),
+    // Recording the morning report after the retrospective brings the run to the triage stage.
+    report: () => update({ action: 'report', path: writeReport(root) }),
+    stop: () => handleHook({ cwd: root, session_id: actor.session, hook_event_name: 'Stop' }),
+  };
+}
+
+// The Stop result that lets the turn end to wait for the user's triage of the named follow-ups.
+function assertTriageWait(result, followups) {
+  assert.equal(result.decision, undefined, 'the wait draws no reminder');
+  assert.equal(result.continue, undefined, 'the wait is not reported as a continuation failure');
+  assert.ok(result.systemMessage.includes(`waiting on the user's triage decisions for ${followups}.`), result.systemMessage);
+  assert.ok(result.systemMessage.includes(REPORT_PATH), result.systemMessage);
+  assert.match(result.systemMessage, /completion is not established/);
+}
+
+test('Stop waits on the user while follow-ups await triage, before and after the report is delivered', t => {
+  const run = closingRun(t);
+  run.followup('decision');
+  run.retrospective();
+  // Until the report is recorded, the closing work is the controller's, so the turn is resumed.
+  assert.equal(run.stop().decision, 'block');
+  run.report();
+  const recorded = run.store.read();
+  // More turns than the reminder allowance holds: a wait spends no reminder, so it never ends in the no-progress stop.
+  for (let turn = 1; turn <= 4; turn++) assertTriageWait(run.stop(), 'decision');
+  assert.equal(run.store.read().revision, recorded.revision);
+  assert.deepEqual(run.store.read().stopRecovery, recorded.stopRecovery);
+
+  run.update({ action: 'report-delivered', authority: 'User replied: I will triage these later' });
+  const delivered = run.store.read().revision;
+  assertTriageWait(run.stop(), 'decision');
+  assert.equal(run.store.read().revision, delivered);
+});
+
+test('the triage wait names each pending follow-up and ends when the last one is resolved', t => {
+  const run = closingRun(t);
+  run.followup('first');
+  run.followup('second');
+  run.retrospective();
+  run.report();
+  assertTriageWait(run.stop(), 'first, second');
+  run.resolve('first');
+  assertTriageWait(run.stop(), 'second');
+  run.resolve('second');
+  // With every follow-up decided, recording triage and completing the run are the controller's work again.
+  assert.equal(run.stop().decision, 'block');
+});
+
+test('the triage wait holds only while nothing is left for the controller to do', t => {
+  const settled = closingRun(t);
+  settled.retrospective();
+  settled.report();
+  assert.equal(settled.stop().decision, 'block');
+
+  const capability = closingRun(t, ['work']);
+  capability.followup('decision');
+  capability.block('work', 'capability');
+  capability.retrospective();
+  capability.report();
+  assert.equal(capability.stop().decision, 'block');
+
+  const staffed = closingRun(t);
+  staffed.followup('decision');
+  staffed.retrospective();
+  staffed.report();
+  staffed.update({ action: 'worker', worker: { id: 'lead', session: 'lead-session', assignment: 'Closing review', role: 'reviewer', writes: [] } });
+  assert.equal(staffed.stop().decision, 'block');
+  staffed.update({ action: 'worker-finished', workerId: 'lead', status: 'complete', evidence: 'Reviewer process exited 0' });
+  assertTriageWait(staffed.stop(), 'decision');
+});
+
+test('a pause on user decisions at the triage stage also names the pending follow-ups and the report', t => {
+  const run = closingRun(t, ['work']);
+  run.followup('decision');
+  run.block('work', 'user-decision');
+  run.retrospective();
+  run.report();
+  const revision = run.store.read().revision;
+  const pause = run.stop();
+  assert.match(pause.systemMessage, /paused on user decisions for work\./);
+  assertTriageWait(pause, 'decision');
+  assert.match(pause.systemMessage, /Session closing remains due/);
+  assert.equal(run.store.read().revision, revision);
+});

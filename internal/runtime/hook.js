@@ -36,11 +36,33 @@ function sessionStartContext(context) {
   return { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } };
 }
 
+// The message with which Stop lets a turn end, or null while the run has work that its controller can do, which draws a reminder. The
+// Stop handler and the store's recheck inside the reminder transaction both read it, so the two cannot disagree.
+function yieldMessage(brief) {
+  const quiet = brief.next.length === 0 && brief.workers.length === 0;
+  const idle = quiet && !brief.finalReconciliationPending;
+  const closingDue = brief.closing.ready && brief.closing.stage !== 'complete';
+  const userBlockersOnly = brief.blockers.every(entry => entry.blocker.kind === 'user-decision');
+  // A conversational pause: the only way forward is an answer from the user, so ask instead of closing first.
+  const decisions = idle && userBlockersOnly && brief.blockers.length > 0;
+  // The morning report ends on its triage question, so follow-ups that await the user's disposition are a wait on the user as well,
+  // whether or not the reply that records delivery has arrived. With none left, the remaining closing work is the controller's again.
+  const triage = quiet && userBlockersOnly && brief.closing.stage === 'triage' && brief.followups.length > 0;
+  if (decisions || triage) {
+    return [
+      ...(decisions ? [`Nightshift is paused on user decisions for ${brief.blockers.map(entry => entry.id).join(', ')}.`] : []),
+      ...(triage ? [`Nightshift is waiting on the user's triage decisions for ${brief.followups.map(item => item.id).join(', ')}. Its morning report was recorded at ${brief.report.path}.`] : []),
+      'Progress is preserved; completion is not established.',
+      ...(decisions && closingDue ? ['Session closing remains due when the run resumes or ends.'] : []),
+    ].join(' ');
+  }
+  if (idle && !closingDue) return 'Nightshift has unfinished blocked work. Progress and unanswered decisions are preserved; completion is not established.';
+  return null;
+}
+
 function reminderEligible(state, root) {
   if (state.status !== 'running' || !state.handover || exhaustedLimit(state)) return false;
-  const brief = obligationBrief(state, root, { verifyFreshness: false });
-  const idle = brief.next.length === 0 && brief.workers.length === 0 && !brief.finalReconciliationPending;
-  return !idle || brief.closing.ready && brief.closing.stage !== 'complete' && !(brief.blockers.length > 0 && brief.blockers.every(entry => entry.blocker.kind === 'user-decision'));
+  return yieldMessage(obligationBrief(state, root, { verifyFreshness: false })) === null;
 }
 
 function handleHook(input) {
@@ -78,14 +100,8 @@ function handleHook(input) {
     if (input.hook_event_name === 'Stop') {
       const protectedRun = Boolean(state.handover);
       if (!protectedRun) return {};
-      const idle = brief.next.length === 0 && brief.workers.length === 0 && !brief.finalReconciliationPending;
-      const closingDue = brief.closing.ready && brief.closing.stage !== 'complete';
-      const awaitingUser = brief.blockers.length > 0 && brief.blockers.every(entry => entry.blocker.kind === 'user-decision');
-      if (idle && awaitingUser) {
-        // A conversational pause: the only way forward is an answer from the user, so ask instead of closing first.
-        return { systemMessage: `Nightshift is paused on user decisions for ${brief.blockers.map(entry => entry.id).join(', ')}. Progress is preserved; completion is not established.${closingDue ? ' Session closing remains due when the run resumes or ends.' : ''}` };
-      }
-      if (idle && !closingDue) return { systemMessage: 'Nightshift has unfinished blocked work. Progress and unanswered decisions are preserved; completion is not established.' };
+      const message = yieldMessage(brief);
+      if (message !== null) return { systemMessage: message };
       const result = store.remind(state.controller, state.revision, current => reminderEligible(current, root));
       if (!result.issued) {
         if (result.reason === 'ineligible') return {};
