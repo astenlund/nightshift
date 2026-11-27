@@ -31,24 +31,6 @@ A missing `Requires:` line is a structural error. `/nightshift:ready` parses the
 
 ## Current
 
-### Stop hook keeps reminding while follow-up triage waits on the user
-
-Split on 2026-11-24, by the user's decision, from the carried fix of [Keep a handed-over run open for triage after delivery](features/handover-open-for-triage.md#carried-fixes), a feature the user made wait for the store cut on 2026-11-23; that fix's other part, a task blocked only through a dependency on a task blocked on a user decision, stays carried there. At the closing triage stage, with follow-ups awaiting the user's disposition and no tasks, workers or blockers, a turn that ends on a question to the user draws Stop-hook reminders, up to three, and then the stop "Nightshift continuation made no recorded progress after three reminders. Work remains incomplete. Reconcile the saved state and continuation failure before resumption." In `internal/runtime/hook.js`, `reminderEligible` stands down only when the run is idle, and idle requires `finalReconciliationPending` to be false, while `internal/runtime/lifecycle.js` sets that flag for every running delivery with no active task, so a run in its closing stage never counts as idle; the hook's existing pause for user decisions needs at least one blocker, and triage has none (read in the current source on 2026-11-24).
-
-Treat a turn that ends at the triage stage with at least one follow-up still awaiting the user's disposition as waiting on the user: say so, as the hook does for user-decision blockers, and issue no reminder; once every follow-up is disposed, the controller's remaining closing work draws reminders as today. Unchecked: whether the brief the hook reads exposes how many follow-ups await a disposition, and whether the stop message's wording about a continuation failure should change for the turns that still reach it. It changes hook behavior, so it ships with a version increase and hook tests; tracking does not authorize implementation.
-
-Evidence, moved from the carried line with its dates and cut to one line per occurrence by the user's pruning pass of 2026-11-27. Each occurrence was at `closing.stage: triage` with follow-ups pending and no workers or blockers:
-
-- 2026-11-07, disco-elysium-companion, run `508c0e0e`, 3.3.30, maintainer inbox report `2026-11-07-stop-hook-reminds-during-closing-triage.md`.
-- 2026-11-10, Hermes, run `48fceca4-6b9f-4316-84a3-43a214344d72`, 3.3.33, maintainer inbox report `2026-11-10-stop-hook-fires-while-triage-awaits-user-48fceca4.md`.
-- 2026-11-12, disco-elysium-companion, run `f6fa1942-23b6-4bb5-bc47-ca2b9a5ff0a4`, 3.3.34, maintainer inbox report `2026-11-12-stop-hook-reminds-during-pending-triage-f6fa1942.md`.
-- 2026-11-16, this repository, run `801754d2-c28b-4afd-8891-5ceaa9fc8410`, 3.3.38, no inbox report (recorded at that run's triage).
-- 2026-11-19, this repository, run `54249ad1-b197-4aa3-8906-4799ced63715`, bound 3.3.40, no inbox report (recorded at that run's triage).
-
-The handover skill treats the stop as the end of the wait, but the stop message still reports incomplete work and a continuation failure. In `54249ad1` the user said "these stop hooks are getting really annoying" and chose at that run's triage to record it here.
-
-**Requires:** none.
-
 ### Compaction finish refuses forever once the store is written after the swap
 
 Found on 2026-11-22 by the independent spec assessment of the post-completion closing hold amendment in delivery run `e3ad3279-9d50-4a4f-97c0-8d82790d76ba`, confirmed by a fresh skeptic and tracked by the user's decision that day. After a successful history compaction swap, the canonical store and its `.pre-compaction` backup both exist, and `finish` deletes the backup only while the canonical store is unchanged since the swap. Any later write, such as an administrative close (which 3.3.42 also offers for held complete deliveries) or a new handover, makes `finish` refuse with `compaction-verification-failed` and keep the backup, and retrying cannot clear it. Ready can offer both close and `finish` at once, and only one order works. The fix belongs to `finish`: delete the backup on positive evidence that the migrated store kept everything the backup held (every backup history row rebuilds byte-exact from the migrated store, and every row of the backup's append-only tables survives unchanged) instead of requiring equality with the swap. Evidence: the skeptic validation in that run, against `internal/runtime/history-compaction.js`.
