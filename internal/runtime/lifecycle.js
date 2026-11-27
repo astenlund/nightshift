@@ -170,12 +170,13 @@ function assessedFrom(state, review) {
   return state?.minorClosureAtFreshGate ? assessedRevision(state, review) : review.revision;
 }
 
-// Whether a repair of the finding is recorded. `repair` sets the marker and the repair's revision. A new verdict clears the marker, so
-// that an implement disposition awaits its edit again, and keeps the revision: the repair is still in the change, and an assessment from
-// before it has not seen it, whatever the finding's later verdict or disposition. A finding that an earlier release re-validated has
-// neither, and a finding whose marker stands without a revision keeps the reading it had.
+// Whether a repair of the finding is recorded. The marker stands for every settled finding with one: a new verdict clears it and keeps
+// the revision, and a disposition that settles the finding without an edit sets it again, so an earlier release, which reads only the
+// marker, judges a settled finding the same way. Until then the kept revision still records the repair, so that status and the closing
+// causes keep naming the fresh assessment it needs. The finding is unsettled in that state, so no gate depends on this. A revision
+// counts only beside a verdict: a first verdict drops one that the import of an earlier release copied from a report.
 function repairRecorded(finding) {
-  return finding.repaired === true || finding.repairRevision !== undefined;
+  return finding.repaired === true || finding.repairRevision !== undefined && Boolean(finding.validation);
 }
 
 // Whether a finding was repaired at or after the revision from which the assessment could have seen the repair.
@@ -801,8 +802,8 @@ function reviewProgress(root, state, target, options = {}) {
   const findings = target.findings;
   const latest = latestByKind(target, state);
   // A finding repaired with no closure pending, such as a repaired minor finding, is settled only by a fresh assessment of its kind later
-  // than its repair, as the gates demand, also after a new verdict or disposition; a record with no assessment of that kind, such as a
-  // replaced closing record carrying it, has none that saw the repair.
+  // than its repair, as the gates demand, also while a new verdict awaits its disposition; a record with no assessment of that kind,
+  // such as a replaced closing record carrying it, has none that saw the repair.
   const awaiting = findings.filter(finding => repairRecorded(finding) && !finding.pendingClosure);
   const kinds = [...new Set([...latest.keys(), ...awaiting.map(finding => findingKind(finding, target))])];
   const assessments = target.reviews.filter(review => !review.relevance);
@@ -1164,10 +1165,13 @@ function transition(state, request, integration = null) {
       const commitmentBinding = validation.commitmentBinding === undefined ? commitmentBindingFor(commitmentsFor(state.tasks)) : validation.commitmentBinding;
       requireCondition(evidenceCommitmentsCurrent(state, task, { ...validation, commitmentBinding }), 'stale-validation', 'Skeptic evidence must match current accepted commitments');
       requireCondition(validation.verdict !== 'confirmed' || typeof validation.repairProposal === 'string' && validation.repairProposal.trim(), 'missing-repair-proposal', 'A confirmed verdict carries the approach a repair would take');
-      // A new verdict replaces the proposal with it and returns the finding to disposition. A pending closure and the revision of a
-      // recorded repair are kept, because that repair is still in the change: the closure still waits on it, and the gate of the
-      // finding's kind still needs an assessment that could have seen it.
+      // A new verdict replaces the proposal with it and returns the finding to disposition, clearing the repaired marker so that an
+      // implement disposition awaits its edit. A pending closure and the revision of a recorded repair are kept, because that repair is
+      // still in the change: the closure still waits on it, and `dispose` sets the marker again when it settles the finding without an edit.
       if (validation.dialogue) finding.dialogue = [...(finding.dialogue ?? []), { requestId: validation.requestId, session: validation.session, role: 'skeptic', commitmentBinding, message: validation.dialogue, verdict: validation.verdict, evidence: validation.evidence, revision: state.revision + 1 }];
+      // A repair follows an implement disposition, which follows a verdict, so a revision on a finding that has no verdict yet is not a
+      // repair's: the import of an earlier release copied it from a report. The first verdict drops it, as that release did.
+      if (!finding.validation) delete finding.repairRevision;
       finding.validation = { ...validation, commitmentBinding };
       if (task.kind === 'closing') finding.validation.progressBinding = structuredClone(finding.progressBinding);
       finding.disposition = null;
@@ -1209,6 +1213,12 @@ function transition(state, request, integration = null) {
           requireCondition(request.disposition === 'skip', 'advisory-finding', 'An out-of-scope review observation is advisory and has no repair or follow-up route');
         }
       }
+      // A finding settled without an edit keeps the repair it already has. The marker that a new verdict cleared returns with the kept
+      // revision, so the gate of the finding's kind still needs an assessment that could have seen that repair, and an earlier release,
+      // which counts a repair only while the marker stands, reads the saved finding the same way. An implement disposition that replaces
+      // another disposition awaits its edit.
+      if (request.disposition !== 'implement') finding.repaired = finding.repaired === true || finding.repairRevision !== undefined;
+      else if (finding.disposition && finding.disposition !== 'implement') finding.repaired = false;
       Object.assign(finding, { obligation: request.obligation ?? null, disposition: request.disposition, reason: request.reason, route: request.route ?? null, dispositionRevision: state.revision + 1 });
       break;
     }
