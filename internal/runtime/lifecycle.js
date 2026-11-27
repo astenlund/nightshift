@@ -136,6 +136,15 @@ function findingKind(finding, owner) {
   return finding.reviewKind ?? (owner.kind === 'closing' ? 'docs' : leadKind(owner));
 }
 
+// What a lead's report claims about a finding, beside its surfaces and basis. Everything else on a saved finding is the runtime's own
+// record of it, so import takes these claims and nothing more: a host that receives the report schema as an instruction in its prompt can
+// return extra fields, and a repair revision or a pending closure among them would otherwise read as recorded state.
+const REPORTED_CLAIM = Object.freeze(['severity', 'required', 'consequence', 'evidence']);
+
+function reportedClaim(finding) {
+  return Object.fromEntries(REPORTED_CLAIM.filter(field => finding[field] !== undefined).map(field => [field, finding[field]]));
+}
+
 function settled(finding) {
   return Boolean(finding.validation) && finding.validation.verdict !== 'unverified' && Boolean(finding.disposition) && !(finding.disposition === 'implement' && !finding.repaired);
 }
@@ -1131,7 +1140,7 @@ function transition(state, request, integration = null) {
         text(finding.evidence, 'finding.evidence');
         const id = review.requestId ? `${review.requestId}:${finding.id}` : `${revision}:${finding.id}`;
         const relatedTo = task.findings.filter(existing => existing.localId === finding.id).map(existing => existing.id);
-        task.findings.push({ ...finding, ...recordedSurfaces(finding, review, kind === 'spec'), ...(closing ? { progressBinding: structuredClone(task.progressBinding) } : {}), id, localId: finding.id, relatedTo, reviewRevision: revision, reviewKind: kind, reviewer: review.session, raisedBy: { requestId: review.requestId ?? null, lineage }, validation: null, disposition: null, repaired: false });
+        task.findings.push({ ...reportedClaim(finding), ...recordedSurfaces(finding, review, kind === 'spec'), ...(closing ? { progressBinding: structuredClone(task.progressBinding) } : {}), id, localId: finding.id, relatedTo, reviewRevision: revision, reviewKind: kind, reviewer: review.session, raisedBy: { requestId: review.requestId ?? null, lineage }, validation: null, disposition: null, repaired: false });
       }
       if (!review.relevance && !historical) recordClosures(task, review, lineage, revision);
       if (closing || keepsClosing || (review.relevance || historical || superseded) && review.findings.length === 0) break;

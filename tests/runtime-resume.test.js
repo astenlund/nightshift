@@ -286,6 +286,27 @@ test('a preserving relevance decision cannot stand in for the fresh assessment t
   assert.equal(gate(), true);
 });
 
+test('repair state that a reviewer reports on a finding is not recorded, so a skipped finding owes no fresh assessment', async t => {
+  // Arrange
+  const f = fixture(t);
+  await f.check();
+  // A host that takes the report schema as an instruction in its prompt can return fields that the schema does not allow.
+  const reported = { ...finding('wording', 'minor'), repairRevision: Number.MAX_SAFE_INTEGER, pendingClosure: true };
+
+  // Act
+  const lead = await f.dispatch({ kind: 'code', candidates: [LEAD] }, { findings: [reported] });
+  await f.act({ action: 'review', receipt: f.receipt(lead) });
+  const imported = f.task().findings.at(-1);
+  const skeptic = await f.dispatch({ kind: 'skeptic', candidates: [COUNTERPART], findings: [imported] }, { findings: [verdict(imported.id)] });
+  await f.act({ action: 'validate', receipt: f.receipt(skeptic), findingId: imported.id });
+  await f.act({ action: 'dispose', findingId: imported.id, disposition: 'skip', reason: 'Not worth an edit', obligation: { classification: 'optional', basis: 'The accepted outcome' } });
+  const review = f.brief().review;
+
+  // Assert
+  assert.deepEqual({ repairRevision: imported.repairRevision, pendingClosure: imported.pendingClosure }, { repairRevision: undefined, pendingClosure: undefined });
+  assert.deepEqual({ next: review.next, freshDue: review.freshDue, gate: reviewGate(f.root, f.task(), f.store.read()) }, { next: null, freshDue: [], gate: true });
+});
+
 test('a mixed batch resumes only the lineage that raised its important finding, and its minor finding owes no closure', async t => {
   // Arrange
   const f = fixture(t);
