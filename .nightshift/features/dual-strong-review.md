@@ -7,6 +7,8 @@ metadata:
 
 # Dual strong review for critical work
 
+Superseded on 2026-11-29 by [Nightshift-hosted pair review](pair-review.md), at the user's decision. This record stays as the historical design record, and its settled answers apply only where the new record carries them over.
+
 ## Origin
 
 Raised by the user on 2026-10-03, outside any run, during a backlog session, in their words: "idea: introduce an extra strong dual-review mode for critical stuff. this would use two strong agents, preferably from different suppliers of available. the controller should wait for both reviews to come in before making fixes (skeptics can be dispatched right away)."
