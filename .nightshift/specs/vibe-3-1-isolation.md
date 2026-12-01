@@ -2,13 +2,13 @@
 
 ## Outcome and authority
 
-A GLM lead on installed Vibe 3.1.5 runs under the isolation that [the Vibe reviewer host](vibe-reviewer-host.md) promises. A Vibe installation whose effective configuration differs from the launcher's expectation is refused before the dispatch reserves time or spends any model usage. This fixes the bug "The Vibe reviewer host fails its configuration check on Vibe 3.1.5" in [BUGS.md](../BUGS.md).
+A GLM lead on installed Vibe 3.1.5 runs under the isolation that [the Vibe reviewer host](vibe-reviewer-host.md) promises. A Vibe installation whose effective configuration differs from the launcher's expectation in a way that a run without the real credential shows is refused before the dispatch reserves time or spends any model usage. A difference that appears only with the real account is still refused after the attempt. This fixes the bug "The Vibe reviewer host fails its configuration check on Vibe 3.1.5" in [BUGS.md](../BUGS.md).
 
 ## Cause, as probed on 2026-12-01
 
 Vibe 3.1.5 no longer lets an agent file set `enable_telemetry`, `enable_mcp`, `enable_connectors`, `enable_subagents`, `enable_background_processes`, `include_commit_signature`, `include_project_context`, `experimental_enable_registry_skills` or `experiments`. It ignores each of them with a warning. It also renamed `experimental_enable_model_catalog` to `enable_model_catalog`. The export of the GLM lead in dispatch `0520c6c1` records eight of the nine settings at Vibe's default, which turns those capabilities on, and records the model catalog on. Registry skills stayed off, because Vibe's default for them is off. The launcher's comparison refused the result only after the attempt had run, and that attempt spent 3,827,580 tokens over 38 model calls. With connectors on, Vibe also loads the account's Mistral connectors over the network at startup.
 
-The probes ran installed Vibe 3.1.5 in a throwaway home with the launcher's allowlisted environment and an invalid `MISTRAL_API_KEY`. Vibe stopped with `config_error` before any model call and wrote `export.json` with zero usage. They established these facts:
+The probes ran installed Vibe 3.1.5 in a throwaway home with the launcher's allowlisted environment and an invalid `MISTRAL_API_KEY`. Vibe stopped before any model call and wrote `export.json` with outcome `config_error`, error code `invalid_api_key`, zero usage and exit code 1. They established these facts:
 
 - Every one of the nine settings takes effect when the Vibe home's `config.toml` sets it, and the connector load no longer happens.
 - A `.vibe/config.toml` in the untrusted working directory is ignored, so a project cannot override the home's settings.
