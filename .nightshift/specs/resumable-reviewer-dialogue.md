@@ -2,6 +2,8 @@
 
 Governing spec for [Resumable reviewer and adversarial repair dialogue](../features/resumable-reviewer-dialogue.md). It carries that record's Settled questions and Before implementation, agreed with the user on 2026-10-01, and the user's evidence decision of the same day: a budgeted check on the installed candidate on both Claude Code and Codex.
 
+The [minor-repair closure spec](minor-repair-closure.md) of 3.3.45 amends the Outcome, Repair reasoning and closure, and Ending the loop sections below for runs created on 3.3.45 or later. `repair` sets pending closure only on repaired findings whose recorded severity is critical or important, and the reviewer that raised a repaired finding is resumed for its closure only when the finding is critical or important. A repaired minor finding owes no closure. The record's checks and the fresh assessment at the gate of its kind settle it, as that spec governs. Runs created on earlier releases keep the rule below.
+
 ## Outcome
 
 The reviewer that raised a finding verifies its repair with its own context, and the controller can extend the exchange between that reviewer and the skeptic when a finding's consequence, value or repair quality stays unclear or disputed. Continuity never replaces fresh eyes: a review gate passes only on a fresh-context reviewer's assessment, so every loop that used a continued reviewer ends with one.
