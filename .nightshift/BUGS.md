@@ -598,6 +598,14 @@ Have continuation tell a wait that the runtime cannot observe, such as an in-hos
 
 **Requires:** none.
 
+### Recording a user decision on an agreement stales evidence whose inputs did not change
+
+Recorded at the user's inbox triage of 2026-11-30 to 12-01 from the maintainer inbox reports `2026-11-20-history-decision-unblock-staled-assessments.md` and `2026-11-28-agreement-update-stales-skeptic-verdicts.md`. In disco-elysium-companion delivery `5dcd8c2a` on 3.3.41, a task's agreed outcome ended "One commit.", a fresh code review raised the ten ordinary repair commits as an important finding, and the user decided to leave them; the controller recorded that through `block` and `unblock` with an `updatedOutcome`. The new requirements revision staled the task's passing code assessment and the confirmed finding's validation, and status asked for validate-and-dispose and a new assessment, although no file had changed. The controller had started a fresh skeptic and was about to dispatch a fresh code review when the user stopped it: "launching new skeptics and reviews because of this is silly, nothing in the delivery is changed". A refuted disposition and one relevance turn, which answered `preserve`, then cleared the gate. In FeatherPod-Private delivery `11946094` on 3.3.44, the controller recorded the user's decisions on four confirmed findings in their tasks' agreements before disposing of the findings, and every `dispose` was refused `stale-validation` ("Skeptic inputs or accepted commitments changed before disposition"), which cost three new skeptics. The reporter presumes that disposing before the agreement update would have avoided the refusal, but did not try that order.
+
+Let an agreement update that changes no reviewed input, and that settles only process or findings already confirmed, leave current the verdicts and assessments it does not affect, or give such decisions a route that does not change commitments; the design is open. Runtime changes ship with a version increase. Tracking does not authorize implementation.
+
+**Requires:** none.
+
 ## History
 
 Fixed bugs are archived in [`BUGS_HISTORY.md`](BUGS_HISTORY.md), loaded on demand so the active list above stays scannable. When a bug is fixed or retired, append its entry there rather than to this file, AND walk every other `**Requires:**` line in `FEATURES.md` / `BUGS.md`: remove a fixed bug's now-satisfied reference (if it was the only one, set the line to `**Requires:** none.`) and re-decide each reference to a retired one as `## Requires lines` describes. The active `Requires:` lines describe what is *currently* blocking, so `/nightshift:ready` never has to consult the history file; the dependency graph settles as bugs are fixed.
