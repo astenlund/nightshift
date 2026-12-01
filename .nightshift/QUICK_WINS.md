@@ -711,6 +711,12 @@ Recorded at the user's inbox triage of 2026-11-30 to 12-01 from the maintainer i
 
 Reproduce the clipping, then decide whether the brief should present a concise report with the saved report's path instead of the whole report in one message. Guidance changes ship with a version increase. Tracking does not authorize implementation.
 
+### Withdraw a recorded check that a user decision made moot
+
+Recorded at the user's inbox triage of 2026-11-30 to 12-01 from the maintainer inbox report `2026-11-29-no-way-to-withdraw-a-check-after-deferral.md`. In FeatherPod-Private delivery `11946094` on 3.3.44, on task `terminal-report-lost`, the controller recorded the check `fallback-drops-superseded-attempt` to reproduce a finding, and its two new tests failed as intended. The user then deferred the finding as minor, and the controller reverted the uncommitted tests. The check stays in `staleChecks` with reason `failed`, and the reporter found no action that withdraws it; rerunning the same command would pass without running a test, because its filter now matches nothing. The reporter inferred, without confirming, that the failing check blocks `advance` or `complete`, from an earlier `verification-required` refusal on another task.
+
+First confirm whether a failing check that a user decision made moot blocks its task. Then let the controller withdraw such a check with a reason tied to the recorded decision, kept visible as withdrawn and never counted as a pass. Runtime changes ship with a version increase. Tracking does not authorize implementation.
+
 ### Apply the 2026-12-01 assessment-applicability narrowing
 
 At inbox triage on 2026-12-01 the maintainer decided that the `assessment-applicability` field evaluation no longer asks for reports of a relevance turn by a Codex reviewer, as [the evidence report](reports/assessment-applicability-20261104.md#evaluation-decision-2026-12-01) records. [The temporary evaluation index](../internal/field-evaluations.md) and the instructions it registers ship in the plugin payload, so the change waits for the next release. In that release, add a "Narrowed" line for the decision to the index entry, drop the path from its retirement evidence, change the registered instruction locations to match, update the clause after the semicolon in the runtime reference's provisional relevance sentence, as the entry directs, and regenerate the release manifest. Shipped payload changes ship with a version increase. Tracking does not authorize implementation.
