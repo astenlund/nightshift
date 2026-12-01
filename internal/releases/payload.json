@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 200473,
-      "sha256": "172366f71e397896f7c3c2856a2af554ecd03d2ee51950f8f6c59bd72be61a2e"
+      "bytes": 200517,
+      "sha256": "0cd1f3866cf0c84decb537a9ae424b18e6d36910f2ee28dcbee36aece66c94a7"
     },
     {
       "path": "internal/runtime/actions.js",
