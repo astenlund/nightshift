@@ -428,6 +428,8 @@ Reported to the maintainer inbox on 2026-10-10 from `C:/Git/disco-elysium-compan
 
 Bound the continuation text to a concise summary, such as the next actions, active workers and blockers with their questions, pointing to `status` for detail, and keep any question pending for the user visible. Related: [Bound inspect output on long runs](QUICK_WINS.md#bound-inspect-output-on-long-runs). Runtime changes ship with a version increase. Tracking does not authorize implementation.
 
+One Stop event put the continuation text into the conversation twice, recorded at the user's inbox triage of 2026-11-30 to 12-01 from the maintainer inbox reports `2026-11-28-stop-hook-continuation-delivered-twice-self-hosting.md` and `2026-11-27-mid-run-user-dialog-friction-featherpod.md`. In this repository's delivery `49f1ed35` on 3.3.45, the transcript holds the one Stop answer of 2026-11-27T18:00:14Z twice, as a user entry labelled "Stop hook feedback:" of 11,193 characters and as a `hook_blocking_error` attachment of 11,745 characters, and the requests the host then sent to the model carried both. FeatherPod-Private delivery `11946094` on 3.3.44 saw the same doubling twice while the user was answering questions mid-run. Whether Claude Code shows the output of every blocking Stop hook under both labels, which would put the doubling in the host, was not checked.
+
 **Requires:** none.
 
 ### Skeptic validation accepts inputs edited after the finding was raised
