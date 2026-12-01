@@ -703,6 +703,12 @@ Recorded at the user's inbox triage of 2026-11-30 to 12-01 from the maintainer i
 
 Have the docs prompt state that backlog indexes and READMEs are documentation for this routing, and tell each docs lead which changed paths a current code assessment already covers, so that it does not report them. Runtime changes ship with a version increase. Tracking does not authorize implementation.
 
+### Find why the morning report shows only its second half
+
+Recorded at the user's inbox triage of 2026-11-30 to 12-01 from the maintainer inbox report `2026-11-21-morning-report-first-half-not-visible.md`. In disco-elysium-companion delivery `2ae329ad` on 3.3.41, in the Claude Code terminal on Windows, the controller presented the morning report as the turn's final message, as the operating brief requires, since the brief says that a summary of the report, or a statement that it was saved, is not the report. The message was about 1,000 words in several sections and followed a long turn with many tool calls. The user reported "i only see the second half of the morning report", and after it was presented again, "this has happened more than once, file a report", adding that Nightshift might present the report differently. Three Stop-hook continuations, each answered with one line, followed the report before the user's message. Whether the clipping comes from the host's rendering of long messages or from those later turns is not established, and it was not reproduced.
+
+Reproduce the clipping, then decide whether the brief should present a concise report with the saved report's path instead of the whole report in one message. Guidance changes ship with a version increase. Tracking does not authorize implementation.
+
 ## History
 
 Implemented quick wins are archived in [`QUICK_WINS_HISTORY.md`](QUICK_WINS_HISTORY.md), consulted only on demand so the active backlog above stays scannable. When a quick win lands or is retired, append its entry there rather than to this file.
