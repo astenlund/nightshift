@@ -14,7 +14,7 @@ The probes ran installed Vibe 3.1.5 in a throwaway home with the launcher's allo
 - A `.vibe/config.toml` in the untrusted working directory is ignored, so a project cannot override the home's settings.
 - With `strict_config = true` in the home's `config.toml`, Vibe refuses a configuration that holds a setting Vibe does not use, before any model call.
 - The model entry, `system_prompt_id`, `active_model` and `enabled_tools` still take effect from the agent file without a warning.
-- After the move, the remaining differences come from Vibe's own schema changes. 3.1.5 removed `routed_default_model`, `routed_model_config`, `routed_extra_models` and `experimental_enable_model_catalog`. It changed the defaults of `default_agent` (now `"default"`, since the approval policy moved to `default_approval_policy`), `tools` (now `write_file` and `edit` with permission `always`) and `enable_system_trust_store` (now on). It added 36 keys, counting those inside the model and provider entries, that the launcher records and does not compare, among them `enable_auto_approve`, `outside_workdir`, `enabled_plugins`, `max_subagents` and `experimental_target_runtime`.
+- After the move, the remaining differences come from Vibe's own schema changes. 3.1.5 removed `routed_default_model`, `routed_model_config`, `routed_extra_models` and `experimental_enable_model_catalog`. It changed the defaults of `default_agent` (now `"default"`, since the approval policy moved to `default_approval_policy`) and `tools` (now `write_file` and `edit` with permission `always`). It also changed the default of `enable_system_trust_store` to on, as its schema states and the export of dispatch `0520c6c1` records; the probe's home configuration set that key off, so the saved probe export does not show the default. It added 36 keys, counting those inside the model and provider entries, that the launcher records and does not compare, among them `enable_auto_approve`, `outside_workdir`, `enabled_plugins`, `max_subagents` and `experimental_target_runtime`.
 
 `vibe config schema` prints 3.1.5's configuration schema without starting a session.
 
@@ -30,7 +30,7 @@ The probes ran installed Vibe 3.1.5 in a throwaway home with the launcher's allo
 
 5. **Post-run check stays.** The comparison after each attempt stays as it is. The pre-launch check cannot see a managed configuration that Mistral serves to the real account, or a change between eligibility and launch.
 
-6. **Records that state the old contract.** Every statement of the agent file's settings, the 3.0.0 floor, the 3.0.0 schema classification and the retired-field exception is updated in the same release, in the runtime reference, the Vibe reviewer host spec and the code comments. The bug entry retires to the bugs history.
+6. **Records that state the old contract.** Every current statement of the agent file's settings, the 3.0.0 floor, the 3.0.0 schema classification and the retired-field exception is updated in the same release, wherever it stands, the README's setup guidance included. Historical records, such as acceptance and evaluation reports, keep what they recorded. The bug entry retires to the bugs history.
 
 ## Boundaries
 
