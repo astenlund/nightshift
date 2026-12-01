@@ -576,6 +576,14 @@ Make the fixture move tolerate a transient `EPERM` on Windows, or move the fixtu
 
 **Requires:** none.
 
+### A resumed reviewer's still-open finding is imported as a new finding
+
+Recorded at the user's inbox triage of 2026-11-30 to 12-01 from item 2 of the maintainer inbox report `2026-11-28-late-session-review-bookkeeping-featherpod.md` and from `2026-11-27-docs-routing-finding-backlog-indexes-disco.md`. When a resumed reviewer reports that a finding it raised earlier is still open, the import records a new finding under the resume's request id beside the original, for example `af730007...:batch-contribution-acceptance` beside `fa6e404f...:batch-contribution-acceptance`. In FeatherPod-Private delivery `11946094` on 3.3.44 the controller repaired the originals and later resumes closed them, but 11 such copies stayed undisposed, and each needed its own skeptic and disposition before the spec task could close. In disco-elysium-companion delivery `7d13da3f` on 3.3.44, a resumed docs lead returned a routing finding again under a new id with the same local id, and a later resumed turn closed the original id only. The next `advance` from review refused `docs-review-required` with "Cause: fswatch-probe-investigation: unmet assurance", which does not name the undisposed finding; only status listed it, under `unresolvedFindings`. [Skeptic validation accepts inputs edited after the finding was raised](#skeptic-validation-accepts-inputs-edited-after-the-finding-was-raised) records a third case: in FeatherPod delivery `4aec2424`, a residual imported as `retry-12` of a later review was taken for the disposed original and repaired against the old id. The FeatherPod reporter's hypothesis, not verified, is that importing a still-open report onto the existing finding would avoid the copies; whether a residual counts as a new claim is open.
+
+Have a resumed reviewer's still-open report stay on the finding it continues, or link the copy to the original so that settling one settles or flags the other, and have the docs-gate refusal name each undisposed finding behind it. Runtime changes ship with a version increase. Tracking does not authorize implementation.
+
+**Requires:** none.
+
 ## History
 
 Fixed bugs are archived in [`BUGS_HISTORY.md`](BUGS_HISTORY.md), loaded on demand so the active list above stays scannable. When a bug is fixed or retired, append its entry there rather than to this file, AND walk every other `**Requires:**` line in `FEATURES.md` / `BUGS.md`: remove a fixed bug's now-satisfied reference (if it was the only one, set the line to `**Requires:** none.`) and re-decide each reference to a retired one as `## Requires lines` describes. The active `Requires:` lines describe what is *currently* blocking, so `/nightshift:ready` never has to consult the history file; the dependency graph settles as bugs are fixed.
