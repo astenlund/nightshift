@@ -1,17 +1,17 @@
 {
   "schema": 1,
   "name": "nightshift",
-  "version": "3.3.46",
+  "version": "3.3.47",
   "files": [
     {
       "path": ".claude-plugin/plugin.json",
       "bytes": 641,
-      "sha256": "158cd913493d16cff93ceddd72c8fb574e180d58e872f379688c1b2085e782bc"
+      "sha256": "52d62fa56e30a176a7719dcda1adac3c7b9ae03573991b943a7a47db950ac01e"
     },
     {
       "path": ".codex-plugin/plugin.json",
       "bytes": 1161,
-      "sha256": "83ed2b755554c2d88bb3efdf57964dca8ea4112164c49bdc8934d07028f9409c"
+      "sha256": "23a8015e3ce9933bffd9a689e65d986b473038464e83b8790e60d0d37476d1ef"
     },
     {
       "path": "LICENSE",
@@ -455,8 +455,8 @@
     },
     {
       "path": "internal/runtime/review.js",
-      "bytes": 79386,
-      "sha256": "f5253074e1104fd2a8a94c9d22c1e2db12e4180f9e7e223205a7f0a76189134f"
+      "bytes": 80831,
+      "sha256": "f242b9c49ec0c5c40ca7d4c1c86da29776c5c636bc5f2dbf918d942af4ecca01"
     },
     {
       "path": "internal/runtime/run-overview.js",
@@ -590,8 +590,8 @@
     },
     {
       "path": "internal/workflow.md",
-      "bytes": 46386,
-      "sha256": "4bdf820975bdde99ba19faf234a60e800743cca3fd5789315336e9de003ffaa8"
+      "bytes": 47589,
+      "sha256": "8b54f0400f759c17b41405ca8026e479e5a9f94c54028b74102238ca36929845"
     },
     {
       "path": "skills/exploring/SKILL.md",
@@ -655,8 +655,8 @@
     },
     {
       "path": "skills/init-backlog/templates/review.md",
-      "bytes": 3196,
-      "sha256": "94e95e0a64dc6283142c833607504050054f6f3e8cf4fbe2ae433704ace248aa"
+      "bytes": 3552,
+      "sha256": "95cf1706431302a0a66d88b8fa71111658a8079376257001e73bb42ed40f381e"
     },
     {
       "path": "skills/init-backlog/unwrap.js",
