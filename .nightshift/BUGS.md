@@ -608,6 +608,14 @@ Let an agreement update that changes no reviewed input, and that settles only pr
 
 **Requires:** none.
 
+### Setup leaves the unwrap lock untracked and unignored
+
+Recorded at the user's inbox triage of 2026-11-30 to 12-01 from the maintainer inbox report `2026-11-26-unwrap-lock-left-unignored-by-setup.md`. In Hermes (`C:/Users/asten/AppData/Local/hermes`) on 3.3.43, an init-backlog setup apply with template decisions reported `templates.lockFile` as created at `.nightshift/.nightshift-unwrap-lock.sqlite`, and afterwards Git listed the file as untracked and not ignored. Nothing in the result said so, and the user added an ignore rule by hand. `internal/setup.js` and `internal/runtime/store.js` place the setup journal and the run store in folders whose own `.gitignore` contains `*`, but the unwrap lock sits directly in `.nightshift/`. That contradicts the commitment in [Restore fresh-scaffold track, ignore or defer choice](FEATURES.md#restore-fresh-scaffold-track-ignore-or-defer-choice) that Nightshift ignores content only through self-ignoring folders. The reporter did not check whether projects with other ignore policies ignore the lock where it is, or whether earlier releases created it in a self-ignoring location.
+
+Move the unwrap lock into a self-ignoring folder and handle the locks that existing projects already have. Setup changes ship with a version increase. Tracking does not authorize implementation.
+
+**Requires:** none.
+
 ## History
 
 Fixed bugs are archived in [`BUGS_HISTORY.md`](BUGS_HISTORY.md), loaded on demand so the active list above stays scannable. When a bug is fixed or retired, append its entry there rather than to this file, AND walk every other `**Requires:**` line in `FEATURES.md` / `BUGS.md`: remove a fixed bug's now-satisfied reference (if it was the only one, set the line to `**Requires:** none.`) and re-decide each reference to a retired one as `## Requires lines` describes. The active `Requires:` lines describe what is *currently* blocking, so `/nightshift:ready` never has to consult the history file; the dependency graph settles as bugs are fixed.
