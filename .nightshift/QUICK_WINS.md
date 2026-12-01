@@ -711,6 +711,10 @@ Recorded at the user's inbox triage of 2026-11-30 to 12-01 from the maintainer i
 
 Reproduce the clipping, then decide whether the brief should present a concise report with the saved report's path instead of the whole report in one message. Guidance changes ship with a version increase. Tracking does not authorize implementation.
 
+### Apply the 2026-12-01 assessment-applicability narrowing
+
+At inbox triage on 2026-12-01 the maintainer decided that the `assessment-applicability` field evaluation no longer asks for reports of a relevance turn by a Codex reviewer, as [the evidence report](reports/assessment-applicability-20261104.md#evaluation-decision-2026-12-01) records. [The temporary evaluation index](../internal/field-evaluations.md) and the instructions it registers ship in the plugin payload, so the change waits for the next release. In that release, add a "Narrowed" line for the decision to the index entry, drop the path from its retirement evidence, change the registered instruction locations to match, update the clause after the semicolon in the runtime reference's provisional relevance sentence, as the entry directs, and regenerate the release manifest. Shipped payload changes ship with a version increase. Tracking does not authorize implementation.
+
 ## History
 
 Implemented quick wins are archived in [`QUICK_WINS_HISTORY.md`](QUICK_WINS_HISTORY.md), consulted only on demand so the active backlog above stays scannable. When a quick win lands or is retired, append its entry there rather than to this file.
