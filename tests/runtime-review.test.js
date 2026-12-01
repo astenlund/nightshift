@@ -1332,6 +1332,21 @@ test('an assessment receives the latest passing current checks of every covered 
   assert.equal(attachedChecks('unused-root', [{ id: 'long', checks: [run('long', 'pass', { output: 'x'.repeat(5000) + 'totals' })] }], { judge: always })[0].outputTail, 'x'.repeat(1994) + 'totals');
 });
 
+test('the severity rubric ranks recoverable harm minor and the skeptic weighs consequence and recovery', () => {
+  // Arrange
+  const base = { id: 'recovery-request', requirements: 'Fixture', dimensions: DIMENSIONS.code };
+
+  // Act
+  const lead = buildPrompt({ ...base, kind: 'code' });
+  const skeptic = buildPrompt({ ...base, kind: 'skeptic', findings: [] });
+
+  // Assert
+  assert.match(lead, /A harm that the system corrects on its own or that the user recovers from without help ranks below the same harm left permanent: a defect whose only consequence is such a harm with a slight effect while it lasts[^.]*is minor however reachable its trigger is, and one that keeps agreed behavior from happening for a substantial time before it recovers ranks by that disruption, below permanent loss of stored state or data\. A defect that breaks a stated requirement is still at least important\./);
+  assert.match(skeptic, /judge beside reachability how serious the consequence is and whether the system or the user recovers from it without help, and say in value when the finding's severity overstates or understates that consequence\./);
+  assert.match(skeptic, /When the claimed consequence is that an agent misreads or ignores text meant for it to follow[^.]*judge the claim's factual part, that the text says what the finding quotes and admits the claimed reading, and instead of judging the consequence by plausibility describe in value a scenario for one run with a fresh agent/);
+  for (const text of ['judge beside reachability', 'a scenario for one run with a fresh agent']) assert.ok(!lead.includes(text), text);
+});
+
 test('the review prompt defines severity for leads, states the probe copy layout and presents attached checks', () => {
   // Arrange
   const base = { id: 'prompt-request', requirements: 'Fixture', dimensions: DIMENSIONS.code };
