@@ -1,17 +1,17 @@
 {
   "schema": 1,
   "name": "nightshift",
-  "version": "3.3.47",
+  "version": "3.3.48",
   "files": [
     {
       "path": ".claude-plugin/plugin.json",
       "bytes": 641,
-      "sha256": "52d62fa56e30a176a7719dcda1adac3c7b9ae03573991b943a7a47db950ac01e"
+      "sha256": "ad9ffa1d7c2d796f7505900827cd4f0d507df337c053b4aac74790cd3e578d29"
     },
     {
       "path": ".codex-plugin/plugin.json",
       "bytes": 1161,
-      "sha256": "23a8015e3ce9933bffd9a689e65d986b473038464e83b8790e60d0d37476d1ef"
+      "sha256": "52dd7257d91f55ebfbbf4ce177c2b45370f540675550f1da3c473dbbe12abf38"
     },
     {
       "path": "LICENSE",
@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 200517,
-      "sha256": "0cd1f3866cf0c84decb537a9ae424b18e6d36910f2ee28dcbee36aece66c94a7"
+      "bytes": 201955,
+      "sha256": "20d816a7f79316cd0b6a8a09dbda91d1b137eff9e4a0394705cdafc355829f03"
     },
     {
       "path": "internal/runtime/actions.js",
@@ -210,8 +210,8 @@
     },
     {
       "path": "internal/runtime/cli.js",
-      "bytes": 30333,
-      "sha256": "8a855ce84dc9c67e5740ee7b1a9812097cf2f96e56e4668a28c8181723879eb8"
+      "bytes": 30849,
+      "sha256": "e17ac249de67d613fe7c1fb2af445b3f8880c26ba6594b29c3d7439849490f2e"
     },
     {
       "path": "internal/runtime/close.js",
@@ -295,8 +295,8 @@
     },
     {
       "path": "internal/runtime/hosts.js",
-      "bytes": 28444,
-      "sha256": "5a7cbaaee6f5feccf822b00468fffcf076b70f3cdb9773c7dea97cf2fdd2628b"
+      "bytes": 28435,
+      "sha256": "52b238b11d4f8422bf8f347870980d85e15016cb457bd28be1f694dcbaf0a2df"
     },
     {
       "path": "internal/runtime/legacy-approval-v1.js",
@@ -499,14 +499,19 @@
       "sha256": "0d127d38ad98a141ce4ae037626463b126b957cdf25daacf2735369defe25fdd"
     },
     {
+      "path": "internal/runtime/vibe-check.js",
+      "bytes": 7869,
+      "sha256": "d65f147b5cb2269e04553218155321d6841359d0388b3da53058952af0c82d2f"
+    },
+    {
       "path": "internal/runtime/vibe-config.js",
-      "bytes": 5405,
-      "sha256": "5027fcf4ba3c0ee548df7631c478a6ccc33f1ff76843a6a07d9e83238bd535a8"
+      "bytes": 6295,
+      "sha256": "b2acb8c0a5668ab3654a17367620e3a2f1a503bd500b84d88d1edd604d96133b"
     },
     {
       "path": "internal/runtime/vibe.js",
-      "bytes": 21334,
-      "sha256": "5356c30428f0279d558cb7c781887fd784dd4844cf97db4537ee259d56a6030d"
+      "bytes": 22134,
+      "sha256": "8d5b8d36b1fd6c63ec1e15b973f09785d8c7f27e924c6acbe58f57f9ed818025"
     },
     {
       "path": "internal/runtime/wait.js",
