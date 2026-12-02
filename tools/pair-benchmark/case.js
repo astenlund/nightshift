@@ -16,6 +16,16 @@ const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock'];
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+
+// The JSON text of a reply a model wrote without a host schema: the reply itself when it starts with a JSON value, otherwise the
+// last fenced block, which models add after a prose summary; a reply with neither is returned as is, so that parsing it fails.
+function modelJsonText(reply) {
+  const trimmed = reply.trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) return trimmed;
+  const blocks = [...trimmed.matchAll(/```[a-z]*[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```/gi)];
+
+  return blocks.length ? blocks.at(-1)[1].trim() : trimmed;
+}
 const writeJson = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2) + LF);
 
 function git(cwd, args, options = {}) {
@@ -265,4 +275,4 @@ function prepare(definition, destination) {
     changeCommit: git(out, ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), verified, dependencies: copies };
 }
 
-module.exports = { LF, NUL, git, hash, loadCase, prepare, readJson, relativeFile, replayDestination, writeJson };
+module.exports = { LF, NUL, git, hash, loadCase, modelJsonText, prepare, readJson, relativeFile, replayDestination, writeJson };

@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { git, LF, writeJson } = require('./case');
+const { git, LF, modelJsonText, writeJson } = require('./case');
 const { copyReplaySource, reviewerCheckEvidence } = require('./workspace');
 const { parseReport } = require('../../internal/runtime/review');
 
@@ -44,7 +44,7 @@ function blindAssessmentInput(project, parent, definition, checks) {
 }
 
 function parseFinal(reply) {
-  const report = parseReport(reply.trim());
+  const report = parseReport(modelJsonText(reply));
   const ids = new Set();
   if (!Array.isArray(report?.unchecked) || report.unchecked.some(item => typeof item !== 'string')
     || !Array.isArray(report.findings) || report.findings.some(item => {

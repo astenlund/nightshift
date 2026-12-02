@@ -6,7 +6,7 @@ const { randomUUID } = require('node:crypto');
 const { buildPrompt, parseReport, schemaFor, validateReport } = require('../../internal/runtime/review');
 const { DIMENSIONS } = require('../../internal/runtime/lifecycle');
 const { bundledModel } = require('../../internal/review-model');
-const { git, LF, NUL, writeJson } = require('./case');
+const { git, LF, modelJsonText, NUL, writeJson } = require('./case');
 
 const severity = ['critical', 'important', 'minor'];
 const verdicts = ['confirmed', 'refuted', 'unverified'];
@@ -60,7 +60,7 @@ function armARequest({ kind = 'code', definition, workspace, family, findings = 
 }
 
 function parseA(reply, request) {
-  return validateReport(parseReport(reply), request);
+  return validateReport(parseReport(typeof reply === 'string' ? modelJsonText(reply) : reply), request);
 }
 
 function pairReviewPrompt(definition, acknowledgements, evidence = []) {
@@ -103,7 +103,7 @@ function pairLeadReply(reply) {
   const newline = reply.indexOf(LF);
   const verdict = reply.slice(0, newline).trim().toLowerCase();
   if (newline < 0 || !['clean', 'not clean', 'incomplete'].includes(verdict)) throw new Error('Pair review lacks its first-line verdict');
-  const report = parseReport(reply.slice(newline + 1).trim());
+  const report = parseReport(modelJsonText(reply.slice(newline + 1)));
   if (verdict === 'incomplete') {
     if (!Array.isArray(report.probes) || !report.probes.length || report.probes.some(probe => !probe || typeof probe.executable !== 'string'
       || !Array.isArray(probe.args) || typeof probe.purpose !== 'string')) throw new Error('Incomplete pair review lacks a deciding probe');
@@ -124,7 +124,7 @@ function pairLeadReply(reply) {
 }
 
 function pairSkepticReply(reply, findings) {
-  const result = parseReport(reply.trim());
+  const result = parseReport(modelJsonText(reply));
   if (result.requestedCheck) return result;
   if (!Array.isArray(result.findings) || result.findings.length !== findings.length || result.findings.some((item, index) =>
     item.id !== findings[index].id || !verdicts.includes(item.verdict) || !severity.includes(item.severity) || !item.evidence || !item.severityChange)) {

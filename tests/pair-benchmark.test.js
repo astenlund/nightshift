@@ -182,6 +182,20 @@ test('arm B accepts JSON replies that a model wrapped in a Markdown code fence',
   assert.equal(read(project, SOURCE), REPAIRED);
 });
 
+test('arm B accepts JSON that a model put in a fence after a prose summary', async t => {
+  const summarized = value => 'I tested every item and summarize the result here.' + LF + LF + '```json' + LF + JSON.stringify(value, null, 2) + LF + '```' + LF;
+  const { summary, project } = await run(t, 'B', [
+    bLead('codex', finding), bLead('claude'),
+    step('skeptic', summarized({ findings: [pairValidation], unchecked: [], counts: { severe: 1, minor: 0, refuted: 0 } }), 'claude'),
+    step('pair-turn', summarized(proposal()), 'codex'),
+    step('pair-turn', summarized({ accept: 1, checks: 'Checked the export and the scope.' }), 'claude'),
+    step('verify-b', summarized({ assessment: 'The agreed export is present.', gaps: [] }), 'claude'),
+    bLead('codex'), bLead('claude'),
+  ]);
+  assert.equal(summary.status, 'clean', summary.reason);
+  assert.equal(read(project, SOURCE), REPAIRED);
+});
+
 test('arm B reaches agreement in two turns and applies the accepted text', async t => {
   const { definition, summary, calls, output, project } = await run(t, 'B', [
     ...bStart,

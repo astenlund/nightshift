@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomInt } = require('node:crypto');
-const { writeJson, git, prepare, relativeFile, replayDestination, LF, NUL } = require('./case');
+const { writeJson, git, modelJsonText, prepare, relativeFile, replayDestination, LF, NUL } = require('./case');
 const { nativeHost, runCheck, DEADLINE_MS } = require('./host');
 const { blindAssessmentInput, parseFinal } = require('./final');
 const { removeOwnedDirectory, reviewerWorkspace, refreshReviewerWorkspace, reviewerCheckEvidence, scrubEvidence } = require('./workspace');
@@ -220,13 +220,7 @@ async function aSession(ctx, round, family, kind, options = {}) {
   }
 }
 
-// Steps without a host schema return JSON as text, which a model may wrap in one Markdown code fence; anything else must be bare JSON.
-function parseJsonReply(text) {
-  const trimmed = text.trim();
-  const fence = /^```[a-z]*\r?\n([\s\S]*)\r?\n```$/i.exec(trimmed);
-
-  return JSON.parse(fence ? fence[1] : trimmed);
-}
+const parseJsonReply = text => JSON.parse(modelJsonText(text));
 
 async function controller(ctx, kind, task, assignment, writable = false) {
   const [result] = await ctx.dispatch([{ family: 'claude', kind, role: 'controller', cwd: ctx.project,
