@@ -558,8 +558,6 @@ Recorded at the user's inbox triage on 2026-11-16 from the maintainer inbox repo
 
 Decide whether such a resume, with no repair since the fresh assessment, completes that fresh assessment, or whether the runtime runs a requested probe and returns its result within the same assessment; the design is open. Relates to [Fit reviewer probes to real test durations](QUICK_WINS.md#fit-reviewer-probes-to-real-test-durations) and [Make resumed reviewers actually cheap](features/resumed-reviewer-cost.md). Runtime changes ship with a version increase. Tracking does not authorize implementation.
 
-Recurred on 2026-12-02 in this repository's delivery `c6899cfb` on 3.3.46, recorded by the user's decision after its closing. The fresh closing docs review `b98f9d23` returned `status: incomplete` with a probe running `skills/ready/ready.js --check .`, although the implementation task's recorded checks already included a passing ready parser check; the closing record held none of its own. The controller ran the probe and recorded the check on `#closing`. The same review also raised minor findings that the controller repaired, so the next fresh closing review (`be0c5711`) was due anyway; in this occurrence the probe request added a step but not, on its own, a fresh round.
-
 **Requires:** none.
 
 ### A tracked file rewritten outside the work keeps staling evidence and holding completion
