@@ -29,7 +29,7 @@ Both arms run outside the Nightshift runtime, so that friction from the runtime,
 In a real run, the user makes some decisions that a benchmark cannot wait for. Both arms apply the same written policy in place of the user, and record every decision the policy makes:
 
 - Fix every finding that a surviving critical or important severity, or an agreed commitment, makes required.
-- Defer every optional minor finding.
+- Defer every optional minor finding. In arm B, the harness drops any edit in a pair proposal that answers no required finding, and records each dropped edit, so that both arms leave optional findings unfixed. The user decided this on 2026-12-02 for comparison's sake, while hosted pair review will let the pair decide which optional findings get fixes, as [the pair-review record](../features/pair-review.md) states.
 - Where a fix depends on a choice that only the user could make, choose the option that changes least.
 - When arm B's pair reaches its eight-turn limit, apply nothing for the findings still in dispute and count them as not fixed, so that a real defect among them shows as an escaped defect, and record that the case reached the limit.
 - Record every point that would have gone to the user, with the policy's answer.
