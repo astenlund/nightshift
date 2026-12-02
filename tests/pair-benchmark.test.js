@@ -337,6 +337,19 @@ test('an arm B lead whose probe is declined gets one turn to finish its review',
   assert.match(prompts.at(-2), /Complete your assessment now/);
 });
 
+test('arm B applies edits whose paths a reviewer wrote relative to its own workspace', async t => {
+  const prefixed = { ...proposal(), changes: proposal().changes.map(change => ({ ...change, path: 'project/' + change.path })) };
+  const { summary, project } = await run(t, 'B', [
+    ...bStart,
+    step('pair-turn', prefixed, 'codex'),
+    step('pair-turn', { accept: 1, checks: 'Checked the export and the scope.' }, 'claude'),
+    step('verify-b', { assessment: 'The agreed export is present.', gaps: [] }, 'claude'),
+    bLead('codex'), bLead('claude'),
+  ]);
+  assert.equal(summary.status, 'clean', summary.reason);
+  assert.equal(read(project, SOURCE), REPAIRED);
+});
+
 test('arm B reaches agreement in two turns and applies the accepted text', async t => {
   const { definition, summary, calls, output, project } = await run(t, 'B', [
     ...bStart,

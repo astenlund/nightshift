@@ -410,6 +410,15 @@ function withoutOptionalEdits(plan, requiredIds) {
   return { plan: filtered, dropped };
 }
 
+// A pair reviewer sees the case under project/ in its private copy and may write edit paths relative to that copy. Such a prefix is
+// stripped, unless the case itself has a top-level project entry, whose paths must then be taken as written.
+function projectEditPaths(plan, project) {
+  if (fs.existsSync(path.join(project, 'project'))) return plan;
+  const strip = changes => changes.map(change => ({ ...change, path: change.path.replace(/^(?:\.\/)?project\//, '').replace(/^\.\//, '') }));
+
+  return { ...plan, changes: strip(plan.changes), choices: plan.choices.map(choice => ({ ...choice, options: choice.options.map(option => ({ ...option, changes: strip(option.changes) })) })) };
+}
+
 function proposalReply(reply, previous, required, decisions = required) {
   const raw = parseJsonReply(reply);
   if (raw.accept != null) {
@@ -551,7 +560,9 @@ async function armB(ctx, round) {
     round.disputed = required.map(item => item.id);
     return 'turn-limit';
   }
-  const { plan: acceptedPlan, dropped } = withoutOptionalEdits(parseJsonReply(value(path.join(ctx.output, accepted.stepFile))), new Set(required.map(item => item.id)));
+  const filtered = withoutOptionalEdits(parseJsonReply(value(path.join(ctx.output, accepted.stepFile))), new Set(required.map(item => item.id)));
+  const acceptedPlan = projectEditPaths(filtered.plan, ctx.project);
+  const { dropped } = filtered;
   round.accepted = { turn: accepted.turn, file: accepted.stepFile };
   round.droppedEdits = dropped;
   const changes = await selectEdits(ctx, round, acceptedPlan);

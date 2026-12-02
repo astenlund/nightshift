@@ -24,7 +24,7 @@ const POLICY = [
 const RUBRIC = 'Critical means the change fails its requirement or causes clear harm. Important means the change works against its requirement in a situation that occurs often or probably leads to wrong use. Minor means an improvement the change works without. Give a concrete consequence and say whether ordinary recovery limits it.';
 const PAIR_RULES = [
   'Work out one complete proposal that disposes of every required finding. Keep the skeptic severity, or the original severity when the skeptic gave none. The governing commitments and the recorded choices stay closed.',
-  'For each edit give the exact current text and the exact replacement and name the findings it answers. Use an anchor that appears once. Use before:null to create a file and after:null only when before is the entire file and the edit deletes it.',
+  'For each edit give its path relative to the project root, without the project/ prefix of your workspace, the exact current text and the exact replacement, and name the findings it answers. Use an anchor that appears once. Use before:null to create a file and after:null only when before is the entire file and the edit deletes it.',
   'Account for any finding that needs no edit and explain why. Mark decisions that would require the user and give mutually exclusive options.',
   'Do not edit for an optional minor finding that the policy defers: list it under noChange with the reason. The harness drops any edit that answers no required finding.',
   "On your first turn give your position on each of your peer's findings.",
