@@ -75,6 +75,18 @@ Because this truth comes from the historical loop, which had the shape of arm A,
 
 **The final assessment.** When an arm reaches its clean verdict or a cap, the harness runs the case's checks on the arm's final state, and one fresh GLM reviewer assesses the final state against the case's governing requirement, with no record of the arm's run. GLM takes neither side in either arm, so it judges both arms' results from outside both. Both arms' final states get the same brief and model. The maintainer adjudicates each finding of the final assessment that matches no known defect. A true defect that is present in the final state and was not present in the first state is a regression introduced by the arm, whether or not the arm's own rounds caught it.
 
+## Final assessment recipe
+
+The pilot showed that one final reviewer is not enough: on the same five final states, GLM, Sol and Opus each missed real defects the others found, all three agreed on a defect only once, and one GLM finding proved false. The user agreed on 2026-12-02 that each case's final assessment follows this recipe, after both arms of every repetition have run:
+
+1. **Three blind reviewers per final state.** GLM 5.3, Sol and Opus each review every distinct final state with the same input: the final project, the diff, the governing requirement, the case's recorded check results and the same reviewer instruction. Their input sits outside the run records. Final states with the same project tree are reviewed once.
+2. **A master list.** The controller merges every finding of every final reviewer, across the repetitions and both arms, together with any critical or important finding an arm raised during its rounds, into one list of distinct defects. Each entry states a claim about the code that a tester can check, and the concrete case it enables.
+3. **One tester per state.** One Astra agent per state tests every master-list entry against that state, read-only: the first reviewed state (the baseline) and each distinct final state. States carry neutral labels, so no tester knows which arm produced a state, and each tester returns present, absent, partly present or undecided for every entry, with the deciding file and line. A copy holds the project's tracked and new files without Git history, and the recorded build output for entries that only a build can decide.
+4. **A verdict table.** The controller maps the labels back and builds a table of entries against states. An entry present in the baseline and absent in a final state was fixed by that arm; an entry absent in the baseline and present in a final state was introduced by a repair. Where two states have the same tree, their verdicts measure the testers' consistency: in the pilot they agreed on 18 of 19 entries.
+5. **Adjudication.** The maintainer adjudicates from the table. An entry present in the baseline becomes a known defect in the answer key; an entry absent everywhere is a false finding.
+
+In the pilot, the three-reviewer final assessment cost about 5.6M tokens beyond the GLM reviews, and the six testers roughly 6M to 9M on Codex. The scripts that ran it in the pilot were session tools, not part of the harness.
+
 ## Measures
 
 Each arm runs each case twice, because repairs are model-owned and vary between runs.
