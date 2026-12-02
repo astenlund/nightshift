@@ -147,8 +147,9 @@ function checkStubReply(value, schema) {
 
 const finalStep = (reply = { findings: [], unchecked: [] }, tokens) => step('final-assessment', reply, 'vibe', tokens);
 
-async function run(t, arm, replies, { final = finalStep(), inspect = () => {}, checkRunner, enforceSchema = false, ...overrides } = {}) {
+async function run(t, arm, replies, { final = finalStep(), inspect = () => {}, checkRunner, enforceSchema = false, patchDefinition = () => {}, ...overrides } = {}) {
   const data = fixture(t);
+  patchDefinition(data.definition);
   const dispatch = stubHost([...replies, final]);
   const calls = [];
   const summary = await benchmark(data.definition, arm, data.output, { cap: 100, defaultEstimate: 1, ...overrides }, {
@@ -608,6 +609,29 @@ test('a declined probe is denied, and a reviewer left incomplete is asked once t
   assert.equal(summary.rounds[0].probes[0].allowed, false);
   assert.match(summary.rounds[0].probes[0].reason, /declined/);
   assert.match(prompts.at(-2), /Complete your assessment now/);
+});
+
+test('a probe of a dependent check runs the checks it depends on first, in the same copy and after its files', async t => {
+  const build = { executable: process.execPath, args: ['--version'] };
+  const testStep = { executable: process.execPath, args: ['--test', 'value.test.js'], dependsOnPrevious: true };
+  const withFiles = { ...testStep, id: 'mutated-test', purpose: 'Run the tests against a mutated build.', paths: [SOURCE], files: [{ path: 'probe-note.txt', content: 'mutation' + LF }] };
+  delete withFiles.dependsOnPrevious;
+  const runs = [];
+  const { summary } = await run(t, 'A', [
+    step('lead', task => ({ ...aReport()(task), status: 'incomplete', probes: [withFiles] }), 'codex', 2),
+    step('probe-review', { approve: true, reason: 'The file only adds a note.' }, 'claude'),
+    step('lead-probe-resume', aReport(), 'codex', 3),
+  ], {
+    patchDefinition: definition => { definition.checks = [build, testStep]; },
+    checkRunner: async (cwd, check) => {
+      if (cwd.includes('probe-')) runs.push({ cwd, args: check.args.join(' '), note: fs.existsSync(path.join(cwd, 'probe-note.txt')) });
+      return { code: 0, stdout: '', stderr: '', error: null };
+    },
+  });
+  assert.equal(summary.status, 'clean', summary.reason);
+  assert.deepEqual(runs.map(item => item.args), ['--version', '--test value.test.js']);
+  assert.equal(new Set(runs.map(item => item.cwd)).size, 1);
+  assert.ok(runs.every(item => item.note));
 });
 
 test('a probe file that would land outside the isolated copy is denied without inspection', async t => {

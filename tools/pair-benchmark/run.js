@@ -173,6 +173,16 @@ const sameProbeRequest = (left, right) => left.executable === right.executable &
 
 const FINISH_AFTER_DENIAL = 'Your probe requests were denied, and no further probes are available. Complete your assessment now: report your findings, and mark every point that the denied probes would have decided as unverified.';
 
+// The configured checks a probe runs: the requested check, preceded by the run of checks it depends on.
+function probeSequence(checks, check) {
+  const index = checks.indexOf(check);
+  if (index < 0 || !check.dependsOnPrevious) return [check];
+  let start = index;
+  while (start > 0 && checks[start].dependsOnPrevious) start--;
+
+  return checks.slice(start, index + 1);
+}
+
 // A probe file stays inside the copy: a relative path with no parent segment, and text content.
 function safeProbeFile(file) {
   if (typeof file?.path !== 'string' || !file.path || typeof file.content !== 'string' || path.isAbsolute(file.path) || /^[a-z]:/i.test(file.path)) return false;
@@ -211,11 +221,24 @@ async function requestedProbe(ctx, round, request, evidenceName, assessment, att
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, file.content);
     }
-    const checked = await ctx.check(checkout, check);
-    const result = { allowed: true, check, purpose: request.purpose ?? null, inputs: request.inputs ?? request.paths ?? [], inspection, ...checked };
-    round.probes.push({ file: evidenceName, assessment, attempt, request, ...result });
-    if (checked.descendantsReclaimed === false) throw new RunStop('incomplete', 'Probe process tree termination is unverified');
+    // A dependent check, such as a test run that reuses the build, needs the checks it depends on in the same copy, so that it
+    // tests what the probe's files built rather than what the copy already held.
+    const sequence = probeSequence(ctx.definition.checks, check);
     const replacements = [[checkout, '<probe-project>'], [fixture, '<probe>'], [ctx.output, '<run>']];
+    const steps = [];
+    let checked;
+    for (const item of sequence) {
+      if (item.dependsOnPrevious && steps.some(previous => previous.code !== 0 || previous.error)) {
+        checked = { code: null, error: 'Prior check failed', skipped: true };
+      } else {
+        checked = await ctx.check(checkout, item);
+        if (checked.descendantsReclaimed === false) throw new RunStop('incomplete', 'Probe process tree termination is unverified');
+      }
+      steps.push({ args: item.args, code: checked.code ?? null, error: scrubEvidence(checked.error ?? null, replacements), skipped: checked.skipped ?? false });
+    }
+    const result = { allowed: true, check, purpose: request.purpose ?? null, inputs: request.inputs ?? request.paths ?? [], inspection, ...checked, sequence: steps };
+    round.probes.push({ file: evidenceName, assessment, attempt, request, ...result });
+
     return { ...result, stdout: scrubEvidence(result.stdout, replacements), stderr: scrubEvidence(result.stderr, replacements), error: scrubEvidence(result.error, replacements) };
   } finally {
     removeOwnedDirectory(ctx.output, fixture);
