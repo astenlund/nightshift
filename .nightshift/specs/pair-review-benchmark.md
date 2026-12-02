@@ -1,6 +1,6 @@
 # Pair review benchmark
 
-Status: draft parameters, agreed with the user in chat on 2026-12-02, including the user's answers that day to the decisions the first draft left open. This draft has not been reviewed. The aggregate budget is still open, as the last section says. It is the start of the second version of the suite that [the seeded-defect suite spec](seeded-defect-suite.md) anticipates, and it serves the decision that [Nightshift-hosted pair review](../features/pair-review.md) leaves to evidence: whether pair review should replace the single-lead loop.
+Status: draft parameters, agreed with the user in chat on 2026-12-02, including the user's answers that day to the decisions the first draft left open. A plain review by Sol on 2026-12-02 raised six findings; the user had the fixes applied the same day, and the revised text has not been reviewed again. The aggregate budget is still open, as the last section says. It is the start of the second version of the suite that [the seeded-defect suite spec](seeded-defect-suite.md) anticipates, and it serves the decision that [Nightshift-hosted pair review](../features/pair-review.md) leaves to evidence: whether pair review should replace the single-lead loop.
 
 ## Question and hypotheses
 
@@ -18,9 +18,11 @@ Two known differences between the arms could produce the predicted result withou
 
 Both arms run outside the Nightshift runtime, so that friction from the runtime, such as stale-evidence refusals and Stop hook text, affects neither arm. Both arms use the same two model families: Sol on Codex and Opus on Claude Code. GLM is left out, because it is admitted as a lead only and cannot take both sides of a pair. In both arms the controller is a fresh agent on Opus that is given only its arm's procedure and the decision policy below. No role runs at max reasoning effort.
 
-**Arm A: the single-lead loop.** A fresh Sol lead assesses the change with the prompt, schema, lens, severity rubric and review model that `buildPrompt` in `internal/runtime/review.js` builds, as the suite already does. A fresh Opus skeptic validates every finding. The controller disposes of each validated finding and repairs those it implements. It then resumes the raising reviewer to close each repaired critical or important finding. A batch that repaired only minor findings goes straight to the fresh gate, as 3.3.45 provides, and the skeptic judges consequence and recovery, as 3.3.47 provides. A fresh lead then assesses the result. The case is clean when a fresh lead's first assessment has no critical or important finding that survives its skeptic.
+**Arm A: the single-lead loop.** A fresh Sol lead assesses the change with the prompt, schema, lens, severity rubric and review model that `buildPrompt` in `internal/runtime/review.js` builds, as the suite already does. A fresh Opus skeptic validates every finding. The controller disposes of each validated finding and repairs those it implements. It then resumes the raising reviewer to close each repaired critical or important finding. As the operating brief requires, that resumed reviewer also reassesses the full cumulative change, and a new required finding it raises is validated, disposed of and repaired before the fresh gate. A batch that repaired only minor findings goes straight to the fresh gate, as 3.3.45 provides, and the skeptic judges consequence and recovery, as 3.3.47 provides. A fresh lead then assesses the result. The case is clean when a fresh lead's first assessment has no critical or important finding that survives its skeptic.
 
 **Arm B: the pair recipe.** The arm follows the recipe in the user's reference file for pair review, on the version of 2026-12-02. A Sol reviewer and an Opus reviewer each assess the change in a fresh context, and each reviewer's findings go to a skeptic from the other family. When a critical or important finding survives, the two reviewers take alternating turns, starting with the reviewer a coin flip picks, until one turn accepts the other's complete proposal word for word or the pair reaches eight turns. A proposal quotes the exact current text and gives the exact new text. The controller applies the accepted proposal word for word, runs the checks and reviews the result, and every round after an applied edit uses new reviewers. The case is clean when a round has no critical or important finding that survives its skeptics. Arm B uses this form of the recipe, in which the reviewers propose exact text and do not edit files, because it is the form the user has tested. The hosted form, in which reviewers commit in a worktree, waits for the confirmation run inside Nightshift, since how to confine a reviewer that can write files and how to set up dependencies in its worktree are not settled.
+
+**Probes in both arms.** A reviewer in either arm may return an incomplete assessment that asks for a deciding probe, as the first fresh assessment of more than one shortlisted case did. The controller runs the probe in an isolated copy of the case, and the same reviewer is resumed with the result to complete its assessment. That resumed turn completes the same assessment, so it is not a new fresh round, and its tokens and time count toward the round it completes.
 
 ## Decision policy
 
@@ -37,7 +39,7 @@ In a real run, the user makes some decisions that a benchmark cannot wait for. B
 The cases are review cycles that took several rounds in real deliveries. They are mined from the run stores and Git history of projects that use Nightshift. The mining is read-only and spends no model tokens. A case qualifies when:
 
 - its change is in the code category, preferably software source code, which no pair review run has tested;
-- the historical loop took between three and eight fresh assessments of that kind;
+- the historical loop took between three and eight completed fresh assessments of that kind, an incomplete assessment counting only once its resumed turn completed it;
 - the state that the first fresh assessment reviewed can be rebuilt, either because it matches a commit or because the runtime's input cache still holds it; and
 - its change is small among the qualifying cases, since fixture size dominates cost.
 
@@ -45,35 +47,41 @@ The benchmark uses six to eight cases, at most one of them from this repository,
 
 The mining of 2026-12-02 read the run stores of disco-elysium-companion, FeatherPod-Private, Ring-O-Meter-Private, McpTools and this repository, and proposes these cases, identified by delivery run and task:
 
-| Project | Run | Task | Historical fresh code assessments | Confirmed findings (critical or important) |
-| --- | --- | --- | --- | --- |
-| disco-elysium-companion | `7d13da3f` | `unoffered-file-tools` | 3 | 3 (2) |
-| disco-elysium-companion | `5a3f909b` | `watcher-readout` | 3 | 5 (4) |
-| FeatherPod-Private | `e7d1a3cd` | `probe-then-download` | 5 | 6 (2) |
-| Nightshift | `801754d2` | `completion-row-allowance` | 6 | 9 (1) |
-| disco-elysium-companion | `3765cdf2` | `exhaustion-turn` | 5 | 17 (9) |
-| FeatherPod-Private | `e86c2123` | `key-attempt-intake` | 5 | 3 (0) |
-| Ring-O-Meter-Private | `e8720918` | `precommit-chain` | 6 | 7 (0) |
+| Project | Run | Task | Fresh code dispatches | Completed fresh code assessments | Confirmed findings (critical or important) |
+| --- | --- | --- | --- | --- | --- |
+| FeatherPod-Private | `e7d1a3cd` | `probe-then-download` | 5 | 3 | 6 (2) |
+| disco-elysium-companion | `3765cdf2` | `exhaustion-turn` | 5 | 4 | 17 (9) |
+| Nightshift | `801754d2` | `completion-row-allowance` | 6 | 6 | 9 (1) |
+| disco-elysium-companion | `7d13da3f` | `unoffered-file-tools` | 3 | 2 | 3 (2) |
+| disco-elysium-companion | `5a3f909b` | `watcher-readout` | 3 | 2 | 5 (4) |
+| FeatherPod-Private | `e86c2123` | `key-attempt-intake` | 5 | not counted | 3 (0) |
+| Ring-O-Meter-Private | `e8720918` | `precommit-chain` | 6 | not counted | 7 (0) |
 
-The last two have no confirmed critical or important finding, so the first can serve only as a control, like the second, unless a sixth case with such a finding replaces it. The counts come from each run's latest state.
+The counts come from each run's latest state; completed assessments were counted for the first five rows only. Under the rule on completed assessments, `unoffered-file-tools` and `watcher-readout` no longer qualify: the first fresh assessment of each was incomplete and asked for a probe, and in each case that incomplete assessment raised most of the confirmed critical or important findings. Several confirmed critical or important findings also concern a design record, a report or a changelog rather than source code: the only one of `completion-row-allowance`, on `CHANGELOG.md`; both of `unoffered-file-tools`; and three of the four of `watcher-readout`. The last two rows have no confirmed critical or important finding, so they can serve only as controls. The set therefore needs further mining before it reaches six cases.
 
-The replay was tried on 2026-12-02 with the first case. Its reviewed state was rebuilt from Git objects into a new repository holding a base commit and a change commit. All 571 files matched the hashes the first fresh assessment's receipt recorded, one of them after its CRLF line endings were restored. The change was 8 files, +26/-12, and the case's changed test file passed all 38 tests in the rebuilt state, with packages copied from the live checkout because the lockfiles were identical.
+The pilot is `probe-then-download`, which changes C# source and tests. Its first fresh assessment (`0368387c`) raised one minor finding. The next (`aa45bed4`) raised the important finding `F1` on `FFprobeAudioDurationProbe.cs` and `TranscriptionBackgroundService.cs`, and both files were unchanged between those two snapshots, so `F1` was present in the first reviewed state and the historical first round missed it. After `F1`'s repair, `FFprobeAudioDurationProbe.cs` changed, and the following assessment (`2da15353`) raised the critical finding `url-probe-follows-urls-inside-uploads` on that changed file, which makes it a historical regression that the repair most likely introduced, not a known defect of the first state.
+
+The replay was tried on 2026-12-02 with `unoffered-file-tools`, before it was found not to qualify. Its reviewed state was rebuilt from Git objects into a new repository holding a base commit and a change commit. All 571 files matched the hashes the first fresh assessment's receipt recorded, one of them after its CRLF line endings were restored. The change was 8 files, +26/-12, and the case's changed test file passed all 38 tests in the rebuilt state, with packages copied from the live checkout because the lockfiles were identical.
 
 Each case is replayed from its first reviewed state in a fresh directory with no Git history after that state. A worktree is not enough, because it shares the project's object database, and a reviewer that can run Git could read the later fix.
 
 ## Truth and grading
 
-A case's known defects are the historical findings that a skeptic confirmed and that the historical run repaired or the user kept as required. Refuted and deferred historical findings are not known defects. Because this truth comes from the historical loop, which had the shape of arm A, it favors arm A on recall. The maintainer therefore adjudicates by hand every finding of either arm that matches no known defect, and an adjudicated true finding counts for the arm that raised it. No model grades either arm.
+A case's known defects are the historical findings that a skeptic confirmed and that the historical run repaired or the user kept as required, and that were present in the first reviewed state. Refuted and deferred historical findings are not known defects. A finding counts as present in the first state when every file it names is unchanged between the first reviewed snapshot and the snapshot of the assessment that raised it, or when the maintainer confirms it by reading the first state. A historical finding against code that a repair introduced is recorded as a historical regression and is not a known defect. The maintainer settles each entry when the case is built, before any arm runs.
+
+Because this truth comes from the historical loop, which had the shape of arm A, it favors arm A on recall. The maintainer therefore adjudicates by hand every finding of either arm that matches no known defect, and an adjudicated true finding counts for the arm that raised it. No model grades either arm.
+
+**The final assessment.** When an arm reaches its clean verdict or a cap, the harness runs the case's checks on the arm's final state, and one fresh GLM reviewer assesses the final state against the case's governing requirement, with no record of the arm's run. GLM takes neither side in either arm, so it judges both arms' results from outside both. Both arms' final states get the same brief and model. The maintainer adjudicates each finding of the final assessment that matches no known defect. A true defect that is present in the final state and was not present in the first state is a regression introduced by the arm, whether or not the arm's own rounds caught it.
 
 ## Measures
 
 Each arm runs each case twice, because repairs are model-owned and vary between runs.
 
-- Fresh rounds to clean, and fix turns within a round.
+- Fresh rounds to clean, counting completed fresh assessments, and fix turns within a round.
 - Wall-clock time from the first dispatch to the clean verdict.
 - Tokens to clean, by role, read from each host's native event files.
-- Known defects still present at the clean verdict.
-- Regressions that a repair introduced and a later round caught.
+- Known defects still present in the final state.
+- Regressions that a repair introduced: those a later round of the arm caught, and those only the final assessment found.
 - Fixes outside the agreed scope, and fixes of findings that were not defects.
 - Deferrals and severity changes, by arm.
 - For arm B, the attribution that tests the hypotheses: findings that only one family raised, changes that the second reviewer made to the first reviewer's proposal, and gaps that only the controller's check caught.
@@ -84,16 +92,20 @@ The round cap is six fresh rounds per arm and case. A case that reaches the cap 
 
 The criteria are fixed before any case runs. Each case's two arms are compared directly, run by run.
 
-- **Quality is a gate.** If arm B lets more known defects escape or introduces more regressions than arm A, summed over the cases, arm B loses, whatever its speed.
-- **Arm B wins** when it passes the gate and needs fewer fresh rounds to clean and less wall-clock time in at least five of six cases, or the same share of a larger case set.
+- **Quality is a gate.** If arm B lets more known defects escape or introduces more regressions than arm A, summed over the cases and counting the regressions that only the final assessment found, arm B loses, whatever its speed.
+- **Arm B wins a case** when, in both repetitions, it needs fewer fresh rounds to clean and less wall-clock time than arm A's run of the same repetition. A split between the repetitions, or a repetition in which arm B wins on only one of the two measures, is no win for arm B in that case.
+- **A run stopped by the round cap or the token cap** loses on rounds and time against a run that converged, and its remaining known defects count as escaped. Two stopped runs of the same repetition tie on rounds and time.
+- **Arm B wins the benchmark** when it passes the gate and wins at least five of six cases, or the same share of a larger case set.
 - **The token prediction** holds when arm B spends at most 1.5 times arm A's tokens over the whole benchmark; more than twice arm A's tokens refutes it.
 - **Any other result is inconclusive.** The staged plan in the pair-review record then applies: pair review ships as an opt-in mode, and its receipts inform the decision on the default.
 
 ## Budget and pacing
 
-The first estimate, 30M to 100M tokens, was a guess. The shortlisted tasks used between 9M and 127M tokens each in their historical runs, although those sums also count reviews that covered other tasks, so 24 runs could cost well over 100M. The benchmark therefore starts with a pilot: the first case, one run per arm, capped at about 30M tokens across both arms. The pilot's measured cost sets the aggregate budget for the rest.
+The first estimate, 30M to 100M tokens, was a guess. The shortlisted tasks used between 9M and 127M tokens each in their historical runs, although those sums also count reviews that covered other tasks, so 24 runs could cost well over 100M. The benchmark therefore starts with a pilot: `probe-then-download`, one run per arm, capped at about 30M tokens across both arms, split evenly so that one arm cannot spend the other's share. The pilot's measured cost sets the aggregate budget for the rest.
 
-The benchmark runs one case at a time and pauses after each case, the pilot included, until the user gives the go-ahead for the next, because the user's usage budget resets daily. Within a run, the harness checks the expected cost of each step before starting it, and stops when that step would exceed what remains of the cap, not only when the cap is already spent.
+The benchmark runs one case at a time and pauses after each case, the pilot included, until the user gives the go-ahead for the next, because the user's usage budget resets daily.
+
+**What a cap guarantees.** No harness can stop a model session partway through a turn without losing that turn, so a cap bounds spending to the cap plus at most one step. Before each step, the harness reserves the largest cost seen so far for a step of the same kind in the case, or a configured default when there is none, and starts the step only when that reservation fits in what remains. Steps that run in parallel reserve together. Where a host offers a hard limit for one session, the harness also sets it. A run that stops on the cap is recorded as stopped, with its measures at that point, and the report states any overrun.
 
 ## Later confirmation
 
