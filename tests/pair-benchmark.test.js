@@ -271,6 +271,22 @@ test('an incomplete arm A probe counts once after the resumed lead completes', a
   assert.equal(calls[1].resume, 'stub-1');
 });
 
+test('two probes of one command in the same report are not a repeated request', async t => {
+  const variant = { ...probe, id: 'check-old-value', files: [{ path: SOURCE, content: 'old' }] };
+  const { summary } = await run(t, 'A', [
+    step('lead', task => ({ ...aReport()(task), status: 'incomplete', probes: [probe, variant] }), 'codex', 2),
+    step('lead-probe-resume', aReport(), 'codex', 3),
+  ]);
+  assert.equal(summary.status, 'clean', summary.reason);
+  assert.deepEqual(summary.rounds[0].probes.map(item => item.allowed), [true, false]);
+});
+
+test('a probe requested again after its result was returned stops the run', async t => {
+  const { summary } = await run(t, 'A', [step('lead', probeA, 'codex', 2), step('lead-probe-resume', probeA, 'codex', 3)]);
+  assert.equal(summary.status, 'incomplete');
+  assert.equal(summary.reason, 'Reviewer repeated a probe request after receiving its result');
+});
+
 test('arm B resumes a requesting lead in the same round and sends a blind final brief', async t => {
   const { summary, calls } = await run(t, 'B', [
     step('pair-lead-codex', probeB, 'codex'), bLead('claude'),

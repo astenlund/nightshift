@@ -164,13 +164,18 @@ function relatedSurfaces(left, right) {
   return left.some(a => right.some(b => a.path === b.path && a.location === b.location));
 }
 
-async function requestedProbe(ctx, round, request, evidenceName, assessment) {
+// A request repeats only when the same assessment already received the result of an identical request from an earlier step, the
+// attempt being the requesting step's ordinal; two requests in one report, or requests that differ in their files, are separate.
+const sameProbeRequest = (left, right) => left.executable === right.executable && JSON.stringify(left.args) === JSON.stringify(right.args)
+  && JSON.stringify(left.files ?? []) === JSON.stringify(right.files ?? []);
+
+async function requestedProbe(ctx, round, request, evidenceName, assessment, attempt) {
   const check = [...ctx.definition.checks, ...(ctx.definition.probes ?? [])].find(item => item.executable === request.executable && JSON.stringify(item.args) === JSON.stringify(request.args));
-  const duplicate = round.probes.some(item => item.assessment === assessment && item.request.executable === request.executable && JSON.stringify(item.request.args) === JSON.stringify(request.args));
+  const duplicate = round.probes.some(item => item.assessment === assessment && item.attempt < attempt && sameProbeRequest(item.request, request));
   if (duplicate) throw new RunStop('incomplete', 'Reviewer repeated a probe request after receiving its result');
   if (!check || (request.cwd ?? '.') !== '.' || (request.files ?? []).length) {
     const denied = { allowed: false, purpose: request.purpose ?? null, reason: 'Only configured probe commands from the replay root are available.' };
-    round.probes.push({ file: evidenceName, assessment, request, ...denied });
+    round.probes.push({ file: evidenceName, assessment, attempt, request, ...denied });
     return denied;
   }
   const fixture = fs.mkdtempSync(path.join(ctx.output, 'probe-'));
@@ -179,7 +184,7 @@ async function requestedProbe(ctx, round, request, evidenceName, assessment) {
     fs.cpSync(ctx.project, checkout, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
     const checked = await ctx.check(checkout, check);
     const result = { allowed: true, check, purpose: request.purpose ?? null, inputs: request.inputs ?? request.paths ?? [], ...checked };
-    round.probes.push({ file: evidenceName, assessment, request, ...result });
+    round.probes.push({ file: evidenceName, assessment, attempt, request, ...result });
     if (checked.descendantsReclaimed === false) throw new RunStop('incomplete', 'Probe process tree termination is unverified');
     const replacements = [[checkout, '<probe-project>'], [fixture, '<probe>'], [ctx.output, '<run>']];
     return { ...result, stdout: scrubEvidence(result.stdout, replacements), stderr: scrubEvidence(result.stderr, replacements), error: scrubEvidence(result.error, replacements) };
@@ -208,7 +213,7 @@ async function aSession(ctx, round, family, kind, options = {}) {
     if (!report.probes?.length) throw new RunStop('incomplete', `Arm A ${unitKind} did not complete its assignment`);
     for (const probe of report.probes) {
       const name = `probe-${result.record.ordinal}-${probeFiles.length + 1}.json`;
-      const evidence = await requestedProbe(ctx, round, probe, name, firstStep);
+      const evidence = await requestedProbe(ctx, round, probe, name, firstStep, result.record.ordinal);
       probeFiles.push(copyMessage(workspace, name, JSON.stringify(evidence, null, 2)));
     }
     previousResult = result;
@@ -321,7 +326,7 @@ async function pairSkeptic(ctx, round, reviewer, brief) {
       return { findings: report.findings, reply: step.reply };
     }
     const name = `probe-${step.record.ordinal}.json`;
-    const result = await requestedProbe(ctx, round, report.requestedCheck, name, firstStep);
+    const result = await requestedProbe(ctx, round, report.requestedCheck, name, firstStep, step.record.ordinal);
     evidence.push(copyMessage(workspace, name, JSON.stringify(result, null, 2)));
     prior = step;
   }
@@ -436,7 +441,7 @@ async function finishPairLead(ctx, round, initial, family, workspace) {
     }
     for (const probe of report.probes) {
       const name = `probe-${step.record.ordinal}-${evidence.length + 1}.json`;
-      const result = await requestedProbe(ctx, round, probe, name, initial.record.ordinal);
+      const result = await requestedProbe(ctx, round, probe, name, initial.record.ordinal, step.record.ordinal);
       evidence.push(copyMessage(workspace, name, JSON.stringify(result, null, 2)));
     }
     [step] = await ctx.dispatch([{ family, kind: 'pair-lead-probe-resume-' + family, role: 'reviewer', cwd: workspace,
