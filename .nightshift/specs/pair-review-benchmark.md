@@ -1,6 +1,6 @@
 # Pair review benchmark
 
-Status: draft parameters, agreed with the user in chat on 2026-12-02. This draft has not been reviewed, and the open decisions at the end are not settled. It is the start of the second version of the suite that [the seeded-defect suite spec](seeded-defect-suite.md) anticipates, and it serves the decision that [Nightshift-hosted pair review](../features/pair-review.md) leaves to evidence: whether pair review should replace the single-lead loop.
+Status: draft parameters, agreed with the user in chat on 2026-12-02, including the user's answers that day to the decisions the first draft left open. This draft has not been reviewed. The aggregate budget is still open, as the last section says. It is the start of the second version of the suite that [the seeded-defect suite spec](seeded-defect-suite.md) anticipates, and it serves the decision that [Nightshift-hosted pair review](../features/pair-review.md) leaves to evidence: whether pair review should replace the single-lead loop.
 
 ## Question and hypotheses
 
@@ -20,7 +20,7 @@ Both arms run outside the Nightshift runtime, so that friction from the runtime,
 
 **Arm A: the single-lead loop.** A fresh Sol lead assesses the change with the prompt, schema, lens, severity rubric and review model that `buildPrompt` in `internal/runtime/review.js` builds, as the suite already does. A fresh Opus skeptic validates every finding. The controller disposes of each validated finding and repairs those it implements. It then resumes the raising reviewer to close each repaired critical or important finding. A batch that repaired only minor findings goes straight to the fresh gate, as 3.3.45 provides, and the skeptic judges consequence and recovery, as 3.3.47 provides. A fresh lead then assesses the result. The case is clean when a fresh lead's first assessment has no critical or important finding that survives its skeptic.
 
-**Arm B: the pair recipe.** The arm follows the recipe in the user's reference file for pair review, on the version of 2026-12-02. A Sol reviewer and an Opus reviewer each assess the change in a fresh context, and each reviewer's findings go to a skeptic from the other family. When a critical or important finding survives, the two reviewers take alternating turns, starting with the reviewer a coin flip picks, until one turn accepts the other's complete proposal word for word or the pair reaches eight turns. A proposal quotes the exact current text and gives the exact new text. The controller applies the accepted proposal, runs the checks and reviews the result, and every round after an applied edit uses new reviewers. The case is clean when a round has no critical or important finding that survives its skeptics.
+**Arm B: the pair recipe.** The arm follows the recipe in the user's reference file for pair review, on the version of 2026-12-02. A Sol reviewer and an Opus reviewer each assess the change in a fresh context, and each reviewer's findings go to a skeptic from the other family. When a critical or important finding survives, the two reviewers take alternating turns, starting with the reviewer a coin flip picks, until one turn accepts the other's complete proposal word for word or the pair reaches eight turns. A proposal quotes the exact current text and gives the exact new text. The controller applies the accepted proposal word for word, runs the checks and reviews the result, and every round after an applied edit uses new reviewers. The case is clean when a round has no critical or important finding that survives its skeptics. Arm B uses this form of the recipe, in which the reviewers propose exact text and do not edit files, because it is the form the user has tested. The hosted form, in which reviewers commit in a worktree, waits for the confirmation run inside Nightshift, since how to confine a reviewer that can write files and how to set up dependencies in its worktree are not settled.
 
 ## Decision policy
 
@@ -29,6 +29,7 @@ In a real run, the user makes some decisions that a benchmark cannot wait for. B
 - Fix every finding that a surviving critical or important severity, or an agreed commitment, makes required.
 - Defer every optional minor finding.
 - Where a fix depends on a choice that only the user could make, choose the option that changes least.
+- When arm B's pair reaches its eight-turn limit, apply nothing for the findings still in dispute and count them as not fixed, so that a real defect among them shows as an escaped defect, and record that the case reached the limit.
 - Record every point that would have gone to the user, with the policy's answer.
 
 ## Cases
@@ -40,7 +41,23 @@ The cases are review cycles that took several rounds in real deliveries. They ar
 - the state that the first fresh assessment reviewed can be rebuilt, either because it matches a commit or because the runtime's input cache still holds it; and
 - its change is small among the qualifying cases, since fixture size dominates cost.
 
-The benchmark uses six to eight cases, at most one of them from this repository, because its changes are heavy on instruction prose.
+The benchmark uses six to eight cases, at most one of them from this repository, because its changes are heavy on instruction prose. Every case needs at least one confirmed critical or important historical finding: under the decision policy an arm defers every optional minor finding, so a case whose history holds only minor findings would come out clean in its first round and exercise no repair. Such a case may run as an optional control, which checks that both arms stop quickly when nothing serious is wrong.
+
+The mining of 2026-12-02 read the run stores of disco-elysium-companion, FeatherPod-Private, Ring-O-Meter-Private, McpTools and this repository, and proposes these cases, identified by delivery run and task:
+
+| Project | Run | Task | Historical fresh code assessments | Confirmed findings (critical or important) |
+| --- | --- | --- | --- | --- |
+| disco-elysium-companion | `7d13da3f` | `unoffered-file-tools` | 3 | 3 (2) |
+| disco-elysium-companion | `5a3f909b` | `watcher-readout` | 3 | 5 (4) |
+| FeatherPod-Private | `e7d1a3cd` | `probe-then-download` | 5 | 6 (2) |
+| Nightshift | `801754d2` | `completion-row-allowance` | 6 | 9 (1) |
+| disco-elysium-companion | `3765cdf2` | `exhaustion-turn` | 5 | 17 (9) |
+| FeatherPod-Private | `e86c2123` | `key-attempt-intake` | 5 | 3 (0) |
+| Ring-O-Meter-Private | `e8720918` | `precommit-chain` | 6 | 7 (0) |
+
+The last two have no confirmed critical or important finding, so the first can serve only as a control, like the second, unless a sixth case with such a finding replaces it. The counts come from each run's latest state.
+
+The replay was tried on 2026-12-02 with the first case. Its reviewed state was rebuilt from Git objects into a new repository holding a base commit and a change commit. All 571 files matched the hashes the first fresh assessment's receipt recorded, one of them after its CRLF line endings were restored. The change was 8 files, +26/-12, and the case's changed test file passed all 38 tests in the rebuilt state, with packages copied from the live checkout because the lockfiles were identical.
 
 Each case is replayed from its first reviewed state in a fresh directory with no Git history after that state. A worktree is not enough, because it shares the project's object database, and a reviewer that can run Git could read the later fix.
 
@@ -61,7 +78,22 @@ Each arm runs each case twice, because repairs are model-owned and vary between 
 - Deferrals and severity changes, by arm.
 - For arm B, the attribution that tests the hypotheses: findings that only one family raised, changes that the second reviewer made to the first reviewer's proposal, and gaps that only the controller's check caught.
 
-A case that reaches the round cap without a clean verdict is recorded as not converged, with its measures at the cap.
+The round cap is six fresh rounds per arm and case. A case that reaches the cap without a clean verdict is recorded as not converged, with its measures at the cap.
+
+## Criteria for a settled result
+
+The criteria are fixed before any case runs. Each case's two arms are compared directly, run by run.
+
+- **Quality is a gate.** If arm B lets more known defects escape or introduces more regressions than arm A, summed over the cases, arm B loses, whatever its speed.
+- **Arm B wins** when it passes the gate and needs fewer fresh rounds to clean and less wall-clock time in at least five of six cases, or the same share of a larger case set.
+- **The token prediction** holds when arm B spends at most 1.5 times arm A's tokens over the whole benchmark; more than twice arm A's tokens refutes it.
+- **Any other result is inconclusive.** The staged plan in the pair-review record then applies: pair review ships as an opt-in mode, and its receipts inform the decision on the default.
+
+## Budget and pacing
+
+The first estimate, 30M to 100M tokens, was a guess. The shortlisted tasks used between 9M and 127M tokens each in their historical runs, although those sums also count reviews that covered other tasks, so 24 runs could cost well over 100M. The benchmark therefore starts with a pilot: the first case, one run per arm, capped at about 30M tokens across both arms. The pilot's measured cost sets the aggregate budget for the rest.
+
+The benchmark runs one case at a time and pauses after each case, the pilot included, until the user gives the go-ahead for the next, because the user's usage budget resets daily. Within a run, the harness checks the expected cost of each step before starting it, and stops when that step would exceed what remains of the cap, not only when the cap is already spent.
 
 ## Later confirmation
 
@@ -69,9 +101,5 @@ Once Nightshift hosts pair review, both arms run again inside Nightshift on a su
 
 ## Open decisions
 
-- **The form of arm B's fixes.** The recipe has the reviewers propose exact text for the controller to apply. The hosted design has them commit in a worktree. The draft uses the recipe, which is what the user has tested; the hosted form would wait for the confirmation run.
-- **The eight-turn limit in arm B.** At the limit the recipe hands the remaining differences to the user. A proposed policy: apply nothing for the findings still in dispute and count them as not fixed, so that a real defect among them shows as an escape.
-- **The round cap.** A proposed cap is eight fresh rounds per arm and case.
-- **The same-family ablation.** An optional arm B with two reviewers from one family would show whether the second family earns its place.
-- **The criteria for a settled result.** What margin on which measures would settle the question, stated before any case runs.
-- **The budget.** An explicit aggregate token cap. The estimate of 30M to 100M tokens is unmeasured until the first case's cost is known.
+- **The aggregate budget**, which the user sets from the pilot's measured cost.
+- **The same-family ablation**, an optional arm B with two reviewers from one family. It is left out of the first pass, and runs only if arm B wins and the findings that only one family raised are too few to show whether the second family earns its cost.
