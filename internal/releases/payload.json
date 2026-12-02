@@ -210,8 +210,8 @@
     },
     {
       "path": "internal/runtime/cli.js",
-      "bytes": 30868,
-      "sha256": "2c36da6b442393485c3492126149b8e732c3ff4edcc8cba49e8ca4fcf0b2ddf4"
+      "bytes": 32192,
+      "sha256": "5581ee2e1b5321a11d015b7d1fe84364aeb06980d48060cd4c6b714fe8b982d8"
     },
     {
       "path": "internal/runtime/close.js",
