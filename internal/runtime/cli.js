@@ -230,8 +230,8 @@ async function execute(root, request, dependencies = {}) {
       const currencyScopes = request.review.dialogue && request.review.kind !== 'skeptic' ? request.review.dialogue.findingIds.map(id => scopeOf(task.findings.find(saved => saved.id === id))) : assigned.map(finding => (finding ? scopeOf(finding) : null));
       const lens = assigned.length > 0 && assigned.every(finding => finding && findingKind(finding, task) === 'docs') ? 'docs' : undefined;
       const continuation = continued?.continuation;
-      // A recorded pre-launch check advances the revision, so registration expects the revision the check last wrote.
-      const registered = store.update(request.actor, vibeCheck.revision ?? state.revision, 'dispatch-started', current => {
+      // A recorded pre-launch check advances the revision, so after one ran registration expects the current revision.
+      const registered = store.update(request.actor, vibeCheck.ran ? store.read().revision : state.revision, 'dispatch-started', current => {
         requireCondition(!current.baseSha || current.baseSha === request.review.baseSha, 'changed-base', 'Cumulative run review must retain its original base');
         current.baseSha = request.review.baseSha;
         // A resumed dispatch holds its known session from the start, so a concurrent resume of the same session is refused.

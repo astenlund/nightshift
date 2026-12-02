@@ -41,11 +41,13 @@ function judge(summary, exitCode, version, model, level) {
 
 // Returns the dependency eligibility calls as vibeCheck. request is the dispatch request, whose actor owns the run; helperProcess is
 // the runtime process the dispatch identified, so reconciliation can tell when the check's owner ended.
-// Each of its writes expects the revision the previous one produced, starting from the request's, so a concurrent change to the run
-// is refused; check.revision is the revision after its last write, for the dispatch's registration.
+// Its writes use the run's current revision, as a reserved operation's do, so a hook or a background dispatch that writes the run
+// while Vibe starts cannot leave the check's record unsettled; check.ran tells the dispatch that its registration must read the
+// revision again.
 function recordedCheck(store, request, helperProcess, dependencies = {}) {
   const write = (kind, change) => {
-    check.revision = store.update(request.actor, check.revision, kind, change).revision;
+    check.ran = true;
+    store.update(request.actor, store.read().revision, kind, change);
   };
   const check = async ({ candidate, file, version, level, isolation }) => {
     const id = randomUUID();
@@ -107,7 +109,7 @@ function recordedCheck(store, request, helperProcess, dependencies = {}) {
 
     return outcome;
   };
-  check.revision = request.revision;
+  check.ran = false;
 
   return check;
 }

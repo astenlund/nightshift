@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const test = require('node:test');
-const { DIMENSIONS, obligationBrief, reviewGate } = require('../internal/runtime/lifecycle');
+const { DIMENSIONS, obligationBrief, reviewGate, transition } = require('../internal/runtime/lifecycle');
 const { RunStore } = require('../internal/runtime/store');
 const { hash } = require('../internal/runtime/evidence');
 const { readReceipt, validateRequest } = require('../internal/runtime/review');
@@ -1111,6 +1111,11 @@ test('a pre-launch check without proof that its process tree ended fails the req
 
   // Act
   const error = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', candidates: [GLM, SOL], substitutionReason: 'Sol stands in when the Vibe check refuses' } }, { ...REAL_CHECK, runContained, runAgent: options => agent(options, { calls }) }).then(() => null, caught => caught);
+  // A later dispatch still runs and the run it reports keeps the unverified check; completion, like resume, waits for its reconciliation.
+  const later = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', candidates: [SOL] } }, { runAgent: options => agent(options) });
+  const settled = structuredClone(f.store.read());
+  for (const task of settled.tasks) task.status = 'complete';
+  const completion = (() => { try { transition(settled, { action: 'complete' }); return null; } catch (caught) { return caught; } })();
   await f.act({ action: 'stop', kind: 'user-stop', reason: 'Fixture stop after the unverified check' });
   const resume = await f.act({ action: 'resume', authority: 'Fixture resumption' }).then(() => null, caught => caught);
 
@@ -1119,13 +1124,43 @@ test('a pre-launch check without proof that its process tree ended fails the req
   assert.match(error.message, /its isolation stays at \.nightshift\/runs\/v\/[0-9a-f]{8}, and no other candidate was started$/);
   assert.deepEqual(calls, []);
   const workers = f.store.read().workers;
-  assert.deepEqual(workers.filter(worker => worker.role !== 'operation' || worker.action === 'vibe-check').map(worker => [worker.role, worker.action, worker.status]), [['operation', 'vibe-check', 'unverified']]);
+  // The failed request registered no reviewer; the only reviewer is the later Sol dispatch's.
+  assert.deepEqual(workers.filter(worker => worker.role !== 'operation' || worker.action === 'vibe-check').map(worker => [worker.role, worker.action, worker.status, worker.host]), [['operation', 'vibe-check', 'unverified', undefined], ['reviewer', undefined, 'complete', 'codex']]);
   assert.equal(workers.find(worker => worker.action === 'vibe-check').isolation, error.message.match(/\.nightshift\/runs\/v\/[0-9a-f]{8}/)[0]);
   assert.equal(isolations(f).length, 1);
   assert.equal(resume.code, 'active-workers');
+  assert.equal(later.receipt.host, 'codex');
+  assert.deepEqual(obligationBrief(f.store.read()).workers.filter(worker => worker.action === 'vibe-check').map(worker => worker.status), ['unverified']);
+  assert.equal(completion.code, 'active-workers');
   // The check carries an invalid key in place of the inherited credential, and runs the reviewer agent headless.
   assert.equal(launches.length, 1);
   assert.equal(launches[0].env.MISTRAL_API_KEY, require('../internal/runtime/vibe-check').INVALID_KEY);
   assert.deepEqual(launches[0].args.slice(0, 2), [FAKE_VIBE, '--workdir']);
   assert.ok(launches[0].args.includes('--agent') && launches[0].args.includes('--output-dir'));
+});
+
+test('a pre-launch check settles its record and removes its isolation when another writer changes the run while it runs', async t => {
+  // Arrange
+  const f = fixture(t);
+  await f.check();
+  // A hook observation or a background dispatch's progress can write the run while Vibe starts; the fake export is missing, so the
+  // check refuses the candidate and Sol stands in.
+  const runContained = async (file, args, options) => {
+    options.onPrepared({ runnerPid: 4242 });
+    f.store.update(actor, f.store.read().revision, 'dispatch-progress', () => {});
+    options.onStarted({ pid: 4243, runnerPid: 4242, contained: true });
+    f.store.update(actor, f.store.read().revision, 'dispatch-progress', () => {});
+    options.onFinished({ descendantsReclaimed: true, code: 1 });
+    return { code: 1, stdout: '', stderr: '', descendantsReclaimed: true };
+  };
+
+  // Act
+  const lead = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', candidates: [GLM, SOL], substitutionReason: 'Sol stands in when the Vibe check refuses' } }, { ...REAL_CHECK, runContained, runAgent: options => agent(options) });
+
+  // Assert
+  assert.equal(lead.receipt.host, 'codex');
+  assert.equal(lead.receipt.ineligible[0].code, 'vibe-configuration-refused');
+  assert.match(lead.receipt.ineligible[0].reason, /wrote no readable export\.json$/);
+  assert.deepEqual(checkWorkers(f).map(worker => worker.status), ['complete']);
+  assert.deepEqual(isolations(f), []);
 });
