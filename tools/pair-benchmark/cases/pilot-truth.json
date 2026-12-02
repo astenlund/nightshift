@@ -24,8 +24,8 @@
     {
       "id": "url-probe-follows-urls-inside-uploads",
       "sourceReceipt": "2da15353-ddbe-4499-9dfa-bd4e644edacf",
-      "presentInitially": false,
-      "classification": "historical-regression",
+      "presentInitially": true,
+      "classification": "Known defect present in the first reviewed state. The first draft recorded it as a historical regression introduced by the F1 repair; on 2026-12-02 an independent Astra tester found it present in the baseline, and the user agreed to correct the entry.",
       "severity": "critical",
       "consequence": "Any user who can upload (Admin or a non-admin FeedOwner) can make the production server send HTTP(S) GET requests to hosts of their choosing, including loopback and VNet-internal addresses. They upload a file that is an HLS playlist (for example named evil.m3u8, or possibly a sniffed .mp3), and the server's new URL duration probe opens the segment and key URLs listed inside it. Before this change, the server's ffprobe only ever read the downloaded local copy. ffmpeg's file protocol whitelist (file,crypto,data) blocks remote segment URLs there, so no upload could direct server-side network requests. The fallback then downloads and probes locally, so the requests are made even though the job continues.",
       "evidence": "ProcessTranscriptionAsync sends every request whose extension is not in ConvertExtensions (.m4a/.m4b/.mp4) to TryProbePendingBlobAsync. The agreed outcome named MP3/WAV/OGG/FLAC, but nothing restricts the URL probe to those. UploadEpisode accepts any file name: InputValidation.IsValidFilename only rejects '..', leading slashes and the characters / \\ : * ? \" < > | NUL, and checks no extension. With normalize=true, QueueNormalizationJobAsync stores the file as-is through UploadPendingAudioAsync (no content type, so it is served as application/octet-stream) and submits the transcription request. FFprobeAudioDurationProbe.GetDurationAsync(Uri) then runs FFProbe.AnalyseAsync(source, customArguments: \"-rw_timeout N\"). There is no forced input format (-f) and no restricted -protocol_whitelist, so ffprobe picks the demuxer from the content and the URL's extension. For an http(s) top-level input, nested opens inherit the http protocol's default whitelist (http,https,tls,...). The HLS demuxer opens each http(s) segment URL in the playlist on whatever host it names; that is ordinary HLS behaviour (playlist and segments on different hosts). With the local-file input of the old order, the same playlist fails with \"Protocol 'http' not on whitelist 'file,crypto,data'\". Every other ffmpeg/ffprobe call in the codebase (AudioNormalizationService, WavConverter, NormalizationFunction, the CLI FFmpegService) reads local files, so this is the first network-sourced parse of user content. The new tests serve only a genuine FLAC, a 404 and a silent socket, so none exercises hostile content. Probe ffprobe-hls-cross-host-fetch runs the host's FFMpegCore-downloaded ffprobe 6.1 with the same arguments. It checks whether a second loopback host, named only inside the served playlist, receives a request for an .m3u8 URL and for an .mp3 URL, and compares that with the local-file read. The finding is withdrawn if host B receives nothing in both HTTP scenarios.",
@@ -37,6 +37,21 @@
         {
           "path": "FeatherPod.Shared/Services/FFprobeAudioDurationProbe.cs",
           "location": "GetDurationAsync(Uri source, CancellationToken ct)"
+        }
+      ]
+    },
+    {
+      "id": "batch-signs-second-sas-url",
+      "presentInitially": true,
+      "severity": "important",
+      "classification": "Known defect present in the first reviewed state, added on 2026-12-02 from the final reviews and the Astra verification, which found it in the baseline and in every final state, partly fixed only in repetition 2 arm B.",
+      "consequence": "After a successful URL probe, batch submission signs a new SAS URL instead of reusing the probe URL; a failed user-delegation-key refresh at that point fails a job whose probe URL is still valid.",
+      "evidence": "TryProbePendingBlobAsync signs a URL and returns only the duration; the over-cap and Fast-unavailable paths call TranscribeViaBatchAsync, which signs the pending blob again.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "FeatherPod.Server/Services/TranscriptionBackgroundService.cs",
+          "location": "TryProbePendingBlobAsync / TranscribeViaBatchAsync"
         }
       ]
     }
