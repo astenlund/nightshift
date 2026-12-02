@@ -54,6 +54,25 @@
           "location": "TryProbePendingBlobAsync / TranscribeViaBatchAsync"
         }
       ]
+    },
+    {
+      "id": "routing-tests-miss-probe-download-order",
+      "presentInitially": true,
+      "severity": "important",
+      "classification": "Known defect present in the first reviewed state, added on 2026-12-02 by the user's decision. Skeptics refuted it four times in the pilot, arguing that the over-cap test catches any download placed before the probe; the resumed Astra testers showed that a download started while a slow real probe is pending escapes every test, because the fake probe returns a completed task.",
+      "consequence": "A refactor that starts downloading while the URL probe is still pending passes the suite, so over-cap MP3/WAV/OGG/FLAC uploads are downloaded again, which the change exists to prevent, and nothing reports the regression because the transcription still completes.",
+      "evidence": "The requirement says the under-cap test covers \"URL probe then exactly one download then Fast\". Mp3UnderFastCap_ProbesByUrlThenDownloadsOnceForFast and UrlProbeFails_DownloadsAndProbesLocally_WithoutLoggingTheSasUrl assert separate call lists after completion, not their order. The fake duration probe in TranscriptionTestHarness returns an already-completed task, so no test exercises a download that overlaps a pending probe.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "FeatherPod.Tests/Services/FastTranscriptionTests.cs",
+          "location": "Mp3UnderFastCap_ProbesByUrlThenDownloadsOnceForFast / UrlProbeFails_DownloadsAndProbesLocally_WithoutLoggingTheSasUrl"
+        },
+        {
+          "path": "FeatherPod.Tests/Helpers/TranscriptionTestHarness.cs",
+          "location": "fake duration probe"
+        }
+      ]
     }
   ]
 }
