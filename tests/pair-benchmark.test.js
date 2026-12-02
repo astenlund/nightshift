@@ -605,6 +605,21 @@ test('the native host launches a non-Vibe step through its executable lookup and
   assert.equal(result.failure, null);
 });
 
+test('the native host gives the Vibe launcher an artifacts folder that exists', async t => {
+  fs.mkdirSync(TMP, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(TMP, 'pair-benchmark-vibe-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const result = await nativeHost({ family: 'vibe', kind: 'final-assessment', prompt: 'Assess.', cwd: dir, schema: null, directory: dir, systemFile: path.join(dir, 'system.md'), tokenLimit: 10, timeoutMs: 1000 }, {
+    launchVibe: async options => {
+      fs.writeFileSync(path.join(options.artifacts, 'prompt.md'), options.prompt, { flag: 'wx' });
+
+      return { status: 'complete', attributionVerified: true, exit: { descendantsReclaimed: true }, output: '{}', tokens: 3, session: 'vibe-1' };
+    },
+  });
+  assert.equal(result.failure, null);
+  assert.equal(result.tokens, 3);
+});
+
 test('codex steps keep the elevated Windows sandbox that the ignored user config would have supplied', () => {
   const step = { family: 'codex', cwd: path.join(TMP, 'reviewer'), schema: null, directory: path.join(TMP, 'step'), resume: null };
   for (const args of [command(step, null), command({ ...step, resume: 'thread-1' }, 'thread-1')]) {

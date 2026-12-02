@@ -199,6 +199,8 @@ async function nativeHost(step, { launchVibe = runVibe, resolveExecutable = reso
   const { family, prompt, cwd, schema, directory, resume, timeoutMs } = step;
   if (family === 'vibe') {
     const artifacts = path.join(directory, 'native-vibe');
+    // The launcher writes its prompt file into this folder without creating it.
+    fs.mkdirSync(artifacts, { recursive: true });
     const model = MODELS.vibe;
     const result = await launchVibe({
       model, protectedRoot: path.resolve(__dirname, '../..'), cwd, systemFile: step.systemFile, prompt, schema, artifacts, timeoutMs, effort: 'high',
