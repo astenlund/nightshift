@@ -171,21 +171,48 @@ function relatedSurfaces(left, right) {
 const sameProbeRequest = (left, right) => left.executable === right.executable && JSON.stringify(left.args) === JSON.stringify(right.args)
   && JSON.stringify(left.files ?? []) === JSON.stringify(right.files ?? []);
 
+const FINISH_AFTER_DENIAL = 'Your probe requests were denied, and no further probes are available. Complete your assessment now: report your findings, and mark every point that the denied probes would have decided as unverified.';
+
+// A probe file stays inside the copy: a relative path with no parent segment, and text content.
+function safeProbeFile(file) {
+  if (typeof file?.path !== 'string' || !file.path || typeof file.content !== 'string' || path.isAbsolute(file.path) || /^[a-z]:/i.test(file.path)) return false;
+
+  return !file.path.split(/[/\\]+/).includes('..');
+}
+
 async function requestedProbe(ctx, round, request, evidenceName, assessment, attempt) {
   const check = [...ctx.definition.checks, ...(ctx.definition.probes ?? [])].find(item => item.executable === request.executable && JSON.stringify(item.args) === JSON.stringify(request.args));
   const duplicate = round.probes.some(item => item.assessment === assessment && item.attempt < attempt && sameProbeRequest(item.request, request));
   if (duplicate) throw new RunStop('incomplete', 'Reviewer repeated a probe request after receiving its result');
-  if (!check || (request.cwd ?? '.') !== '.' || (request.files ?? []).length) {
-    const denied = { allowed: false, purpose: request.purpose ?? null, reason: 'Only configured probe commands from the replay root are available.' };
-    round.probes.push({ file: evidenceName, assessment, attempt, request, ...denied });
+  const deny = (reason, inspection = null) => {
+    const denied = { allowed: false, purpose: request.purpose ?? null, reason };
+    round.probes.push({ file: evidenceName, assessment, attempt, request, inspection, ...denied });
     return denied;
+  };
+  const files = request.files ?? [];
+  if (!check || (request.cwd ?? '.') !== '.') return deny('Only configured probe commands from the replay root are available.');
+  if (!Array.isArray(files) || files.some(file => !safeProbeFile(file))) return deny('Probe files must be relative paths inside the isolated copy, each with text content.');
+  // As the operating brief requires of a controller, model-written probe files run only after the controller has inspected them,
+  // since they run with the user's rights and an isolated copy is not a sandbox.
+  let inspection = null;
+  if (files.length) {
+    inspection = await controller(ctx, 'probe-review',
+      'A reviewer asks to run a configured command in an isolated copy of the case after writing the files below into it. Inspect the exact command and every file. Approve only if all their effects stay inside the isolated copy and serve the stated verification. Return {approve, reason}.',
+      { command: [check.executable, ...(check.args ?? [])], purpose: request.purpose ?? null, files });
+    if (typeof inspection.approve !== 'boolean' || typeof inspection.reason !== 'string' || !inspection.reason.trim()) throw new Error('Controller must approve or decline a probe with a reason');
+    if (!inspection.approve) return deny(`The controller declined the probe: ${inspection.reason}`, inspection);
   }
   const fixture = fs.mkdtempSync(path.join(ctx.output, 'probe-'));
   const checkout = path.join(fixture, 'project');
   try {
     fs.cpSync(ctx.project, checkout, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
+    for (const file of files) {
+      const target = path.join(checkout, file.path);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, file.content);
+    }
     const checked = await ctx.check(checkout, check);
-    const result = { allowed: true, check, purpose: request.purpose ?? null, inputs: request.inputs ?? request.paths ?? [], ...checked };
+    const result = { allowed: true, check, purpose: request.purpose ?? null, inputs: request.inputs ?? request.paths ?? [], inspection, ...checked };
     round.probes.push({ file: evidenceName, assessment, attempt, request, ...result });
     if (checked.descendantsReclaimed === false) throw new RunStop('incomplete', 'Probe process tree termination is unverified');
     const replacements = [[checkout, '<probe-project>'], [fixture, '<probe>'], [ctx.output, '<run>']];
@@ -203,21 +230,33 @@ async function aSession(ctx, round, family, kind, options = {}) {
   const probeFiles = [];
   let previousResult;
   let firstStep;
+  let allDenied = false;
+  let askedToFinish = false;
   for (let attempt = 0; ; attempt++) {
     const { request, prompt, schema } = armARequest({ kind, family, definition: ctx.definition, workspace,
       acknowledgements: ctx.acknowledgements, ...options, probeFiles });
+    const resumeNote = askedToFinish ? FINISH_AFTER_DENIAL : 'Continue your assignment using the returned checks.';
     const [result] = await ctx.dispatch([{ family, kind: attempt ? unitKind + '-probe-resume' : unitKind, role,
-      cwd: workspace, prompt: previousResult ? prompt + LF + 'Continue your assignment using the returned checks.' : prompt,
+      cwd: workspace, prompt: previousResult ? prompt + LF + resumeNote : prompt,
       schema, resume: previousResult?.session ?? options.resume }]);
     firstStep ??= result.record.ordinal;
     const report = parseA(result.reply, request);
     if (report.status === 'complete') return { ...result, report, request, workspace };
-    if (!report.probes?.length) throw new RunStop('incomplete', `Arm A ${unitKind} did not complete its assignment`);
+    if (!report.probes?.length) {
+      // A reviewer whose every probe was denied has nothing left to ask for; it gets one turn to finish with what stays unverified.
+      if (!allDenied || askedToFinish) throw new RunStop('incomplete', `Arm A ${unitKind} did not complete its assignment`);
+      askedToFinish = true;
+      previousResult = result;
+      continue;
+    }
+    const results = [];
     for (const probe of report.probes) {
       const name = `probe-${result.record.ordinal}-${probeFiles.length + 1}.json`;
       const evidence = await requestedProbe(ctx, round, probe, name, firstStep, result.record.ordinal);
+      results.push(evidence);
       probeFiles.push(copyMessage(workspace, name, JSON.stringify(evidence, null, 2)));
     }
+    allDenied = results.every(evidence => evidence.allowed === false);
     previousResult = result;
   }
 }
@@ -461,19 +500,31 @@ async function selectEdits(ctx, round, plan) {
 async function finishPairLead(ctx, round, initial, family, workspace) {
   let step = initial;
   const evidence = [];
+  let allDenied = false;
+  let askedToFinish = false;
   for (;;) {
     const report = pairLeadReply(step.reply);
     if (report.status === 'complete') {
       for (const file of evidence) fs.unlinkSync(path.join(workspace, file));
       return { family, workspace, session: step.session, findings: report.findings, reply: step.reply };
     }
-    for (const probe of report.probes) {
-      const name = `probe-${step.record.ordinal}-${evidence.length + 1}.json`;
-      const result = await requestedProbe(ctx, round, probe, name, initial.record.ordinal, step.record.ordinal);
-      evidence.push(copyMessage(workspace, name, JSON.stringify(result, null, 2)));
+    if (!report.probes.length) {
+      // As in arm A, a lead whose every probe was denied gets one turn to finish with what stays unverified.
+      if (!allDenied || askedToFinish) throw new RunStop('incomplete', 'Pair lead did not complete its review');
+      askedToFinish = true;
+    } else {
+      const results = [];
+      for (const probe of report.probes) {
+        const name = `probe-${step.record.ordinal}-${evidence.length + 1}.json`;
+        const result = await requestedProbe(ctx, round, probe, name, initial.record.ordinal, step.record.ordinal);
+        results.push(result);
+        evidence.push(copyMessage(workspace, name, JSON.stringify(result, null, 2)));
+      }
+      allDenied = results.every(result => result.allowed === false);
     }
+    const prompt = pairReviewPrompt(ctx.definition, ctx.acknowledgements, evidence);
     [step] = await ctx.dispatch([{ family, kind: 'pair-lead-probe-resume-' + family, role: 'reviewer', cwd: workspace, schema: pairLead,
-      prompt: pairReviewPrompt(ctx.definition, ctx.acknowledgements, evidence), resume: step.session }]);
+      prompt: askedToFinish ? prompt + LF + FINISH_AFTER_DENIAL : prompt, resume: step.session }]);
   }
 }
 

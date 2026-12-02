@@ -106,7 +106,8 @@ function pairLeadReply(reply) {
   if (!['clean', 'not clean', 'incomplete'].includes(verdict)) throw new Error('Pair review lacks a valid verdict');
   if (!Array.isArray(report.findings) || !Array.isArray(report.unchecked) || !Array.isArray(report.probes)) throw new Error('Pair review lacks findings, unchecked items or probes');
   if (verdict === 'incomplete') {
-    if (report.findings.length || !report.probes.length || report.probes.some(probe => !validProbe(probe))) throw new Error('Incomplete pair review lacks a deciding probe');
+    // An incomplete review with no probe is passed on, so that the harness decides whether the lead gets a turn to finish.
+    if (report.findings.length || report.probes.some(probe => !validProbe(probe))) throw new Error('Incomplete pair review has findings or an invalid probe');
     return { status: 'incomplete', probes: report.probes };
   }
   if (report.probes.length) throw new Error('Complete pair review cannot request a probe');

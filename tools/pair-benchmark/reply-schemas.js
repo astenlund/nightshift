@@ -57,6 +57,7 @@ const controllers = {
   'refutations-b': object({ refutations: list(object({ id: text, corroborated: boolean, evidence: text })) }),
   'choices-b': object({ selections: list(object({ id: text, option: text, reason: text })) }),
   'verify-b': object({ assessment: text, gaps: list(surface) }),
+  'probe-review': object({ approve: boolean, reason: text }),
 };
 
 module.exports = { pairLead, pairSkeptic, pairTurn, controllers };

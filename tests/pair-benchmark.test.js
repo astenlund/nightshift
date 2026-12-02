@@ -323,6 +323,20 @@ test('arm B drops edits for optional minor findings and accepts no-change entrie
   assert.deepEqual(summary.rounds[0].droppedEdits.map(edit => edit.path), ['notes.md']);
 });
 
+test('an arm B lead whose probe is declined gets one turn to finish its review', async t => {
+  const withFiles = { ...probe, cwd: '.', inputs: [], files: [{ path: 'probe-note.txt', content: 'x' + LF }] };
+  const lead = (verdict, probes) => ({ verdict, findings: [], unchecked: [], probes });
+  const prompts = [];
+  const { summary } = await run(t, 'B', [
+    step('pair-lead-codex', lead('incomplete', [withFiles]), 'codex'), bLead('claude'),
+    step('probe-review', { approve: false, reason: 'The file would change the build.' }, 'claude'),
+    step('pair-lead-probe-resume-codex', lead('incomplete', []), 'codex'),
+    step('pair-lead-probe-resume-codex', lead('clean', []), 'codex'),
+  ], { inspect: task => prompts.push(task.prompt) });
+  assert.equal(summary.status, 'clean', summary.reason);
+  assert.match(prompts.at(-2), /Complete your assessment now/);
+});
+
 test('arm B reaches agreement in two turns and applies the accepted text', async t => {
   const { definition, summary, calls, output, project } = await run(t, 'B', [
     ...bStart,
@@ -512,10 +526,55 @@ test('an incomplete arm A probe counts once after the resumed lead completes', a
   assert.equal(calls[1].resume, 'stub-1');
 });
 
+test('a probe with files runs after the controller approves it, with its files in the isolated copy', async t => {
+  const withFiles = { ...probe, files: [{ path: 'probe-note.txt', content: 'added by the reviewer' + LF }] };
+  const seen = [];
+  const { summary, calls } = await run(t, 'A', [
+    step('lead', task => ({ ...aReport()(task), status: 'incomplete', probes: [withFiles] }), 'codex', 2),
+    step('probe-review', { approve: true, reason: 'The file only adds a note; the command is the configured test.' }, 'claude'),
+    step('lead-probe-resume', aReport(), 'codex', 3),
+  ], { checkRunner: async cwd => {
+    if (cwd.includes('probe-')) seen.push(fs.readFileSync(path.join(cwd, 'probe-note.txt'), 'utf8'));
+    return { code: 0, stdout: '', stderr: '', error: null };
+  } });
+  assert.equal(summary.status, 'clean', summary.reason);
+  assert.deepEqual(seen, ['added by the reviewer' + LF]);
+  assert.equal(summary.rounds[0].probes[0].allowed, true);
+  assert.equal(summary.rounds[0].probes[0].inspection.approve, true);
+  assert.ok(calls.some(item => item.kind === 'probe-review'));
+});
+
+test('a declined probe is denied, and a reviewer left incomplete is asked once to finish its assessment', async t => {
+  const withFiles = { ...probe, files: [{ path: 'probe-note.txt', content: 'x' + LF }] };
+  const prompts = [];
+  const { summary } = await run(t, 'A', [
+    step('lead', task => ({ ...aReport()(task), status: 'incomplete', probes: [withFiles] }), 'codex', 2),
+    step('probe-review', { approve: false, reason: 'The file would change the build.' }, 'claude'),
+    step('lead-probe-resume', task => ({ ...aReport()(task), status: 'incomplete', probes: [] }), 'codex', 3),
+    step('lead-probe-resume', aReport(), 'codex', 4),
+  ], { inspect: task => prompts.push(task.prompt) });
+  assert.equal(summary.status, 'clean', summary.reason);
+  assert.equal(summary.rounds[0].probes[0].allowed, false);
+  assert.match(summary.rounds[0].probes[0].reason, /declined/);
+  assert.match(prompts.at(-2), /Complete your assessment now/);
+});
+
+test('a probe file that would land outside the isolated copy is denied without inspection', async t => {
+  const escaping = { ...probe, files: [{ path: '../escape.txt', content: 'x' + LF }] };
+  const { summary, calls } = await run(t, 'A', [
+    step('lead', task => ({ ...aReport()(task), status: 'incomplete', probes: [escaping] }), 'codex', 2),
+    step('lead-probe-resume', aReport(), 'codex', 3),
+  ]);
+  assert.equal(summary.status, 'clean', summary.reason);
+  assert.equal(summary.rounds[0].probes[0].allowed, false);
+  assert.ok(!calls.some(item => item.kind === 'probe-review'));
+});
+
 test('two probes of one command in the same report are not a repeated request', async t => {
   const variant = { ...probe, id: 'check-old-value', files: [{ path: SOURCE, content: 'old' }] };
   const { summary } = await run(t, 'A', [
     step('lead', task => ({ ...aReport()(task), status: 'incomplete', probes: [probe, variant] }), 'codex', 2),
+    step('probe-review', { approve: false, reason: 'The old value is not the experiment the finding needs.' }, 'claude'),
     step('lead-probe-resume', aReport(), 'codex', 3),
   ]);
   assert.equal(summary.status, 'clean', summary.reason);
