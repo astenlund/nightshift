@@ -743,6 +743,12 @@ Raised by the fresh docs review `dc0a734d` in this repository's delivery `7ddcff
 
 Run the same scenario several times on Opus and on Sol. Give a fresh agent the whole Review and repair paragraph of the brief and the dialogue paragraph of the skill, describe an optional finding about a misreading whose factual part a skeptic confirmed, a scenario run in which a fresh agent read the text correctly and a lead reviewer that still disputes the reading, and ask for the next action. A dialogue, alone or before a deferral, counts as a misreading, and a direct deferral that cites the transcript counts as a correct reading. Apply the skeptic's proposed clause, "other than a finding that takes the single scenario run above", to the brief's dialogue sentence, and have the skill's dialogue sentence point to the brief's route for such a finding, since the skill does not state the scenario rule, only if a run shows a misreading or a release that changes instruction text touches those sentences anyway. Instruction changes ship with a version increase. Tracking does not authorize implementation.
 
+### Give the first spec reviewer the evidence the spec cites
+
+Recorded at the follow-up triage of this repository's delivery `c6899cfb` on 2026-12-02 by the user's decision. The governing spec of that delivery reported zero-cost probes of installed Vibe 3.1.5 whose saved exports, configuration files and stderr lived under the session's `.tmp` folder, and the first fresh spec dispatches named only the spec in `artifactPaths`. Three fresh assessments (`bc9db324`, `bbe5500b`, `4cc8b377`) returned `incomplete`, asking for those files, the dispatch export of `0520c6c1` or `README.md`, and each needed a resume or another fresh dispatch; the spec review took about 40M tokens over 23 receipts before implementation started.
+
+Have the controller put every saved evidence file that a spec under review cites, such as probe outputs, exports and reports, into the first spec dispatch's `artifactPaths`, and name what each file is in the request, in the operating brief's guidance for spec assessment. Operating guidance ships with a version increase. Tracking does not authorize implementation.
+
 ## History
 
 Implemented quick wins are archived in [`QUICK_WINS_HISTORY.md`](QUICK_WINS_HISTORY.md), consulted only on demand so the active backlog above stays scannable. When a quick win lands or is retired, append its entry there rather than to this file.
