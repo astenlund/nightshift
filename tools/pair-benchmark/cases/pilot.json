@@ -1,0 +1,33 @@
+{
+  "root": "C:/Git/FeatherPod-Private",
+  "runId": "e7d1a3cd-affb-4f5c-92c2-93346a6426f1",
+  "taskId": "probe-then-download",
+  "receiptId": "0368387c-dc9c-4933-9f3f-765f79e8d81f",
+  "baseCommit": "fa8bd2dcf926fb39eeae5fc6da83839fa91efe72",
+  "pilot": true,
+  "checks": [
+    {
+      "executable": "dotnet",
+      "args": [
+        "build",
+        "FeatherPod.sln",
+        "--no-incremental"
+      ],
+      "timeoutMs": 480000
+    },
+    {
+      "executable": "dotnet",
+      "args": [
+        "test",
+        "FeatherPod.Tests/FeatherPod.Tests.csproj",
+        "--no-build",
+        "--filter",
+        "FullyQualifiedName~FastTranscriptionTests|FullyQualifiedName~FFprobeAudioDurationProbeTests"
+      ],
+      "timeoutMs": 180000,
+      "dependsOnPrevious": true
+    }
+  ],
+  "requirement": "1) IAudioDurationProbe gains GetDurationAsync(Uri source, CancellationToken ct) beside the local-path method; FFprobeAudioDurationProbe implements it via FFMpegCore 5.4.0 FFProbe.AnalyseAsync(Uri, ...), keeping the rule that a zero or missing duration is a probe failure. 2) In TranscriptionBackgroundService with Fast enabled, for files not needing conversion (MP3/WAV/OGG/FLAC): generate the pending-blob SAS URL and probe duration via that URL first; at or under FastMaxDurationMinutes download then Fast (Fast-unavailable still falls back to batch via the SAS URL); over the cap go straight to batch via the SAS URL with no download. 3) M4A/M4B/MP4 unchanged: download, convert to WAV, probe the WAV locally. 4) If the URL probe fails, log a warning and fall back to the old order (download, then local probe), so no transcription that succeeds today fails; the warning names the blob but never logs the SAS URL or raw ffprobe error text. Tests via TranscriptionTestHarness (fake probe gains URL duration, URL-failure switch, record of which method ran): MP3 over cap with Fast on has no pending download, URL probe, batch gets the SAS URL; MP3 under cap has URL probe then exactly one download then Fast; URL probe failure falls back to download plus local probe and completes; M4A still probes the WAV path and never the URL. Each new routing test is mutation-checked against the old download-first order. An [FFmpegFact] test probes a small generated audio file over a local HTTP listener through the real URL method. Backlog: move the quick win to QUICK_WINS_HISTORY.md citing the commit subject, update the probe-first note in .nightshift/features/transcription-background-service-decomposition.md from plan to fact, update the IAudioDurationProbe doc comment. No infrastructure or config changes.",
+  "truth": "pilot-truth.json"
+}

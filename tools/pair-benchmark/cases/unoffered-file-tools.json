@@ -1,0 +1,19 @@
+{
+  "root": "C:/Git/disco-elysium-companion",
+  "runId": "7d13da3f-a001-47d1-92da-fb095d231f33",
+  "taskId": "unoffered-file-tools",
+  "receiptId": "17c036f7-00be-482a-b67a-cd5c3f9d0239",
+  "baseCommit": "be14b070536ce4e3af7c238308a16a0005cd55cf",
+  "checks": [
+    {
+      "executable": "node",
+      "args": [
+        "--test",
+        "--test-concurrency=1",
+        "runtime/test/claude-provider.test.ts"
+      ]
+    }
+  ],
+  "requirement": "Separate the tool table from the list offered to the model: production options.tools offers WebSearch, WebFetch and AskUserQuestion and, of the file tools, only those a slice has admitted (currently none; the Research cache read access slice will add Read), while the tool table and PreToolUse hook keep governing admission. runtime/test/live/probe-provider.ts checks the session's reported tools against the offered list; runtime/test/live/probe-file-tool-footprint.ts explicitly offers the file tools it measures instead of inheriting the production list. Unit tests assert the offered list and that the provider passes it. The Tool boundary row under Claude Agent SDK provider in .nightshift/features/companion-execution-runtime.md is reworded as the bug entry states (the tool table governs admission; options.tools lists, of the file tools, only admitted ones, and keeps the other allowed tools), with a sweep of other documentation the change leaves stale. Verification: relevant runtime unit tests plus one live untraced probe-provider run confirming the session reports only the offered tools (user-approved). The traced proof that an unoffered call touches no target is deferred to the Research cache read access slice's traced verification (user decision). The bug entry is retired and the read-access slice's blocker list updated in the same delivery.",
+  "truth": "unoffered-file-tools-truth.json"
+}
