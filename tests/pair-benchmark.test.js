@@ -169,6 +169,19 @@ test('arm A keeps lead severity, repairs, resumes for closure and uses a fresh g
   assert.deepEqual(summary.severityChanges, [{ id: '1:codex:wrong-value', original: 'important', skeptic: 'minor', routed: 'important' }]);
 });
 
+test('arm B accepts JSON replies that a model wrapped in a Markdown code fence', async t => {
+  const fenced = value => '```json' + LF + JSON.stringify(value) + LF + '```';
+  const { summary, project } = await run(t, 'B', [
+    ...bStart,
+    step('pair-turn', fenced(proposal()), 'codex'),
+    step('pair-turn', fenced({ accept: 1, checks: 'Checked the export and the scope.' }), 'claude'),
+    step('verify-b', fenced({ assessment: 'The agreed export is present.', gaps: [] }), 'claude'),
+    bLead('codex'), bLead('claude'),
+  ]);
+  assert.equal(summary.status, 'clean', summary.reason);
+  assert.equal(read(project, SOURCE), REPAIRED);
+});
+
 test('arm B reaches agreement in two turns and applies the accepted text', async t => {
   const { definition, summary, calls, output, project } = await run(t, 'B', [
     ...bStart,

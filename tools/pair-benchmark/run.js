@@ -220,12 +220,20 @@ async function aSession(ctx, round, family, kind, options = {}) {
   }
 }
 
+// Steps without a host schema return JSON as text, which a model may wrap in one Markdown code fence; anything else must be bare JSON.
+function parseJsonReply(text) {
+  const trimmed = text.trim();
+  const fence = /^```[a-z]*\r?\n([\s\S]*)\r?\n```$/i.exec(trimmed);
+
+  return JSON.parse(fence ? fence[1] : trimmed);
+}
+
 async function controller(ctx, kind, task, assignment, writable = false) {
   const [result] = await ctx.dispatch([{ family: 'claude', kind, role: 'controller', cwd: ctx.project,
     prompt: controllerPrompt(ctx.arm, task, { requirement: ctx.definition.requirement, ...assignment }),
     resume: ctx.controllerSession, writable }]);
   ctx.controllerSession = result.session;
-  const reply = JSON.parse(result.reply.trim());
+  const reply = parseJsonReply(result.reply);
   if (!reply || typeof reply !== 'object' || Array.isArray(reply)) throw new Error('Controller reply is not a JSON object');
   return reply;
 }
@@ -353,7 +361,7 @@ async function corroborate(ctx, round, groups) {
 }
 
 function proposalReply(reply, previous, required) {
-  const plan = JSON.parse(reply.trim());
+  const plan = parseJsonReply(reply);
   if (Object.hasOwn(plan, 'accept')) {
     const acceptedTurn = typeof plan.accept === 'string' && /^[1-8]$/.test(plan.accept) ? Number(plan.accept) : plan.accept;
     if (!previous || acceptedTurn !== previous.turn || typeof plan.checks !== 'string' || !plan.checks.trim()) throw new Error('Acceptance must name the exact current proposal and state what the reviewer checked');
@@ -472,7 +480,7 @@ async function armB(ctx, round) {
     round.disputed = required.map(item => item.id);
     return 'turn-limit';
   }
-  const acceptedPlan = JSON.parse(value(path.join(ctx.output, accepted.stepFile)));
+  const acceptedPlan = parseJsonReply(value(path.join(ctx.output, accepted.stepFile)));
   round.accepted = { turn: accepted.turn, file: accepted.stepFile };
   const changes = await selectEdits(ctx, round, acceptedPlan);
   const applied = exactEdits(ctx.project, changes);
