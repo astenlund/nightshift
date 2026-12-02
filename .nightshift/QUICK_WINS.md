@@ -759,6 +759,12 @@ Recorded on 2026-12-02 by the user's decision after the closing of this reposito
 
 Have a dispatch carry the record's deferred and refuted findings for its scope as acknowledgements, and let a finding that restates one of them be settled by reference to the earlier verdict and disposition without a new skeptic, unless its evidence is new. Runtime changes ship with a version increase. Tracking does not authorize implementation.
 
+### State the attempt's limits in the reviewer's brief
+
+Tracked by the user's decision of 2026-12-02. The runtime bounds each review attempt with `timeoutMs`, which on Vibe becomes `--time-limit`, and by the run's deadline and dispatch allowance, but the prompt `internal/runtime/review.js` builds never tells the reviewer, skeptic or relevance turn about any of them, and none of the three hosts tells the model about a harness cap either: Vibe enforces `--time-limit`, `--max-turns`, `--max-tokens` and `--max-price` without naming them in the model's context, `codex exec` offers no such cap, and Claude Code's `--max-budget-usd` works only with `--print`. On 2026-12-02 a GLM 5.3 documentation reviewer launched outside a run with `--time-limit 1500` spent 3,821,198 tokens over 33 steps, partly paging a directory listing to resolve short receipt ids, and ended with outcome `deadline` and no report, since it could not plan its work to fit a limit it was never told. A Nightshift attempt that runs out of time fails the same way and leaves nothing usable.
+
+Have the prompt of every dispatch state the attempt's time budget, and any other limit the runtime imposes on it, together with what to do as the budget runs short: report what was verified and mark the rest unchecked rather than continue to the cutoff. Keep the enforced cap a little above the stated budget as a backstop. [Name the limit that capped a review attempt](#name-the-limit-that-capped-a-review-attempt) covers reporting the cap after the fact. Runtime changes ship with a version increase. Tracking does not authorize implementation.
+
 ## History
 
 Implemented quick wins are archived in [`QUICK_WINS_HISTORY.md`](QUICK_WINS_HISTORY.md), consulted only on demand so the active backlog above stays scannable. When a quick win lands or is retired, append its entry there rather than to this file.
