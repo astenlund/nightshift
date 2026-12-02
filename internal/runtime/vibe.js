@@ -11,9 +11,10 @@ const { RunError, requireCondition } = require('./store');
 const { resolveTrustedExecutable } = require('../filesystem-primitives');
 const { createVibeHomeDirectory, isVibeHomeDirectory } = require('./copies');
 const { compareVersions, parseModel } = require('./models');
-const { RETIRED_KEYS, ALLOWLISTED_KEYS, COMPARED_DEFAULTS, FIXED_SHAPE_KEYS, MODEL_ENTRY_ALLOWLISTED, MODEL_ENTRY_COMPARED, PER_ENTRY_KEYS, PROVIDER_DEFAULTS } = require('./vibe-config');
+const { ALLOWLISTED_KEYS, COMPARED_DEFAULTS, FIXED_SHAPE_KEYS, MODEL_ENTRY_ALLOWLISTED, MODEL_ENTRY_COMPARED, PER_ENTRY_KEYS, PROVIDER_DEFAULTS } = require('./vibe-config');
 
-const VERSION_FLOOR = Object.freeze([3, 0, 0]);
+// The only version verified against the 3.1.5 configuration contract in vibe-config.js.
+const VERSION_FLOOR = Object.freeze([3, 1, 5]);
 const AGENT = 'nightshift-reviewer';
 // Headless Vibe refuses every tool call outside this list, whatever tools it advertises.
 const TOOLS = Object.freeze(['read_file']);
@@ -26,13 +27,13 @@ const SYSTEM_VARIABLES = Object.freeze(['PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC
 // levels, the offered level a low effort runs at, sampling and the figures Vibe reports cost and compaction by. An entry is added
 // only when it offers high, the level every other effort runs at. The entry turns image support off, since Vibe otherwise takes it
 // from its own table of known models, and Vibe records the entry's other compared fields at their defaults: no top_p, output or
-// context limit. Holding an entry does not admit a model; mistral-large-4 is in no
+// context limit and no requirement. Holding an entry does not admit a model; mistral-large-4 is in no
 // admitted family and is run only by the seeded-defect suite's evaluation launcher.
 const MODELS = Object.freeze({
   'glm-5-3': Object.freeze({ name: 'zai-glm-5-3', provider: 'mistral', levels: Object.freeze(['low', 'high', 'max']), low: 'low', temperature: 1.0, input_price: 1.4, output_price: 4.4, auto_compact_threshold: 800000 }),
   'mistral-large-4': Object.freeze({ name: 'mistral-large-4', provider: 'mistral', levels: Object.freeze(['off', 'high']), low: 'off', temperature: 1.0, input_price: 1.36, output_price: 4.18, auto_compact_threshold: 800000 }),
 });
-const MODEL_ENTRY_DEFAULTS = Object.freeze({ top_p: null, max_output_tokens: null, supports_images: false, max_context_length: null });
+const MODEL_ENTRY_DEFAULTS = Object.freeze({ top_p: null, max_output_tokens: null, supports_images: false, max_context_length: null, requires: null });
 
 const ALIAS = 'glm';
 
@@ -82,7 +83,27 @@ function tomlList(values) {
   return `[${values.map(tomlString).join(', ')}]`;
 }
 
-// The reviewer agent file, which outranks Vibe's user, project and environment layers.
+// The isolation settings, which Vibe 3.1.5 accepts only from its configuration file, not from an agent file. The launcher writes
+// them to the attempt home's config.toml, the user layer, which nothing else reaches: the environment is allowlisted and the
+// untrusted copy's project layer is ignored. strict_config makes Vibe refuse, before any model call, a setting it does not use.
+const HOME_SETTINGS = Object.freeze({
+  enable_telemetry: false,
+  enable_mcp: false,
+  enable_connectors: false,
+  enable_subagents: false,
+  enable_background_processes: false,
+  include_commit_signature: false,
+  include_project_context: false,
+  enable_model_catalog: false,
+  experimental_enable_registry_skills: false,
+  strict_config: true,
+});
+
+function homeConfig() {
+  return [...Object.entries(HOME_SETTINGS).map(([key, value]) => `${key} = ${value}`), '', '[experiments]', 'enable = false', ''].join('\n');
+}
+
+// The reviewer agent file, which outranks Vibe's user, project and environment layers for what an agent may set: its model, prompt and tools.
 function agentFile(model, level) {
   const entry = MODELS[model];
   return [
@@ -90,19 +111,7 @@ function agentFile(model, level) {
     'description = "Read-only independent reviewer launched by Nightshift"',
     `system_prompt_id = ${tomlString(AGENT)}`,
     `active_model = ${tomlString(model)}`,
-    'enable_telemetry = false',
-    'enable_mcp = false',
-    'enable_connectors = false',
-    'enable_subagents = false',
-    'enable_background_processes = false',
-    'include_commit_signature = false',
-    'include_project_context = false',
-    'experimental_enable_model_catalog = false',
-    'experimental_enable_registry_skills = false',
     `enabled_tools = ${tomlList(TOOLS)}`,
-    '',
-    '[experiments]',
-    'enable = false',
     '',
     `[models.${tomlString(model)}]`,
     `name = ${tomlString(entry.name)}`,
@@ -129,8 +138,8 @@ const USER_HOME = 'user';
 
 // Creates an attempt's launcher-owned Vibe home and empty user home in a short directory under the project root's run directory,
 // since Vibe nests its pinned plugin store deeply under its home. Vibe reads every user-scope channel from its home, and the one
-// it locates from the home directory, ~/.agents/skills, from USERPROFILE and HOME; the empty trust file keeps the copy untrusted.
-// A resumed attempt's home is seeded with the session it resumes: the predecessor attempt's exported session store copied under the
+// it locates from the home directory, ~/.agents/skills, from USERPROFILE and HOME; the home holds only the launcher's config.toml, the
+// agent file, the reviewer prompt and the empty trust file, which keeps the copy untrusted. A resumed attempt's home is seeded with the session it resumes: the predecessor attempt's exported session store copied under the
 // session's id, and the predecessor home's plugin store, without which Vibe refuses to resume before any model call. An isolation
 // that cannot be completed is removed where the filesystem allows, and its refusal keeps the original cause either way.
 function createIsolation(root, model, level, systemText, seed = null) {
@@ -142,6 +151,7 @@ function createIsolation(root, model, level, systemText, seed = null) {
     fs.mkdirSync(path.join(home, 'agents'), { recursive: true });
     fs.mkdirSync(path.join(home, 'prompts'));
     fs.mkdirSync(userHome);
+    fs.writeFileSync(path.join(home, 'config.toml'), homeConfig(), { flag: 'wx' });
     fs.writeFileSync(path.join(home, 'agents', `${AGENT}.toml`), agentFile(model, level), { flag: 'wx' });
     fs.writeFileSync(path.join(home, 'prompts', `${AGENT}.md`), systemText, { flag: 'wx' });
     fs.writeFileSync(path.join(home, 'trusted_folders.toml'), '', { flag: 'wx' });
@@ -191,8 +201,11 @@ function environment(base, isolation) {
 }
 
 // Whether a Vibe candidate can run, checked before the dispatch reserves time or registers its worker: an identifier the table
-// holds, a readable version at or above the floor, and isolation the launcher can create. Returns its observed version when eligible, or a refusal.
-function candidateEligibility(candidate, root, dependencies = {}) {
+// holds, a readable version at or above the floor, isolation the launcher can create and, when the caller supplies the pre-launch
+// check (vibe-check.js, which the runtime's dispatch records), a passing check in that isolation. The check owns the isolation it
+// is given. Returns the observed version and uncompared keys when eligible, or a refusal; a check that cannot show its process tree
+// ended throws instead, so no other candidate starts.
+async function candidateEligibility(candidate, root, dependencies = {}) {
   if (!Object.hasOwn(MODELS, candidate.model)) return { code: 'vibe-model-unknown', reason: `The Vibe launcher has no entry for ${candidate.model}` };
   let file;
   try {
@@ -202,12 +215,14 @@ function candidateEligibility(candidate, root, dependencies = {}) {
   }
   const version = (dependencies.readVibeVersion ?? readVersion)(file);
   if (!versionSupported(version)) return { code: 'vibe-version-unsupported', reason: version === null ? 'The installed Vibe version could not be read' : `Vibe ${version} is below the supported floor ${VERSION_FLOOR.join('.')}` };
+  const level = effortLevel(candidate.model, candidate.effort);
   let isolation;
   try {
-    isolation = createIsolation(root, candidate.model, effortLevel(candidate.model, candidate.effort), 'Eligibility check');
+    isolation = createIsolation(root, candidate.model, level, 'Eligibility check');
   } catch (error) {
     return { code: 'vibe-isolation-unavailable', reason: error.message };
   }
+  if (dependencies.vibeCheck) return dependencies.vibeCheck({ candidate, file, version, level, isolation });
   try {
     fs.rmSync(isolation.directory, { recursive: true, force: true });
   } catch {
@@ -219,12 +234,12 @@ function candidateEligibility(candidate, root, dependencies = {}) {
 
 // Drops ineligible Vibe candidates, keeping each with its reason. A request whose candidates are all ineligible fails with the first
 // one's code before anything is reserved. Versions follow the filtered candidate positions for this dispatch only.
-function eligibleCandidates(candidates, root, dependencies = {}) {
+async function eligibleCandidates(candidates, root, dependencies = {}) {
   const eligible = [];
   const dropped = [];
   const versions = [];
   for (const candidate of candidates) {
-    const observation = candidate.host === 'vibe' ? candidateEligibility(candidate, root, dependencies) : null;
+    const observation = candidate.host === 'vibe' ? await candidateEligibility(candidate, root, dependencies) : null;
     if (observation?.code) dropped.push({ host: candidate.host, model: candidate.model, ...observation });
     else {
       eligible.push(candidate);
@@ -325,8 +340,8 @@ function journalModel(states) {
 
 // The keys whose effective value differs from what the launcher expects, and the keys a later Vibe version added that have no known
 // default to compare with. The active model's entry and its provider's entry are compared; other catalog and provider entries are not.
-// An omitted version retains the historical 3.0.0 contract; only verified newer versions permit absent retired fields.
-function configurationDifferences(config, model, level, version = '3.0.0') {
+// The pre-launch check and the check after each attempt both apply this 3.1.5 contract.
+function configurationDifferences(config, model, level) {
   if (config === null || typeof config !== 'object' || Array.isArray(config)) return { differing: ['config'], uncompared: [] };
   const entry = MODELS[model];
   const differing = [];
@@ -343,7 +358,6 @@ function configurationDifferences(config, model, level, version = '3.0.0') {
     uncompared.push(...Object.keys(actual).filter(key => !Object.hasOwn(expected, key) && !allowlisted.includes(key)).map(key => `${prefix}.${key}`));
   };
   for (const [key, value] of Object.entries(expectedConfiguration(model))) {
-    if (!Object.hasOwn(config, key) && Object.hasOwn(RETIRED_KEYS, key) && versionSupported(version) && compareVersions(version.split('.').map(Number), RETIRED_KEYS[key]) >= 0) continue;
     if (FIXED_SHAPE_KEYS.includes(key)) compareEntry(key, config[key], value, []);
     else if (!Object.hasOwn(config, key) || !sameValue(config[key], value)) differing.push(key);
   }
@@ -364,24 +378,16 @@ function configurationDifferences(config, model, level, version = '3.0.0') {
 function expectedConfiguration(model) {
   return {
     ...COMPARED_DEFAULTS,
+    ...HOME_SETTINGS,
     active_model: model,
     system_prompt_id: AGENT,
-    enable_telemetry: false,
-    enable_mcp: false,
-    enable_connectors: false,
-    enable_subagents: false,
-    enable_background_processes: false,
-    include_commit_signature: false,
-    include_project_context: false,
-    experimental_enable_model_catalog: false,
-    experimental_enable_registry_skills: false,
     enabled_tools: [...TOOLS],
     experiments: { ...COMPARED_DEFAULTS.experiments, enable: false },
   };
 }
 
 module.exports = {
-  AGENT, ALIAS, MODELS, OUTPUT_LIMIT, PLUGIN_STORE, SESSION_STORE, TOOLS, VERSION_FLOOR,
-  agentFile, configurationDifferences, createIsolation, effortLevel, eligibleCandidates, environment, executable, expectedConfiguration,
+  AGENT, ALIAS, HOME_SETTINGS, MODELS, OUTPUT_LIMIT, PLUGIN_STORE, SESSION_STORE, TOOLS, VERSION_FLOOR,
+  agentFile, configurationDifferences, homeConfig, createIsolation, effortLevel, eligibleCandidates, environment, executable, expectedConfiguration,
   finalAssistantText, journalCalls, journalFiles, journalModel, newestGlm, readJsonIfPresent, readVersion, recordedHome, reportFromEntries, reportText, resolveAlias, versionSupported,
 };

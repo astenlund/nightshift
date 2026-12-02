@@ -193,17 +193,20 @@ async function execute(root, request, dependencies = {}) {
       const relevance = request.review.relevance ? require('./relevance').resolveRelevance(store.root, state, task, request.review.relevance) : null;
       let artifactPaths = relevance ? relevance.original.kind === 'spec' ? relevance.original.snapshot.files.map(file => file.path) : relevance.original.contextSnapshot?.includedPaths ?? [] : request.review.artifactPaths ?? (task.agreement?.spec ? [task.agreement.spec] : undefined);
       if (request.review.kind === 'spec') requireCondition(require('./applicability').hasGoverningInput(store.root, artifactPaths, task.agreement?.spec), 'missing-governing-spec', 'Spec deciding inputs must include the configured governing artifact');
-      // An ineligible Vibe candidate is dropped before any time is reserved or worker registered, so it consumes neither.
-      const { eligible: candidates, dropped: ineligibleCandidates, versions: vibeVersions } = eligibleCandidates(continued?.candidates ?? request.review.candidates, store.root, dependencies);
+      const closing = task.kind === 'closing';
+      requireCondition(!closing || ['docs', 'skeptic'].includes(request.review.kind), 'wrong-review-kind', 'The closing record takes docs reviews and their skeptics only');
+      // The helper is identified first, since a Vibe candidate's pre-launch check is a recorded launch that this process owns.
+      let inspectionFailure = null;
+      const helperProcess = (dependencies.information ?? information)(process.pid, null, store.root, { onFailure: cause => { inspectionFailure = cause; } });
+      requireCondition(helperProcess?.found === true, 'operation-owner-unavailable', 'Cannot dispatch without identifying its actual helper process' + inspectionFailureDetail(inspectionFailure));
+      // An ineligible Vibe candidate is dropped before any time is reserved or reviewer registered, so it consumes neither; its
+      // pre-launch check is recorded as an operation worker of its own.
+      const vibeCheck = (dependencies.recordedVibeCheck ?? require('./vibe-check').recordedCheck)(store, request, helperProcess, dependencies);
+      const { eligible: candidates, dropped: ineligibleCandidates, versions: vibeVersions } = await eligibleCandidates(continued?.candidates ?? request.review.candidates, store.root, { ...dependencies, vibeCheck });
       const selection = selectionMetadata(ineligibleCandidates, request.review.substitutionReason);
       const attemptTimeoutMs = request.review.timeoutMs ?? DEFAULT_REVIEW_TIMEOUT_MS;
       requireDispatchFits(state, dependencies.resourceContext, candidates.length, attemptTimeoutMs);
       const id = randomUUID();
-      const closing = task.kind === 'closing';
-      requireCondition(!closing || ['docs', 'skeptic'].includes(request.review.kind), 'wrong-review-kind', 'The closing record takes docs reviews and their skeptics only');
-      let inspectionFailure = null;
-      const helperProcess = (dependencies.information ?? information)(process.pid, null, store.root, { onFailure: cause => { inspectionFailure = cause; } });
-      requireCondition(helperProcess?.found === true, 'operation-owner-unavailable', 'Cannot dispatch without identifying its actual helper process' + inspectionFailureDetail(inspectionFailure));
       // The closing review covers every task whose assessment tracking edits can stale; a task review covers its cumulative siblings.
       const coveredTasks = relevance ? state.tasks.filter(candidate => relevance.taskIds.includes(candidate.id)) : closing
         ? state.tasks.filter(candidate => ['code', 'docs', 'lore'].includes(candidate.kind))
@@ -227,7 +230,8 @@ async function execute(root, request, dependencies = {}) {
       const currencyScopes = request.review.dialogue && request.review.kind !== 'skeptic' ? request.review.dialogue.findingIds.map(id => scopeOf(task.findings.find(saved => saved.id === id))) : assigned.map(finding => (finding ? scopeOf(finding) : null));
       const lens = assigned.length > 0 && assigned.every(finding => finding && findingKind(finding, task) === 'docs') ? 'docs' : undefined;
       const continuation = continued?.continuation;
-      const registered = store.update(request.actor, state.revision, 'dispatch-started', current => {
+      // A recorded pre-launch check advances the revision, so registration expects the revision the check last wrote.
+      const registered = store.update(request.actor, vibeCheck.revision ?? state.revision, 'dispatch-started', current => {
         requireCondition(!current.baseSha || current.baseSha === request.review.baseSha, 'changed-base', 'Cumulative run review must retain its original base');
         current.baseSha = request.review.baseSha;
         // A resumed dispatch holds its known session from the start, so a concurrent resume of the same session is refused.

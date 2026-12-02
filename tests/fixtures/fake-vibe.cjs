@@ -2,7 +2,8 @@
 
 // A stand-in for headless Vibe. It records how it was invoked, then writes export.json, a session journal and its JSON output as a
 // real run does. The launcher hands it no controller environment, so its behavior comes from control.json in the attempt's
-// artifacts folder, the parent of --output-dir.
+// artifacts folder, the parent of --output-dir, or, for the pre-launch check, whose isolation the test cannot name in advance, from
+// .nightshift/runs/vibe-check-control.json under its working directory, the project root, outside the project's reviewed inputs.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -11,7 +12,8 @@ const args = process.argv.slice(2);
 const value = flag => args[args.indexOf(flag) + 1];
 const outputDir = value('--output-dir');
 const artifacts = path.dirname(outputDir);
-const control = JSON.parse(fs.readFileSync(path.join(artifacts, 'control.json'), 'utf8'));
+const attemptControl = path.join(artifacts, 'control.json');
+const control = JSON.parse(fs.readFileSync(fs.existsSync(attemptControl) ? attemptControl : path.join(process.cwd(), '.nightshift', 'runs', 'vibe-check-control.json'), 'utf8'));
 fs.mkdirSync(outputDir, { recursive: true });
 const home = process.env.VIBE_HOME;
 const listing = directory => fs.existsSync(directory) ? fs.readdirSync(directory, { recursive: true }).map(file => String(file).split(path.sep).join('/')).sort() : null;
@@ -21,6 +23,7 @@ fs.writeFileSync(path.join(artifacts, 'invocation.json'), JSON.stringify({
   home: listing(home),
   userHome: listing(process.env.USERPROFILE),
   agent: home ? fs.readFileSync(path.join(home, 'agents', 'nightshift-reviewer.toml'), 'utf8') : null,
+  config: home && fs.existsSync(path.join(home, 'config.toml')) ? fs.readFileSync(path.join(home, 'config.toml'), 'utf8') : null,
   systemPrompt: home ? fs.readFileSync(path.join(home, 'prompts', 'nightshift-reviewer.md'), 'utf8') : null,
   trust: home ? fs.readFileSync(path.join(home, 'trusted_folders.toml'), 'utf8') : null,
   prompt: fs.readFileSync(value('--prompt-file'), 'utf8'),
@@ -57,9 +60,9 @@ if (home) {
   fs.mkdirSync(path.join(home, 'logs', 'session', 'plugins', 'manifests'), { recursive: true });
   fs.writeFileSync(path.join(home, 'logs', 'session', 'plugins', 'manifests', 'fixture'), 'pinned plugin manifest');
 }
-const summary = { session_id: session, outcome: control.outcome ?? 'finished', vibe_version: control.vibeVersion ?? '3.0.0', usage: Object.hasOwn(control, 'usage') ? control.usage : { total_tokens: 4321 }, config: control.config };
+const summary = { session_id: session, outcome: control.outcome ?? 'finished', vibe_version: control.vibeVersion ?? '3.1.5', usage: Object.hasOwn(control, 'usage') ? control.usage : { total_tokens: 4321 }, config: control.config };
 if (control.error) summary.error = control.error;
-fs.writeFileSync(path.join(outputDir, 'export.json'), JSON.stringify(summary));
+if (!control.noExport) fs.writeFileSync(path.join(outputDir, 'export.json'), JSON.stringify(summary));
 const text = control.text ?? `I read the change.\n\n\`\`\`json\n${JSON.stringify(control.report)}\n\`\`\``;
 // A resumed run's output carries the whole conversation, the earlier turn's report included.
 const earlier = args.includes('--resume') ? [{ type: 'message', role: 'user', content: [{ type: 'text', text: 'earlier prompt' }] }, { type: 'message', role: 'assistant', content: [{ type: 'text', text: control.earlierText ?? 'Earlier report:\n```json\n{"requestId": "earlier"}\n```' }] }] : [];

@@ -445,7 +445,7 @@ async function runVibe(options) {
     const finished = !overflowed && !exit.error && !exit.timedOut && exit.code === 0 && summary?.outcome === 'finished';
     if (finished) {
       if (summary.vibe_version !== version || launchVersion !== version) throw new RunError('unusable-review', `Vibe recorded version ${summary.vibe_version ?? 'none'} after launching as ${launchVersion}; expected version ${version}`);
-      const { differing, uncompared } = vibe.configurationDifferences(summary.config ?? null, options.model, level, version);
+      const { differing, uncompared } = vibe.configurationDifferences(summary.config ?? null, options.model, level);
       record.uncomparedKeys = uncompared;
       if (differing.length > 0) throw new RunError('unusable-review', `Vibe's effective configuration differs from the launcher's at ${differing.join(', ')}`);
     }
