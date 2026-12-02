@@ -26,6 +26,7 @@ const PAIR_RULES = [
   'Work out one complete proposal that disposes of every required finding. Keep the skeptic severity, or the original severity when the skeptic gave none. The governing commitments and the recorded choices stay closed.',
   'For each edit give the exact current text and the exact replacement and name the findings it answers. Use an anchor that appears once. Use before:null to create a file and after:null only when before is the entire file and the edit deletes it.',
   'Account for any finding that needs no edit and explain why. Mark decisions that would require the user and give mutually exclusive options.',
+  'Do not edit for an optional minor finding that the policy defers: list it under noChange with the reason. The harness drops any edit that answers no required finding.',
   "On your first turn give your position on each of your peer's findings.",
   'On later turns either accept the current proposal word for word by identifying its exact message number, or supply a replacement for the complete proposal. With a replacement, explain every difference and give a concrete case for each disagreement.',
   'Before accepting, check every edit against the complete scope and the governing commitments. State what you checked. Once the other reviewer accepts a message, the harness takes the plan from that message verbatim.',

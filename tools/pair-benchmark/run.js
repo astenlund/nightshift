@@ -356,32 +356,54 @@ async function corroborate(ctx, round, groups) {
   }
 }
 
-function proposalReply(reply, previous, required) {
-  const plan = parseJsonReply(reply);
-  if (plan.accept != null) {
+// The benchmark's decision policy defers every optional minor finding in both arms, so an edit that answers no required finding is
+// dropped and recorded rather than applied; an edit that answers a required finding is kept whatever else it names.
+function withoutOptionalEdits(plan, requiredIds) {
+  const dropped = [];
+  const keep = changes => changes.filter(change => {
+    const answersRequired = Array.isArray(change.findings) && change.findings.some(id => requiredIds.has(id));
+    if (!answersRequired) dropped.push(change);
+
+    return answersRequired;
+  });
+  const filtered = { ...plan, changes: keep(plan.changes ?? []), choices: (plan.choices ?? []).map(choice => ({ ...choice, options: choice.options.map(option => ({ ...option, changes: keep(option.changes) })) })) };
+
+  return { plan: filtered, dropped };
+}
+
+function proposalReply(reply, previous, required, decisions = required) {
+  const raw = parseJsonReply(reply);
+  if (raw.accept != null) {
+    const plan = raw;
     const acceptedTurn = typeof plan.accept === 'string' && /^[1-8]$/.test(plan.accept) ? Number(plan.accept) : plan.accept;
     if (!previous || acceptedTurn !== previous.turn || typeof plan.checks !== 'string' || !plan.checks.trim()
       || ['changes', 'noChange', 'choices'].some(field => plan[field]?.length)) throw new Error('Acceptance must name the exact current proposal and state what the reviewer checked');
     // An acceptance may still note differences or remaining points; the harness records them, and they change nothing it applies.
     return { ...plan, accept: acceptedTurn };
   }
-  if (plan.checks != null || !['changes', 'noChange', 'choices', 'differences', 'peerPositions', 'remaining'].every(field => Array.isArray(plan[field]))) throw new Error('Pair turn did not supply a complete proposal');
+  if (raw.checks != null || !['changes', 'noChange', 'choices', 'differences', 'peerPositions', 'remaining'].every(field => Array.isArray(raw[field]))) throw new Error('Pair turn did not supply a complete proposal');
   const ids = new Set(required.map(item => item.id));
-  const covered = new Set();
-  for (const change of [...plan.changes, ...plan.choices.flatMap(choice => {
+  const known = new Set(decisions.map(item => item.id));
+  for (const choice of raw.choices) {
     if (!choice.id || !choice.question || !Array.isArray(choice.options) || choice.options.length < 2
       || choice.options.some(option => !option.id || !Array.isArray(option.changes))) throw new Error('Pair proposal has an invalid choice');
-    return choice.options.flatMap(option => option.changes);
-  })]) {
-    if (!Array.isArray(change.findings) || !change.findings.length || change.findings.some(id => !ids.has(id))) throw new Error('Pair proposal edit lacks a required finding');
-    change.findings.forEach(id => covered.add(id));
   }
+  for (const change of [...raw.changes, ...raw.choices.flatMap(choice => choice.options.flatMap(option => option.changes))]) {
+    if (!Array.isArray(change.findings) || !change.findings.length || change.findings.some(id => !known.has(id))) throw new Error('Pair proposal edit names an unknown finding');
+  }
+  const { plan, dropped } = withoutOptionalEdits(raw, ids);
+  const covered = new Set();
+  for (const change of [...plan.changes, ...plan.choices.flatMap(choice => choice.options.flatMap(option => option.changes))]) {
+    change.findings.filter(id => ids.has(id)).forEach(id => covered.add(id));
+  }
+  // A no-change entry may name any finding of the round, as the recipe lists every finding that needs no edit.
   for (const entry of plan.noChange) {
-    if (!ids.has(entry.id) || !entry.reason) throw new Error('Pair proposal has an invalid no-change entry');
-    covered.add(entry.id);
+    if (!known.has(entry.id) || !entry.reason) throw new Error('Pair proposal has an invalid no-change entry');
+    if (ids.has(entry.id)) covered.add(entry.id);
   }
   if (covered.size !== ids.size) throw new Error('Pair proposal does not cover every required finding');
-  return plan;
+
+  return { ...plan, droppedEdits: dropped };
 }
 
 async function negotiate(ctx, round, reviewers, groups, required) {
@@ -399,7 +421,7 @@ async function negotiate(ctx, round, reviewers, groups, required) {
     const [step] = await ctx.dispatch([{ family: reviewer.family, kind: 'pair-turn', role: 'reviewer', cwd: workspace, schema: pairTurn,
       prompt: pairTurnPrompt(reviewFile, peerFile, skepticFiles, round.decisions, turn, previousMessage, turn <= 2),
       resume: reviewer.session }]);
-    const plan = proposalReply(step.reply, previous, required);
+    const plan = proposalReply(step.reply, previous, required, round.decisions);
     const update = { turn, family: reviewer.family, step: step.record.name, ...plan };
     if (previous && !plan.accept) {
       const before = previous.plan.changes.map(change => JSON.stringify(change));
@@ -478,8 +500,9 @@ async function armB(ctx, round) {
     round.disputed = required.map(item => item.id);
     return 'turn-limit';
   }
-  const acceptedPlan = parseJsonReply(value(path.join(ctx.output, accepted.stepFile)));
+  const { plan: acceptedPlan, dropped } = withoutOptionalEdits(parseJsonReply(value(path.join(ctx.output, accepted.stepFile))), new Set(required.map(item => item.id)));
   round.accepted = { turn: accepted.turn, file: accepted.stepFile };
+  round.droppedEdits = dropped;
   const changes = await selectEdits(ctx, round, acceptedPlan);
   const applied = exactEdits(ctx.project, changes);
   const tree = String(git(ctx.project, ['write-tree'])).trim();

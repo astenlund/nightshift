@@ -302,6 +302,27 @@ test('an acceptance that also notes the remaining differences is still an accept
   assert.equal(summary.rounds[0].accepted.turn, 1);
 });
 
+test('arm B drops edits for optional minor findings and accepts no-change entries for any finding', async t => {
+  const minor = { ...finding, id: 'naming', severity: 'minor', consequence: 'A reader misreads the name.' };
+  const plan = {
+    ...proposal(),
+    changes: [...proposal().changes, { path: 'notes.md', before: null, after: 'Optional note.' + LF, findings: ['1:codex:naming'] }],
+    noChange: [{ id: '1:codex:naming', reason: 'Deferred as an optional minor finding.' }],
+  };
+  const { summary, project } = await run(t, 'B', [
+    bLead('codex', finding, minor), bLead('claude'),
+    step('skeptic', { findings: [pairValidation, { ...pairValidation, id: 'naming', severity: 'minor', severityChange: 'Kept as minor.' }], unchecked: [], counts: { severe: 1, minor: 1, refuted: 0 } }, 'claude'),
+    step('pair-turn', plan, 'codex'),
+    step('pair-turn', { accept: 1, checks: 'Checked the export and the scope.' }, 'claude'),
+    step('verify-b', { assessment: 'The agreed export is present.', gaps: [] }, 'claude'),
+    bLead('codex'), bLead('claude'),
+  ]);
+  assert.equal(summary.status, 'clean', summary.reason);
+  assert.equal(read(project, SOURCE), REPAIRED);
+  assert.equal(fs.existsSync(path.join(project, 'notes.md')), false);
+  assert.deepEqual(summary.rounds[0].droppedEdits.map(edit => edit.path), ['notes.md']);
+});
+
 test('arm B reaches agreement in two turns and applies the accepted text', async t => {
   const { definition, summary, calls, output, project } = await run(t, 'B', [
     ...bStart,
