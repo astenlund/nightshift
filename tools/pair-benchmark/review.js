@@ -29,7 +29,7 @@ const PAIR_RULES = [
   "On your first turn give your position on each of your peer's findings.",
   'On later turns either accept the current proposal word for word by identifying its exact message number, or supply a replacement for the complete proposal. With a replacement, explain every difference and give a concrete case for each disagreement.',
   'Before accepting, check every edit against the complete scope and the governing commitments. State what you checked. Once the other reviewer accepts a message, the harness takes the plan from that message verbatim.',
-  'Prefer edits that simplify or remove machinery. On turn eight also state the remaining differences.',
+  'Prefer edits that simplify or remove machinery. On turn eight, if you do not accept, also state the remaining differences.',
 ].join(LF);
 
 function refreshContext(workspace, project, definition, checkResults) {
@@ -72,8 +72,8 @@ function pairReviewPrompt(definition, acknowledgements, evidence = []) {
     `Settled choices${LF}${json(acknowledgements)}`,
     'For each finding quote the deciding passage and give a case that ordinary work can produce. State what happens if the change stays as it is.',
     RUBRIC,
-    `If deciding evidence requires execution, return incomplete on the first line and a JSON object with probes. Each probe gives executable, args, cwd (use .), purpose and inputs. Use only these configured commands: ${json([...(definition.probes ?? []), ...definition.checks])}. Return a complete report after reading any supplied results: ${json(evidence)}.`,
-    'Write clean or not clean on the first line according to whether your report has any critical or important findings. Then write one JSON object with fields unchecked (an array of strings) and findings (an array). Order findings by severity. Each finding has id, severity, required (boolean for an agreed commitment), consequence, evidence, and surfaces (an array of {path, location, evidence}). Use a function, section or line as the location, or an empty string for a whole file.',
+    `If deciding evidence requires execution, set verdict to incomplete and list the probes. Each probe gives executable, args, cwd (use .), purpose and inputs. Use only these configured commands: ${json([...(definition.probes ?? []), ...definition.checks])}. Return a complete report after reading any supplied results: ${json(evidence)}.`,
+    'Return one JSON object. Set verdict to clean or not clean for a complete assessment according to whether it has any critical or important findings, and use an empty probes array. For an incomplete assessment, use an empty findings array. List unchecked items as strings. Order findings by severity. Each finding has id, severity, required (boolean for an agreed commitment), consequence, evidence, and surfaces (an array of {path, location, evidence}). Use a function, section or line as the location, or an empty string for a whole file.',
   ].join(DELIMITER);
 }
 
@@ -84,7 +84,7 @@ function pairSkepticPrompt(brief, report, checks, evidence = []) {
     RUBRIC,
     'Refuted findings do not trigger a repair. Unverified findings survive. Change the original severity only when the evidence supports it. A surviving critical or important finding starts a proposal. Report unassigned observations separately, without testing them or proposing fixes.',
     `If you need a decisive execution check that you cannot run, use one of these configured commands: ${json(checks)}. Give executable, args, cwd ("."), purpose and inputs in requestedCheck, and wait for its result. Returned evidence files: ${json(evidence)}.`,
-    'Return one JSON object with findings in original order, each with id, verdict (confirmed, refuted or unverified), severity, evidence, and a severityChange explanation. Include counts of critical or important, minor and refuted findings, your unchecked list, and your unassigned observations. When waiting for a check, return only requestedCheck.',
+    'Return one JSON object. In a completed assessment set requestedCheck to null. Give findings in original order, each with id, verdict, severity, evidence, and a severityChange explanation. Use null severity for a refutation and critical, important or minor for a confirmed or unverified finding. Include counts keyed by criticalOrImportant, minor and refuted, plus unchecked and unassignedObservations lists. While waiting for a requestedCheck, use null counts and empty findings, unchecked and unassignedObservations lists.',
   ].join(DELIMITER);
 }
 
@@ -95,21 +95,20 @@ function pairTurnPrompt(reviewer, peer, evidence, decisions, turn, previous, fir
     `You are taking turn ${turn} of eight. ${first ? 'This is your first proposal turn.' : ''}`,
     previous ? `Read the complete proposal in ${previous.file}. Its message number is ${previous.turn}.` : 'You start the conversation. Write the first complete proposal.',
     PAIR_RULES,
-    'Return a JSON object. For acceptance use {accept: messageNumber, checks: "what you checked"}. For a proposal use {changes, noChange, choices, differences, peerPositions, remaining}. Each change has {path, before, after, findings}. Each noChange entry has {id, reason}. Each choice has {id, question, options}, each option has {id, changes}. Differences, peerPositions, and remaining are arrays of strings.',
+    'Return one JSON object. To accept, set accept to the message number, state what you checked in checks, and use empty arrays for changes, noChange, choices, differences and remaining. Give your position on peer findings in peerPositions if this is your first turn. To propose, use null for accept and checks and fill the arrays. Each change has {path, before, after, findings}. Each noChange entry has {id, reason}. Each choice has {id, question, options}, each option has {id, changes}. Differences, peerPositions, and remaining are arrays of strings.',
   ].join(DELIMITER);
 }
 
 function pairLeadReply(reply) {
-  const newline = reply.indexOf(LF);
-  const verdict = reply.slice(0, newline).trim().toLowerCase();
-  if (newline < 0 || !['clean', 'not clean', 'incomplete'].includes(verdict)) throw new Error('Pair review lacks its first-line verdict');
-  const report = parseReport(modelJsonText(reply.slice(newline + 1)));
+  const report = parseReport(modelJsonText(reply));
+  const verdict = report?.verdict;
+  if (!['clean', 'not clean', 'incomplete'].includes(verdict)) throw new Error('Pair review lacks a valid verdict');
+  if (!Array.isArray(report.findings) || !Array.isArray(report.unchecked) || !Array.isArray(report.probes)) throw new Error('Pair review lacks findings, unchecked items or probes');
   if (verdict === 'incomplete') {
-    if (!Array.isArray(report.probes) || !report.probes.length || report.probes.some(probe => !probe || typeof probe.executable !== 'string'
-      || !Array.isArray(probe.args) || typeof probe.purpose !== 'string')) throw new Error('Incomplete pair review lacks a deciding probe');
+    if (report.findings.length || !report.probes.length || report.probes.some(probe => !validProbe(probe))) throw new Error('Incomplete pair review lacks a deciding probe');
     return { status: 'incomplete', probes: report.probes };
   }
-  if (!Array.isArray(report.findings) || !Array.isArray(report.unchecked)) throw new Error('Pair review lacks findings or unchecked items');
+  if (report.probes.length) throw new Error('Complete pair review cannot request a probe');
   const ids = new Set();
   for (const finding of report.findings) {
     if (typeof finding.id !== 'string' || !finding.id || ids.has(finding.id) || !severity.includes(finding.severity) || typeof finding.required !== 'boolean'
@@ -123,14 +122,24 @@ function pairLeadReply(reply) {
   return { ...report, status: 'complete' };
 }
 
+function validProbe(probe) {
+  return typeof probe?.executable === 'string' && Array.isArray(probe.args) && probe.args.every(arg => typeof arg === 'string')
+    && probe.cwd === '.' && typeof probe.purpose === 'string' && Array.isArray(probe.inputs) && probe.inputs.every(input => typeof input === 'string');
+}
+
 function pairSkepticReply(reply, findings) {
   const result = parseReport(modelJsonText(reply));
-  if (result.requestedCheck) return result;
-  if (!Array.isArray(result.findings) || result.findings.length !== findings.length || result.findings.some((item, index) =>
-    item.id !== findings[index].id || !verdicts.includes(item.verdict) || !severity.includes(item.severity) || !item.evidence || !item.severityChange)) {
-    throw new Error('Pair skeptic must test every assigned finding in order');
+  if (result.requestedCheck != null) {
+    if (!validProbe(result.requestedCheck) || result.findings?.length || result.counts != null) throw new Error('A pair skeptic probe must precede its assessment');
+    return result;
   }
-  return result;
+  if (!Array.isArray(result.findings) || result.findings.length !== findings.length || result.findings.some((item, index) =>
+    item?.id !== findings[index].id || !verdicts.includes(item.verdict) || !item.evidence || !item.severityChange
+    || (item.verdict !== 'refuted' && !severity.includes(item.severity)))) {
+    throw new Error('Pair skeptic must test every assigned finding in order and give severity only for surviving findings');
+  }
+  // A refutation means no repair, so any severity a text reply gives a refuted finding is recorded as none.
+  return { ...result, findings: result.findings.map(item => item.verdict === 'refuted' ? { ...item, severity: null } : item) };
 }
 
 function controllerPrompt(arm, task, assignment) {

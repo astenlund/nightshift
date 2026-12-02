@@ -17,7 +17,7 @@ const LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml',
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
-// The JSON text of a reply a model wrote without a host schema: the reply itself when it starts with a JSON value, otherwise the
+// The JSON text of a fallback reply: the reply itself when it starts with a JSON value, otherwise the
 // last fenced block, which models add after a prose summary; a reply with neither is returned as is, so that parsing it fails.
 function modelJsonText(reply) {
   const trimmed = reply.trim();

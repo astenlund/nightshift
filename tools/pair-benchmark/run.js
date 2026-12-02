@@ -6,6 +6,7 @@ const { randomInt } = require('node:crypto');
 const { writeJson, git, modelJsonText, prepare, relativeFile, replayDestination, LF, NUL } = require('./case');
 const { nativeHost, runCheck, DEADLINE_MS } = require('./host');
 const { blindAssessmentInput, parseFinal } = require('./final');
+const { pairLead, pairSkeptic: pairSkepticSchema, pairTurn, controllers } = require('./reply-schemas');
 const { removeOwnedDirectory, reviewerWorkspace, refreshReviewerWorkspace, reviewerCheckEvidence, scrubEvidence } = require('./workspace');
 const { armARequest, controllerPrompt, pairReviewPrompt, pairSkepticPrompt, pairTurnPrompt, pairLeadReply, pairSkepticReply, parseA, refreshContext } = require('./review');
 
@@ -89,6 +90,7 @@ function makeLedger(summary, output, options, host) {
   if (finalReserve > options.cap) throw new Error('The final assessment reservation exceeds the arm cap');
   summary.finalReservation = finalReserve;
   return async (tasks, { final = false } = {}) => {
+    if (tasks.some(task => task.schema?.type !== 'object')) throw new Error('Every model step requires a reply schema');
     const estimates = final ? [finalReserve] : tasks.map(task => estimate(task.kind));
     const remaining = options.cap - summary.tokens - finalReserve;
     const combinedEstimate = estimates.reduce((sum, amount) => sum + amount, 0);
@@ -225,7 +227,7 @@ const parseJsonReply = text => JSON.parse(modelJsonText(text));
 async function controller(ctx, kind, task, assignment, writable = false) {
   const [result] = await ctx.dispatch([{ family: 'claude', kind, role: 'controller', cwd: ctx.project,
     prompt: controllerPrompt(ctx.arm, task, { requirement: ctx.definition.requirement, ...assignment }),
-    resume: ctx.controllerSession, writable }]);
+    resume: ctx.controllerSession, writable, schema: controllers[kind] }]);
   ctx.controllerSession = result.session;
   const reply = parseJsonReply(result.reply);
   if (!reply || typeof reply !== 'object' || Array.isArray(reply)) throw new Error('Controller reply is not a JSON object');
@@ -320,7 +322,7 @@ async function pairSkeptic(ctx, round, reviewer, brief) {
   let firstStep;
   const evidence = [];
   for (let attempt = 0; ; attempt++) {
-    const [step] = await ctx.dispatch([{ family, kind: attempt ? 'skeptic-probe-resume' : 'skeptic', role: 'skeptic', cwd: workspace,
+    const [step] = await ctx.dispatch([{ family, kind: attempt ? 'skeptic-probe-resume' : 'skeptic', role: 'skeptic', cwd: workspace, schema: pairSkepticSchema,
       prompt: pairSkepticPrompt(briefFile, reviewFile, [...ctx.definition.checks, ...(ctx.definition.probes ?? [])], evidence), resume: prior?.session }]);
     firstStep ??= step.record.ordinal;
     const report = pairSkepticReply(step.reply, reviewer.findings);
@@ -356,12 +358,14 @@ async function corroborate(ctx, round, groups) {
 
 function proposalReply(reply, previous, required) {
   const plan = parseJsonReply(reply);
-  if (Object.hasOwn(plan, 'accept')) {
+  if (plan.accept != null) {
     const acceptedTurn = typeof plan.accept === 'string' && /^[1-8]$/.test(plan.accept) ? Number(plan.accept) : plan.accept;
-    if (!previous || acceptedTurn !== previous.turn || typeof plan.checks !== 'string' || !plan.checks.trim()) throw new Error('Acceptance must name the exact current proposal and state what the reviewer checked');
+    if (!previous || acceptedTurn !== previous.turn || typeof plan.checks !== 'string' || !plan.checks.trim()
+      || ['changes', 'noChange', 'choices'].some(field => plan[field]?.length)) throw new Error('Acceptance must name the exact current proposal and state what the reviewer checked');
+    // An acceptance may still note differences or remaining points; the harness records them, and they change nothing it applies.
     return { ...plan, accept: acceptedTurn };
   }
-  if (!['changes', 'noChange', 'choices', 'differences', 'peerPositions', 'remaining'].every(field => Array.isArray(plan[field]))) throw new Error('Pair turn did not supply a complete proposal');
+  if (plan.checks != null || !['changes', 'noChange', 'choices', 'differences', 'peerPositions', 'remaining'].every(field => Array.isArray(plan[field]))) throw new Error('Pair turn did not supply a complete proposal');
   const ids = new Set(required.map(item => item.id));
   const covered = new Set();
   for (const change of [...plan.changes, ...plan.choices.flatMap(choice => {
@@ -392,7 +396,7 @@ async function negotiate(ctx, round, reviewers, groups, required) {
     const peerFile = copyMessage(workspace, 'peer-review.md', peer.reply);
     const skepticFiles = groups.filter(group => group.skepticReply).map(group => copyMessage(workspace, `skeptic-on-${group.family}.md`, group.skepticReply));
     const previousMessage = previous && { ...previous, file: copyMessage(workspace, 'previous-proposal.md', value(path.join(ctx.output, previous.stepFile))) };
-    const [step] = await ctx.dispatch([{ family: reviewer.family, kind: 'pair-turn', role: 'reviewer', cwd: workspace,
+    const [step] = await ctx.dispatch([{ family: reviewer.family, kind: 'pair-turn', role: 'reviewer', cwd: workspace, schema: pairTurn,
       prompt: pairTurnPrompt(reviewFile, peerFile, skepticFiles, round.decisions, turn, previousMessage, turn <= 2),
       resume: reviewer.session }]);
     const plan = proposalReply(step.reply, previous, required);
@@ -446,14 +450,14 @@ async function finishPairLead(ctx, round, initial, family, workspace) {
       const result = await requestedProbe(ctx, round, probe, name, initial.record.ordinal, step.record.ordinal);
       evidence.push(copyMessage(workspace, name, JSON.stringify(result, null, 2)));
     }
-    [step] = await ctx.dispatch([{ family, kind: 'pair-lead-probe-resume-' + family, role: 'reviewer', cwd: workspace,
+    [step] = await ctx.dispatch([{ family, kind: 'pair-lead-probe-resume-' + family, role: 'reviewer', cwd: workspace, schema: pairLead,
       prompt: pairReviewPrompt(ctx.definition, ctx.acknowledgements, evidence), resume: step.session }]);
   }
 }
 
 async function armB(ctx, round) {
   const brief = pairReviewPrompt(ctx.definition, ctx.acknowledgements);
-  const leads = ['codex', 'claude'].map(family => ({ family, kind: 'pair-lead-' + family, role: 'reviewer', cwd: ctx.openReviewer(), prompt: brief }));
+  const leads = ['codex', 'claude'].map(family => ({ family, kind: 'pair-lead-' + family, role: 'reviewer', cwd: ctx.openReviewer(), prompt: brief, schema: pairLead }));
   const results = await ctx.dispatch(leads);
   const reviewers = [];
   for (const [index, result] of results.entries()) reviewers.push(await finishPairLead(ctx, round, result, leads[index].family, leads[index].cwd));
@@ -571,7 +575,8 @@ async function benchmark(definition, arm, destination, input, dependencies = {})
   summary.severityChanges = summary.rounds.flatMap(round => round.decisions.filter(item => item.skepticSeverity !== null && item.severity !== item.skepticSeverity)
     .map(item => ({ id: item.id, original: item.severity, skeptic: item.skepticSeverity, routed: item.routedSeverity })));
   summary.scopeCandidates = summary.rounds.flatMap(round => (round.scopeCandidates ?? []).map(edit => ({ round: round.number, ...edit })));
-  summary.unparsedSkepticSeverities = summary.rounds.flatMap(round => round.decisions.filter(item => item.skepticSeverity === null).map(item => item.id));
+  summary.unparsedSkepticSeverities = arm === 'A'
+    ? summary.rounds.flatMap(round => round.decisions.filter(item => item.skepticSeverity === null).map(item => item.id)) : [];
   const changedEarlier = new Set();
   summary.regressionCandidates = summary.rounds.flatMap(round => {
     const candidates = round.decisions.filter(item => item.action !== 'refute' && item.surfaces.some(surface => changedEarlier.has(surface.path))).map(item => item.id);

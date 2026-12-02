@@ -8,10 +8,14 @@ const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
 const { DIMENSIONS } = require('../internal/runtime/lifecycle');
+const { schemaFor } = require('../internal/runtime/review');
+const replySchemas = require('../tools/pair-benchmark/reply-schemas');
+const { pairSkepticReply } = require('../tools/pair-benchmark/review');
 const { LF, git, hash, loadCase, prepare, readJson, writeJson } = require('../tools/pair-benchmark/case');
 const { benchmark } = require('../tools/pair-benchmark/run');
 const { claudeResult, codexResult, cacheEvidence, command, nativeHost, runCheck, stubHost } = require('../tools/pair-benchmark/host');
 const { compareCase, grade } = require('../tools/pair-benchmark/cli');
+const { parseFinal } = require('../tools/pair-benchmark/final');
 
 const REPO = path.resolve(__dirname, '..');
 const TMP = process.env.PAIR_BENCHMARK_TEST_ROOT ?? path.join(REPO, '.tmp');
@@ -93,7 +97,7 @@ const aReport = (findings = [], closures = []) => step => ({
   coverage: DIMENSIONS.code.map(dimension => ({ dimension, evidence: 'The export and its check were inspected.' })),
   findings, closures, positions: [], applicability: [],
 });
-const pairReport = (...findings) => (findings.length ? 'not clean' : 'clean') + LF + JSON.stringify({ findings, unchecked: [] });
+const pairReport = (...findings) => ({ verdict: findings.some(item => item.severity !== 'minor') ? 'not clean' : 'clean', findings, unchecked: [], probes: [] });
 const step = (kind, reply, family, tokens) => ({ kind, reply, family, tokens });
 const aLead = (...items) => step('lead', aReport(items), 'codex');
 const bLead = (family, ...items) => step('pair-lead-' + family, pairReport(...items), family);
@@ -106,9 +110,44 @@ const proposal = (after = REPAIRED) => ({
   noChange: [], choices: [], differences: ['Rechecked the export.'], peerPositions: [], remaining: ['The export value is in dispute.'],
 });
 
+function assertStrictObjectSchema(schema) {
+  assert.equal(schema.type, 'object');
+  function visit(node) {
+    if (node.type === 'object') {
+      assert.equal(node.additionalProperties, false);
+      assert.deepEqual([...node.required].sort(), Object.keys(node.properties).sort());
+      for (const property of Object.values(node.properties)) visit(property);
+    }
+    if (node.items) visit(node.items);
+    for (const variant of node.anyOf ?? []) visit(variant);
+  }
+  visit(schema);
+}
+
+function checkStubReply(value, schema) {
+  if (schema.anyOf) {
+    assert.ok(schema.anyOf.some(variant => {
+      try { checkStubReply(value, variant); return true; }
+      catch { return false; }
+    }), 'Reply did not match any schema variant: ' + JSON.stringify(value));
+    return;
+  }
+  if (schema.type === 'object') {
+    assert.ok(value && typeof value === 'object' && !Array.isArray(value));
+    assert.deepEqual(Object.keys(value).sort(), [...schema.required].sort());
+    for (const [key, property] of Object.entries(schema.properties)) checkStubReply(value[key], property);
+  } else if (schema.type === 'array') {
+    assert.ok(Array.isArray(value));
+    for (const item of value) checkStubReply(item, schema.items);
+  } else if (schema.type === 'null') assert.equal(value, null);
+  else if (schema.type === 'integer') assert.ok(Number.isInteger(value));
+  else assert.equal(typeof value, schema.type);
+  if (schema.enum) assert.ok(schema.enum.includes(value));
+}
+
 const finalStep = (reply = { findings: [], unchecked: [] }, tokens) => step('final-assessment', reply, 'vibe', tokens);
 
-async function run(t, arm, replies, { final = finalStep(), inspect = () => {}, checkRunner, ...overrides } = {}) {
+async function run(t, arm, replies, { final = finalStep(), inspect = () => {}, checkRunner, enforceSchema = false, ...overrides } = {}) {
   const data = fixture(t);
   const dispatch = stubHost([...replies, final]);
   const calls = [];
@@ -118,7 +157,18 @@ async function run(t, arm, replies, { final = finalStep(), inspect = () => {}, c
     host: async task => {
       inspect(task, data);
       calls.push({ kind: task.kind, resume: task.resume, family: task.family, cwd: task.cwd, priorThreadTokens: task.priorThreadTokens });
-      return dispatch(task);
+      assertStrictObjectSchema(task.schema);
+      if (task.family !== 'vibe') {
+        const args = command({ ...task, directory: task.cwd }, task.resume ?? 'stub');
+        const flag = task.family === 'claude' ? '--json-schema' : '--output-schema';
+        const index = args.indexOf(flag);
+        assert.ok(index >= 0, 'Missing host schema for ' + task.kind);
+        if (task.family === 'claude') assert.deepEqual(JSON.parse(args[index + 1]), task.schema);
+        else assert.equal(args[index + 1], path.join(task.cwd, 'schema.json'));
+      }
+      const result = await dispatch(task);
+      if (enforceSchema) checkStubReply(JSON.parse(result.reply), task.schema);
+      return result;
     },
   });
   assert.deepEqual(readJson(path.join(data.output, 'summary.json')), JSON.parse(JSON.stringify(summary)));
@@ -194,6 +244,62 @@ test('arm B accepts JSON that a model put in a fence after a prose summary', asy
   ]);
   assert.equal(summary.status, 'clean', summary.reason);
   assert.equal(read(project, SOURCE), REPAIRED);
+});
+
+test('arm B handles the pilot skeptic response with no severity for a refutation', async t => {
+  const refuted = { id: finding.id, verdict: 'refuted', severity: 'none', evidence: 'The failure existed before the change.', severityChange: 'The failure is refuted.' };
+  const fence = String.fromCharCode(96).repeat(3);
+  const fenced = 'I found no surviving serious finding.' + LF + fence + 'json' + LF + JSON.stringify({
+    findings: [refuted], counts: { criticalOrImportant: 0, minor: 0, refuted: 1 }, unchecked: [], unassignedObservations: [],
+  }) + LF + fence;
+  const { summary } = await run(t, 'B', [
+    bLead('codex', finding), bLead('claude'),
+    step('skeptic', fenced, 'claude'),
+    step('refutations-b', { refutations: [{ id: 'codex:' + finding.id, corroborated: true, evidence: 'The baseline already has this behavior.' }] }, 'claude'),
+  ]);
+  assert.equal(summary.status, 'clean', summary.reason);
+  assert.equal(summary.rounds[0].decisions[0].validation.severity, null);
+  assert.equal(summary.rounds[0].decisions[0].action, 'refute');
+  assert.deepEqual(summary.unparsedSkepticSeverities, []);
+});
+
+test('a text skeptic reply that refutes a finding but still gives it a severity is accepted', () => {
+  const reply = 'Summary.' + LF + LF + '```json' + LF + JSON.stringify({
+    findings: [{ id: 'a', verdict: 'refuted', severity: 'important', evidence: 'The case is unreachable.', severityChange: 'Refuted.' }],
+    unchecked: [], counts: { severe: 0, minor: 0, refuted: 1 }, unassigned: [], requestedCheck: null,
+  }) + LF + '```';
+  const result = pairSkepticReply(reply, [{ id: 'a' }]);
+  assert.equal(result.findings[0].verdict, 'refuted');
+  assert.equal(result.findings[0].severity, null);
+});
+
+test('a final assessment keeps its valid findings and sets malformed ones aside', () => {
+  const valid = { id: 'v', severity: 'minor', consequence: 'c', evidence: 'e', surfaces: [{ path: SOURCE, location: 'export', evidence: 'e' }] };
+  const report = parseFinal(JSON.stringify({ findings: [valid, { id: 'm', severity: 'important', consequence: 'c', evidence: 'e' }], unchecked: [] }));
+  assert.deepEqual(report.findings.map(item => item.id), ['v']);
+  assert.deepEqual(report.malformed.map(item => item.id), ['m']);
+});
+
+test('a malformed final finding keeps the regression count open until it is adjudicated', async t => {
+  const malformed = { id: 'm', severity: 'important', consequence: 'c', evidence: 'e' };
+  const { definition, summary } = await run(t, 'A', [aLead()], { final: finalStep({ findings: [malformed], unchecked: [] }) });
+  assert.equal(summary.finalAssessment.status, 'complete');
+  const truth = readJson(definition.truth);
+  assert.equal(grade(summary, truth, {}).regressionCount, null);
+  assert.deepEqual(grade(summary, truth, {}).finalMalformed.map(item => item.key), ['m']);
+  assert.equal(grade(summary, truth, { finalMalformed: { m: { trueDefect: false } } }).regressionCount, 0);
+});
+
+test('an acceptance that also notes the remaining differences is still an acceptance', async t => {
+  const { summary } = await run(t, 'B', [
+    ...bStart,
+    step('pair-turn', proposal(), 'codex'),
+    step('pair-turn', { accept: 1, checks: 'Checked the export and the scope.', remaining: ['No differences remain.'] }, 'claude'),
+    step('verify-b', { assessment: 'The agreed export is present.', gaps: [] }, 'claude'),
+    bLead('codex'), bLead('claude'),
+  ]);
+  assert.equal(summary.status, 'clean', summary.reason);
+  assert.equal(summary.rounds[0].accepted.turn, 1);
 });
 
 test('arm B reaches agreement in two turns and applies the accepted text', async t => {
@@ -285,7 +391,94 @@ test('arm A validates and repairs a new required finding from its resumed review
 
 const probe = { ...check, id: 'check-value', purpose: 'Verify the deciding behavior.', paths: [SOURCE] };
 const probeA = task => ({ ...aReport()(task), status: 'incomplete', probes: [probe] });
-const probeB = 'incomplete' + LF + JSON.stringify({ probes: [probe] });
+const pairProbe = { executable: check.executable, args: check.args, cwd: '.', purpose: probe.purpose, inputs: [SOURCE] };
+const probeB = { verdict: 'incomplete', findings: [], unchecked: [], probes: [pairProbe] };
+
+test('arm A passes strict schemas for assessment, repair, closure and every probe resume', async t => {
+  const request = { ...probe, timeoutMs: 5000, files: [] };
+  const id = '1:codex:wrong-value';
+  const closure = [{ id, closed: true, evidence: 'The export is correct.' }];
+  const incomplete = (findings, closures = []) => task => ({ ...aReport(findings, closures)(task), status: 'incomplete', probes: [request] });
+  const skeptic = task => {
+    const { closures, positions, applicability, ...report } = aReport([validation])(task);
+    return report;
+  };
+  const seen = new Set();
+  const { summary } = await run(t, 'A', [
+    step('lead', incomplete([]), 'codex'), step('lead-probe-resume', aReport([finding]), 'codex'),
+    step('skeptic', task => ({ ...skeptic(task), status: 'incomplete', probes: [request] }), 'claude'),
+    step('skeptic-probe-resume', skeptic, 'claude'),
+    step('repair-a', task => {
+      put(task.cwd, SOURCE, REPAIRED);
+      return { actions: [{ id, detail: 'Fixed the export.', files: [SOURCE] }], userChoices: [] };
+    }, 'claude'),
+    step('closure', incomplete([], closure), 'codex'), step('closure-probe-resume', aReport([], closure), 'codex'),
+    aLead(),
+  ], { enforceSchema: true, checkRunner: async () => ({ code: 0 }), inspect(task) {
+    seen.add(task.kind);
+    if (task.kind === 'repair-a') assert.deepEqual(task.schema, replySchemas.controllers[task.kind]);
+    else if (task.family !== 'vibe') assert.deepEqual(task.schema, schemaFor(task.kind.startsWith('skeptic') ? 'skeptic' : 'code'));
+  } });
+  assert.equal(summary.status, 'clean', summary.reason);
+  assert.deepEqual([...seen], ['lead', 'lead-probe-resume', 'skeptic', 'skeptic-probe-resume', 'repair-a', 'closure', 'closure-probe-resume', 'final-assessment']);
+  assert.equal(summary.finalAssessment.status, 'complete', summary.finalAssessment.reason);
+});
+
+test('arm B passes strict schemas for both reviewers, probes, negotiation and every controller reply', async t => {
+  const kept = { id: finding.id, verdict: 'confirmed', severity: 'important', evidence: 'The export is 1.', severityChange: 'Kept.' };
+  const refuted = { ...kept, verdict: 'refuted', severity: null, evidence: 'Already true in the baseline.', severityChange: 'Refuted.' };
+  const skepticReport = item => ({
+    requestedCheck: null, findings: [item], unchecked: [], unassignedObservations: [],
+    counts: { criticalOrImportant: item.verdict === 'confirmed' ? 1 : 0, minor: 0, refuted: item.verdict === 'refuted' ? 1 : 0 },
+  });
+  const waiting = { requestedCheck: pairProbe, findings: [], unchecked: [], unassignedObservations: [], counts: null };
+  const plan = { ...proposal(), accept: null, checks: null, changes: [], choices: [{ id: 'value', question: 'Choose the export value.', options: [
+    { id: 'smallest', changes: proposal().changes }, { id: 'other', changes: proposal(OLD).changes },
+  ] }] };
+  const accept = { ...proposal(), accept: 1, checks: 'Checked the choice.', changes: [], differences: [], remaining: [] };
+  const findings = [(({ basis, ...rest }) => rest)(finding)];
+  const seen = new Set();
+  const { summary } = await run(t, 'B', [
+    step('pair-lead-codex', probeB, 'codex'), step('pair-lead-claude', probeB, 'claude'),
+    step('pair-lead-probe-resume-codex', pairReport(...findings), 'codex'), step('pair-lead-probe-resume-claude', pairReport(...findings), 'claude'),
+    step('skeptic', waiting, 'claude'), step('skeptic-probe-resume', skepticReport(kept), 'claude'),
+    step('skeptic', skepticReport(refuted), 'codex'),
+    step('refutations-b', { refutations: [{ id: 'claude:' + finding.id, corroborated: true, evidence: 'Saw it in the baseline.' }] }, 'claude'),
+    step('pair-turn', plan, 'codex'), step('pair-turn', accept, 'claude'),
+    step('choices-b', { selections: [{ id: 'value', option: 'smallest', reason: 'Changes only the value.' }] }, 'claude'),
+    step('verify-b', { assessment: 'The choice was applied.', gaps: [] }, 'claude'), bLead('codex'), bLead('claude'),
+  ], { enforceSchema: true, checkRunner: async () => ({ code: 0 }), inspect(task) {
+    seen.add(task.kind + '/' + task.family);
+    if (task.kind.startsWith('pair-lead-')) assert.deepEqual(task.schema, replySchemas.pairLead);
+    else if (task.kind.startsWith('skeptic')) assert.deepEqual(task.schema, replySchemas.pairSkeptic);
+    else if (task.kind === 'pair-turn') assert.deepEqual(task.schema, replySchemas.pairTurn);
+    else if (task.family === 'claude') assert.deepEqual(task.schema, replySchemas.controllers[task.kind]);
+  } });
+  assert.equal(summary.status, 'clean', summary.reason);
+  assert.deepEqual([...seen], ['pair-lead-codex/codex', 'pair-lead-claude/claude', 'pair-lead-probe-resume-codex/codex',
+    'pair-lead-probe-resume-claude/claude', 'skeptic/claude', 'skeptic-probe-resume/claude', 'skeptic/codex', 'refutations-b/claude',
+    'pair-turn/codex', 'pair-turn/claude', 'choices-b/claude', 'verify-b/claude', 'final-assessment/vibe']);
+  assert.equal(summary.rounds[0].decisions.find(item => item.family === 'claude').validation.severity, null);
+  assert.equal(summary.finalAssessment.status, 'complete', summary.finalAssessment.reason);
+});
+
+test('the pair skeptic requires a real severity for confirmed and unverified findings', () => {
+  for (const verdict of ['confirmed', 'unverified']) {
+    const reply = { requestedCheck: null, counts: null, unchecked: [], unassignedObservations: [],
+      findings: [{ id: finding.id, verdict, severity: null, evidence: 'Checked the export.', severityChange: 'No change.' }] };
+    assert.throws(() => checkStubReply(reply, replySchemas.pairSkeptic), /did not match any schema variant/);
+    assert.throws(() => pairSkepticReply(JSON.stringify(reply), [finding]), /give severity only for surviving findings/);
+  }
+});
+
+test('Claude reads the structured object and falls back to text when the field is null', () => {
+  const report = { assessment: 'Checks pass.', gaps: [] };
+  const stdout = { is_error: false, subtype: 'success', session_id: 'stub', usage: { input_tokens: 1, output_tokens: 1 } };
+  const structured = claudeResult(JSON.stringify({ ...stdout, result: 'A prose preface.', structured_output: report }));
+  const fallback = claudeResult(JSON.stringify({ ...stdout, result: JSON.stringify(report), structured_output: null }));
+  assert.deepEqual(JSON.parse(structured.reply), report);
+  assert.deepEqual(JSON.parse(fallback.reply), report);
+});
 
 test('an incomplete arm A probe counts once after the resumed lead completes', async t => {
   const { summary, calls } = await run(t, 'A', [

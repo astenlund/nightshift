@@ -57,6 +57,21 @@ function grade(summary, truth, adjudication = {}) {
   }
   const unmatched = classify(findings, adjudication.findings, 'arm');
   const finalUnmatched = classify(final, adjudication.finalFindings, 'final');
+  // Malformed final findings cannot be matched by surface, so each waits for a decision keyed by its id, or its position without one.
+  const finalMalformed = (finalAvailable ? summary.finalAssessment.report.malformed ?? [] : []).map((finding, index) => {
+    const key = typeof finding?.id === 'string' && finding.id ? finding.id : `#${index}`;
+    const decision = adjudication.finalMalformed?.[key];
+    if (decision !== undefined && (typeof decision?.trueDefect !== 'boolean' || (decision.trueDefect && typeof decision.presentInitially !== 'boolean'))) {
+      throw new Error(`Adjudicate malformed final finding ${key} with trueDefect and, for a true defect, presentInitially`);
+    }
+    if (decision?.trueDefect && !decision.presentInitially) {
+      const id = decision.defectId ?? `malformed:${key}`;
+      const record = regressions.get(id) ?? { id, arm: [], final: [] };
+      record.final.push(key);
+      regressions.set(id, record);
+    }
+    return { key, finding, adjudication: decision ?? null };
+  });
   const edits = summary.rounds.flatMap(round => (round.edits ?? []).map(edit => ({ round: round.number, ...edit })));
   const attributionComplete = summary.rounds.every(round => !round.changedFiles?.length || Array.isArray(round.edits));
   const candidates = [...(summary.scopeCandidates ?? [])];
@@ -74,9 +89,9 @@ function grade(summary, truth, adjudication = {}) {
   return {
     arm: summary.arm, status: summary.status, known, historicalRegressions,
     escaped: known.every(defect => defect.disposition !== 'pending') ? known.filter(defect => defect.disposition === 'escaped').length : null,
-    unmatched, finalUnmatched,
+    unmatched, finalUnmatched, finalMalformed,
     regressions: [...regressions.values()],
-    regressionCount: finalAvailable && [...unmatched, ...finalUnmatched].every(finding => finding.adjudication !== null) ? regressions.size : null,
+    regressionCount: finalAvailable && [...unmatched, ...finalUnmatched, ...finalMalformed].every(finding => finding.adjudication !== null) ? regressions.size : null,
     finalAvailable,
     scopeCandidates,
     outOfScopeFixes: attributionComplete && scopeCandidates.every(edit => edit.scope !== null) ? scopeCounts.size : null,

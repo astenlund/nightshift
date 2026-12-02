@@ -43,19 +43,32 @@ function blindAssessmentInput(project, parent, definition, checks) {
   return { family: 'vibe', kind: 'final-assessment', role: 'final-reviewer', cwd, systemFile, prompt, schema };
 }
 
+function validFinding(item, ids) {
+  return typeof item?.id === 'string' && item.id && !ids.has(item.id)
+    && ['critical', 'important', 'minor'].includes(item.severity) && item.consequence && item.evidence
+    && Array.isArray(item.surfaces) && item.surfaces.length
+    && item.surfaces.every(surface => typeof surface?.path === 'string' && surface.path && typeof surface.location === 'string' && surface.evidence);
+}
+
+// Vibe has no host-enforced schema, so one malformed finding must not cost the arm its independent assessment: the valid findings
+// are graded, and the malformed ones are kept whole for the maintainer to adjudicate. Only a reply without a findings list fails.
 function parseFinal(reply) {
   const report = parseReport(modelJsonText(reply));
+  if (!Array.isArray(report?.findings)) throw new Error('Final assessor returned no findings list');
   const ids = new Set();
-  if (!Array.isArray(report?.unchecked) || report.unchecked.some(item => typeof item !== 'string')
-    || !Array.isArray(report.findings) || report.findings.some(item => {
-      if (typeof item?.id !== 'string' || !item.id || ids.has(item.id)
-        || !['critical', 'important', 'minor'].includes(item.severity) || !item.consequence || !item.evidence
-        || !Array.isArray(item.surfaces) || !item.surfaces.length
-        || item.surfaces.some(surface => typeof surface?.path !== 'string' || !surface.path || typeof surface.location !== 'string' || !surface.evidence)) return true;
+  const findings = [];
+  const malformed = [];
+  for (const item of report.findings) {
+    if (validFinding(item, ids)) {
       ids.add(item.id);
-      return false;
-    })) throw new Error('Final assessor returned an invalid report');
-  return report;
+      findings.push(item);
+    } else {
+      malformed.push(item);
+    }
+  }
+  const unchecked = Array.isArray(report.unchecked) ? report.unchecked.filter(item => typeof item === 'string') : [];
+
+  return { findings, malformed, unchecked };
 }
 
 module.exports = { blindAssessmentInput, parseFinal };

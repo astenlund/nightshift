@@ -82,7 +82,8 @@ function claudeResult(stdout, resume, priorThreadTokens) {
   const tokens = resume
     ? data.session_id === resume && count(invocation) && count(delta) && delta >= invocation ? delta : null
     : threadTokens ?? invocation;
-  const reply = data.structured_output === undefined ? data.result : JSON.stringify(data.structured_output);
+  const output = data.structured_output ?? data.result;
+  const reply = typeof output === 'string' ? output : JSON.stringify(output);
   return { reply, usage: usage ?? null, tokens, threadTokens, sessionId: data.session_id, failure: data.is_error === false && data.subtype === 'success' ? null : 'Claude reported an unsuccessful result' };
 }
 
