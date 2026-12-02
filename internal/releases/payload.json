@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 201955,
-      "sha256": "20d816a7f79316cd0b6a8a09dbda91d1b137eff9e4a0394705cdafc355829f03"
+      "bytes": 201964,
+      "sha256": "304f6c878cb6ffb55d238ba22157e94f52bc167558b0c1cef6f31c004c349d3f"
     },
     {
       "path": "internal/runtime/actions.js",
@@ -210,8 +210,8 @@
     },
     {
       "path": "internal/runtime/cli.js",
-      "bytes": 30849,
-      "sha256": "e17ac249de67d613fe7c1fb2af445b3f8880c26ba6594b29c3d7439849490f2e"
+      "bytes": 30868,
+      "sha256": "2c36da6b442393485c3492126149b8e732c3ff4edcc8cba49e8ca4fcf0b2ddf4"
     },
     {
       "path": "internal/runtime/close.js",
@@ -500,8 +500,8 @@
     },
     {
       "path": "internal/runtime/vibe-check.js",
-      "bytes": 7869,
-      "sha256": "d65f147b5cb2269e04553218155321d6841359d0388b3da53058952af0c82d2f"
+      "bytes": 7901,
+      "sha256": "1a8f34c68e371f453803b8f8db73dd3a236b92207ed858c5f162124b6f0c22ff"
     },
     {
       "path": "internal/runtime/vibe-config.js",
