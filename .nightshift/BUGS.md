@@ -620,14 +620,6 @@ Move the unwrap lock into a self-ignoring folder and handle the locks that exist
 
 **Requires:** none.
 
-### The Vibe reviewer host fails its configuration check on Vibe 3.1.5
-
-Observed on 2026-12-01 in this repository's delivery `7ddcff83` on 3.3.46 and tracked by the user's decision at its triage. With Vibe 3.1.5 installed, the GLM lead attempt of dispatch `0520c6c1` failed the launcher's effective-configuration comparison at 18 keys, among them `enable_mcp`, `enable_subagents`, `enable_telemetry`, `tools`, `default_agent`, `include_project_context` and `experiments.enable`. Vibe reported that the reviewer agent file "sets 'enable_mcp', which an agent may not set; it is ignored", and the same for `enable_subagents`, `enable_telemetry`, `experimental_enable_registry_skills`, `experiments`, `include_commit_signature` and `include_project_context`, and that `experimental_enable_model_catalog` "is not a Vibe setting (did you mean `enable_model_catalog`?)". The attempt ran to completion in its private copy under Vibe's effective configuration, 3,827,580 tokens over 38 model calls by Vibe's accounting, before the comparison rejected its result, and the dispatch then fell back to Sol on Codex. The records do not show whether the reviewer used any capability that the ignored keys were meant to deny. Every Vibe lead now spends its usage this way before the rejection, so the GLM tier adds cost instead of saving it. The attempt's evidence is in that dispatch's `receipt.json` under `attempts`.
-
-Find where Vibe 3.1.5 accepts each isolation setting the agent file used to carry, such as the attempt home's configuration, move them there while keeping the comparison strict, or refuse an unsupported Vibe version before launch with its own eligibility code, and verify against installed 3.1.5. The same fix corrects the runtime reference's statement that the reviewer agent file turns off MCP, subagents, telemetry, background processes and project context, which does not hold on 3.1.5. Runtime changes ship with a version increase. Tracking does not authorize implementation.
-
-**Requires:** none.
-
 ## History
 
 Fixed bugs are archived in [`BUGS_HISTORY.md`](BUGS_HISTORY.md), loaded on demand so the active list above stays scannable. When a bug is fixed or retired, append its entry there rather than to this file, AND walk every other `**Requires:**` line in `FEATURES.md` / `BUGS.md`: remove a fixed bug's now-satisfied reference (if it was the only one, set the line to `**Requires:** none.`) and re-decide each reference to a retired one as `## Requires lines` describes. The active `Requires:` lines describe what is *currently* blocking, so `/nightshift:ready` never has to consult the history file; the dependency graph settles as bugs are fixed.
