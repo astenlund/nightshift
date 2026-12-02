@@ -634,6 +634,17 @@ test('a probe of a dependent check runs the checks it depends on first, in the s
   assert.ok(runs.every(item => item.note));
 });
 
+test('a reviewer left incomplete after its probes ran is asked once to finish its assessment', async t => {
+  const prompts = [];
+  const { summary } = await run(t, 'A', [
+    step('lead', probeA, 'codex', 2),
+    step('lead-probe-resume', task => ({ ...aReport()(task), status: 'incomplete', probes: [] }), 'codex', 3),
+    step('lead-probe-resume', aReport(), 'codex', 4),
+  ], { inspect: task => prompts.push(task.prompt) });
+  assert.equal(summary.status, 'clean', summary.reason);
+  assert.match(prompts.at(-2), /Complete your assessment now/);
+});
+
 test('a probe file that would land outside the isolated copy is denied without inspection', async t => {
   const escaping = { ...probe, files: [{ path: '../escape.txt', content: 'x' + LF }] };
   const { summary, calls } = await run(t, 'A', [

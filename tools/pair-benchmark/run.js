@@ -171,7 +171,7 @@ function relatedSurfaces(left, right) {
 const sameProbeRequest = (left, right) => left.executable === right.executable && JSON.stringify(left.args) === JSON.stringify(right.args)
   && JSON.stringify(left.files ?? []) === JSON.stringify(right.files ?? []);
 
-const FINISH_AFTER_DENIAL = 'Your probe requests were denied, and no further probes are available. Complete your assessment now: report your findings, and mark every point that the denied probes would have decided as unverified.';
+const FINISH_ASSESSMENT = 'Your probes are finished, and no further probes will be run for this assessment. Complete your assessment now with the evidence you have: report your findings, and mark every point you could not decide as unverified.';
 
 // The configured checks a probe runs: the requested check, preceded by the run of checks it depends on.
 function probeSequence(checks, check) {
@@ -253,12 +253,11 @@ async function aSession(ctx, round, family, kind, options = {}) {
   const probeFiles = [];
   let previousResult;
   let firstStep;
-  let allDenied = false;
   let askedToFinish = false;
   for (let attempt = 0; ; attempt++) {
     const { request, prompt, schema } = armARequest({ kind, family, definition: ctx.definition, workspace,
       acknowledgements: ctx.acknowledgements, ...options, probeFiles });
-    const resumeNote = askedToFinish ? FINISH_AFTER_DENIAL : 'Continue your assignment using the returned checks.';
+    const resumeNote = askedToFinish ? FINISH_ASSESSMENT : 'Continue your assignment using the returned checks.';
     const [result] = await ctx.dispatch([{ family, kind: attempt ? unitKind + '-probe-resume' : unitKind, role,
       cwd: workspace, prompt: previousResult ? prompt + LF + resumeNote : prompt,
       schema, resume: previousResult?.session ?? options.resume }]);
@@ -266,20 +265,17 @@ async function aSession(ctx, round, family, kind, options = {}) {
     const report = parseA(result.reply, request);
     if (report.status === 'complete') return { ...result, report, request, workspace };
     if (!report.probes?.length) {
-      // A reviewer whose every probe was denied has nothing left to ask for; it gets one turn to finish with what stays unverified.
-      if (!allDenied || askedToFinish) throw new RunStop('incomplete', `Arm A ${unitKind} did not complete its assignment`);
+      // A reviewer still incomplete with nothing left to ask for gets one turn to finish with what stays unverified.
+      if (askedToFinish) throw new RunStop('incomplete', `Arm A ${unitKind} did not complete its assignment`);
       askedToFinish = true;
       previousResult = result;
       continue;
     }
-    const results = [];
     for (const probe of report.probes) {
       const name = `probe-${result.record.ordinal}-${probeFiles.length + 1}.json`;
       const evidence = await requestedProbe(ctx, round, probe, name, firstStep, result.record.ordinal);
-      results.push(evidence);
       probeFiles.push(copyMessage(workspace, name, JSON.stringify(evidence, null, 2)));
     }
-    allDenied = results.every(evidence => evidence.allowed === false);
     previousResult = result;
   }
 }
@@ -537,7 +533,6 @@ async function selectEdits(ctx, round, plan) {
 async function finishPairLead(ctx, round, initial, family, workspace) {
   let step = initial;
   const evidence = [];
-  let allDenied = false;
   let askedToFinish = false;
   for (;;) {
     const report = pairLeadReply(step.reply);
@@ -546,22 +541,19 @@ async function finishPairLead(ctx, round, initial, family, workspace) {
       return { family, workspace, session: step.session, findings: report.findings, reply: step.reply };
     }
     if (!report.probes.length) {
-      // As in arm A, a lead whose every probe was denied gets one turn to finish with what stays unverified.
-      if (!allDenied || askedToFinish) throw new RunStop('incomplete', 'Pair lead did not complete its review');
+      // As in arm A, a lead still incomplete with nothing left to ask for gets one turn to finish with what stays unverified.
+      if (askedToFinish) throw new RunStop('incomplete', 'Pair lead did not complete its review');
       askedToFinish = true;
     } else {
-      const results = [];
       for (const probe of report.probes) {
         const name = `probe-${step.record.ordinal}-${evidence.length + 1}.json`;
         const result = await requestedProbe(ctx, round, probe, name, initial.record.ordinal, step.record.ordinal);
-        results.push(result);
         evidence.push(copyMessage(workspace, name, JSON.stringify(result, null, 2)));
       }
-      allDenied = results.every(result => result.allowed === false);
     }
     const prompt = pairReviewPrompt(ctx.definition, ctx.acknowledgements, evidence);
     [step] = await ctx.dispatch([{ family, kind: 'pair-lead-probe-resume-' + family, role: 'reviewer', cwd: workspace, schema: pairLead,
-      prompt: askedToFinish ? prompt + LF + FINISH_AFTER_DENIAL : prompt, resume: step.session }]);
+      prompt: askedToFinish ? prompt + LF + FINISH_ASSESSMENT : prompt, resume: step.session }]);
   }
 }
 
