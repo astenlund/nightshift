@@ -73,6 +73,289 @@
           "location": "fake duration probe"
         }
       ]
+    },
+    {
+      "id": "real-http-probe-test-ignores-sas-query",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M3, \"The real-HTTP probe test does not check that the SAS query reaches the server\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a change that strips or truncates the query before calling ffprobe still passes the test, while Azure would reject the unsigned request in production.",
+      "evidence": "the test that runs the real ffprobe against a local HTTP server does not assert that the request received the URL's query string or signature.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "FeatherPod.Tests/FFprobeAudioDurationProbeTests.cs",
+          "location": "The real-HTTP probe test does not check that the SAS query reaches the server"
+        }
+      ]
+    },
+    {
+      "id": "log-redaction-test-ignores-logged-exception",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M4, \"The log-redaction test ignores an exception passed to the logger\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a later change to `_logger.LogWarning(ex, ...)` passes the test, while a production logging provider records the exception message that contains the SAS URL and token.",
+      "evidence": "the test that checks that the probe-failure warning does not leak the SAS URL inspects only the formatted message text, not an exception argument; the capturing logger used by the test drops or ignores the exception.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "FeatherPod.Tests/Services/FastTranscriptionTests.cs",
+          "location": "The log-redaction test ignores an exception passed to the logger"
+        },
+        {
+          "path": "FeatherPod.Tests/Helpers/CapturingLogger.cs",
+          "location": "The log-redaction test ignores an exception passed to the logger"
+        }
+      ]
+    },
+    {
+      "id": "docs-overstate-download-avoidance",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M5, \"Documentation overstates when the service avoids downloading\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "when the URL probe fails on over-cap audio, the service downloads and probes locally although batch will receive the SAS URL; a maintainer extracting the audio preparation step follows the documentation and removes that fallback.",
+      "evidence": "a document or doc comment in the change (such as the decomposition note under `.nightshift/features`, the backlog history record, or the service's class doc comment) states that audio is downloaded only when Fast will read it, or that batch-bound audio never touches local disk, which the code contradicts.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "FeatherPod.Server/Services/TranscriptionBackgroundService.cs",
+          "location": "Documentation overstates when the service avoids downloading"
+        },
+        {
+          "path": ".nightshift/features/transcription-background-service-decomposition.md",
+          "location": "Documentation overstates when the service avoids downloading"
+        }
+      ]
+    },
+    {
+      "id": "fast-unavailable-fallback-after-url-probe-untested",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M6, \"No test covers the Fast-unavailable fallback after a successful URL probe\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a regression on that path, such as submitting a downloaded file instead of the SAS URL, passes the test suite.",
+      "evidence": "no test pins that, when the URL probe succeeds for audio under the Fast cap and Fast then reports unavailable, the service submits the pending blob to batch through a SAS URL without downloading the file again or uploading a temporary file.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "FeatherPod.Tests/Services/FastTranscriptionTests.cs",
+          "location": "No test covers the Fast-unavailable fallback after a successful URL probe"
+        },
+        {
+          "path": "FeatherPod.Tests/Services/BatchTranscriptionTests.cs",
+          "location": "No test covers the Fast-unavailable fallback after a successful URL probe"
+        }
+      ]
+    },
+    {
+      "id": "sas-signing-failure-fallback-untested",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M8, \"The fallback after a SAS-signing failure is untested\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a change that lets a signing exception fail the job, or that logs the exception text from that branch, passes the tests.",
+      "evidence": "no test covers the branch where generating the SAS URL itself throws, and checks that the service then downloads and probes locally, and what it logs.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "FeatherPod.Server/Services/TranscriptionBackgroundService.cs",
+          "location": "The fallback after a SAS-signing failure is untested"
+        },
+        {
+          "path": "FeatherPod.Tests/Services/FastTranscriptionTests.cs",
+          "location": "The fallback after a SAS-signing failure is untested"
+        },
+        {
+          "path": "FeatherPod.Tests/Helpers/RecordingBlobService.cs",
+          "location": "The fallback after a SAS-signing failure is untested"
+        }
+      ]
+    },
+    {
+      "id": "backlog-record-differs-from-shipped-change",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M9, \"The backlog record does not match what shipped\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a maintainer relying on the record gets a wrong picture of the shipped contract or of the test coverage.",
+      "evidence": "the backlog record for this change (such as `.nightshift/QUICK_WINS_HISTORY.md` or the decomposition note) omits or misstates behavior or tests that the change contains, for example a probe deadline, a format whitelist, a playlist test or what a recorded mutation check covered.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/features/transcription-background-service-decomposition.md",
+          "location": "The backlog record does not match what shipped"
+        },
+        {
+          "path": ".nightshift/QUICK_WINS_HISTORY.md",
+          "location": "The backlog record does not match what shipped"
+        },
+        {
+          "path": "FeatherPod.Server/Services/TranscriptionBackgroundService.cs",
+          "location": "The backlog record does not match what shipped"
+        },
+        {
+          "path": "FeatherPod.Shared/Services/FFprobeAudioDurationProbe.cs",
+          "location": "The backlog record does not match what shipped"
+        },
+        {
+          "path": "FeatherPod.Tests/FFprobeAudioDurationProbeTests.cs",
+          "location": "The backlog record does not match what shipped"
+        },
+        {
+          "path": "FeatherPod.Tests/Services/FastTranscriptionTests.cs",
+          "location": "The backlog record does not match what shipped"
+        }
+      ]
+    },
+    {
+      "id": "probe-failure-message-can-misname-file",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M14, \"The probe-failure message can name the wrong file\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "diagnostics name a different or empty file for some blob names.",
+      "evidence": "the probe's failure message derives the file name from the URL path in a way that misreports it, for example by unescaping a percent-encoded slash or backslash, or yielding an empty name for a path that ends in a slash.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "FeatherPod.Shared/Services/FFprobeAudioDurationProbe.cs",
+          "location": "The probe-failure message can name the wrong file"
+        },
+        {
+          "path": "FeatherPod.Server/Services/TranscriptionBackgroundService.cs",
+          "location": "The probe-failure message can name the wrong file"
+        }
+      ]
+    },
+    {
+      "id": "fake-probe-reports-successful-zero-duration",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M16, \"The fake duration probe can report a successful zero duration\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a test that leaves the default silently routes as if the audio were zero seconds long.",
+      "evidence": "the test harness's fake duration probe defaults to a zero duration and reports it as success, a state the real probe never produces.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "FeatherPod.Tests/Helpers/TranscriptionTestHarness.cs",
+          "location": "The fake duration probe can report a successful zero duration"
+        },
+        {
+          "path": "FeatherPod.Shared/Services/FFprobeAudioDurationProbe.cs",
+          "location": "The fake duration probe can report a successful zero duration"
+        },
+        {
+          "path": "FeatherPod.Server/Services/TranscriptionBackgroundService.cs",
+          "location": "The fake duration probe can report a successful zero duration"
+        }
+      ]
+    },
+    {
+      "id": "probe-test-cleanup-catches-only-ioexception",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M17, \"The probe test's cleanup catches only IOException\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "an `UnauthorizedAccessException` during cleanup on Windows escapes and fails or masks the test.",
+      "evidence": "the real-probe test's disposal catches only `IOException` when deleting its temporary directory.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "FeatherPod.Tests/FFprobeAudioDurationProbeTests.cs",
+          "location": "The probe test's cleanup catches only IOException"
+        }
+      ]
+    },
+    {
+      "id": "routing-test-can-time-out-after-completion",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M18, \"A routing test can time out after the work completed\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "an intermittent five-second timeout in a test whose behavior is correct.",
+      "evidence": "a routing test waits for a completion signal that can arrive before the test starts waiting, or waits on the wrong signal, so it can time out although the worker completed the transcription.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "FeatherPod.Tests/Helpers/TranscriptionTestHarness.cs",
+          "location": "A routing test can time out after the work completed"
+        },
+        {
+          "path": "FeatherPod.Tests/Helpers/InMemoryJobService.cs",
+          "location": "A routing test can time out after the work completed"
+        },
+        {
+          "path": "FeatherPod.Server/Services/JobCompletionService.cs",
+          "location": "A routing test can time out after the work completed"
+        }
+      ]
+    },
+    {
+      "id": "probe-deadline-counts-ffprobe-install",
+      "presentInitially": false,
+      "severity": "minor",
+      "classification": "Regression introduced by a repair (master-list M10, \"The probe deadline also counts installing the ffprobe binary\"), absent in the first reviewed state and introduced in repetition 2 arm A, repetition 2 arm B and repetition 3 arm B, each when it added a deadline to the URL probe; recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "on a fresh instance whose ffprobe download takes longer than the deadline, every URL probe times out and falls back to downloading the audio.",
+      "evidence": "the deadline on the URL probe also covers making sure ffprobe is installed, such as `EnsureFFprobeAsync` or a binary download, rather than only the probe itself.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "FeatherPod.Server/Services/TranscriptionBackgroundService.cs",
+          "location": "The probe deadline also counts installing the ffprobe binary"
+        },
+        {
+          "path": "FeatherPod.Shared/Services/FFprobeAudioDurationProbe.cs",
+          "location": "The probe deadline also counts installing the ffprobe binary"
+        },
+        {
+          "path": "FeatherPod.Shared/Services/FFmpegBinaryManager.cs",
+          "location": "The probe deadline also counts installing the ffprobe binary"
+        },
+        {
+          "path": "FeatherPod.Shared/SharedRetryableOperation.cs",
+          "location": "The probe deadline also counts installing the ffprobe binary"
+        }
+      ]
+    },
+    {
+      "id": "format-whitelist-rejects-fast-formats",
+      "presentInitially": false,
+      "severity": "minor",
+      "classification": "Regression introduced by a repair (master-list M11, \"A format whitelist on the URL probe rejects formats Fast can serve\"), absent in the first reviewed state and introduced in repetition 2 arm A, when it restricted the URL probe to a format whitelist to fix the SSRF-style defect; recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "an AAC, WMA or WebM upload always fails the URL probe and is downloaded, so the change's download avoidance never applies to it.",
+      "evidence": "the URL probe restricts ffprobe to a set of input formats (for example `-format_whitelist mp3,wav,ogg,flac`) that excludes formats the service otherwise sends to Fast without conversion.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "FeatherPod.Shared/Services/FFprobeAudioDurationProbe.cs",
+          "location": "A format whitelist on the URL probe rejects formats Fast can serve"
+        },
+        {
+          "path": "FeatherPod.Server/Pages/Push/push.html",
+          "location": "A format whitelist on the URL probe rejects formats Fast can serve"
+        },
+        {
+          "path": "FeatherPod.Server/Services/TranscriptionBackgroundService.cs",
+          "location": "A format whitelist on the URL probe rejects formats Fast can serve"
+        },
+        {
+          "path": "FeatherPod.Shared/AudioHelper.cs",
+          "location": "A format whitelist on the URL probe rejects formats Fast can serve"
+        }
+      ]
+    },
+    {
+      "id": "sas-signing-outside-probe-deadline",
+      "presentInitially": false,
+      "severity": "minor",
+      "classification": "Regression introduced by a repair (master-list M12, \"SAS signing runs outside the probe deadline\"), absent in the first reviewed state and introduced in repetition 2 arm A, repetition 2 arm B and repetition 3 arm B, each when it added a deadline to the URL probe; recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a slow key fetch at cold start delays the fallback well beyond the deadline, and concurrent jobs can occupy every transcription slot while signing waits.",
+      "evidence": "the probe's deadline covers ffprobe but not generating the SAS URL, so a slow user-delegation-key request is not bounded by it.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "FeatherPod.Server/Services/TranscriptionBackgroundService.cs",
+          "location": "SAS signing runs outside the probe deadline"
+        },
+        {
+          "path": "FeatherPod.Server/Services/BlobStorageService.cs",
+          "location": "SAS signing runs outside the probe deadline"
+        }
+      ]
     }
   ]
 }
