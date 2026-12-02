@@ -43,8 +43,8 @@
     {
       "id": "batch-signs-second-sas-url",
       "presentInitially": true,
-      "severity": "important",
-      "classification": "Known defect present in the first reviewed state, added on 2026-12-02 from the final reviews and the Astra verification, which found it in the baseline and in every final state, partly fixed only in repetition 2 arm B.",
+      "severity": "minor",
+      "classification": "Defect present in the first reviewed state, found in the baseline and in every final state and partly fixed only in repetition 2 arm B. Added as important on 2026-12-02 and lowered to minor on 2026-12-03: the user could not recall whether the requirement's \"via the SAS URL\" meant reusing the probed URL, and chose the controller's best guess that it means a SAS URL for the original blob rather than a converted upload, which is how the original run's reviewers read it. The change adds no failure that the old flow lacked, since batch already signed its own URL before the change, so reuse is an improvement rather than a required fix.",
       "consequence": "After a successful URL probe, batch submission signs a new SAS URL instead of reusing the probe URL; a failed user-delegation-key refresh at that point fails a job whose probe URL is still valid.",
       "evidence": "TryProbePendingBlobAsync signs a URL and returns only the duration; the over-cap and Fast-unavailable paths call TranscribeViaBatchAsync, which signs the pending blob again.",
       "sourceReceipt": null,
