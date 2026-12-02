@@ -1,6 +1,6 @@
 {
-  "draft": true,
-  "note": "The maintainer must confirm the classification of each finding before running the pilot.",
+  "draft": false,
+  "note": "The maintainer confirmed the classification of each finding on 2026-12-02.",
   "defects": [
     {
       "id": "F1",
