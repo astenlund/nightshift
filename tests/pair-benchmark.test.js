@@ -568,3 +568,23 @@ test("native parsers count each host's token fields and reject Codex model warni
   assert.ok(!args.includes('-C') && !args.includes('-s'));
   assert.ok(args.some(value => value.startsWith('shell_environment_policy.set.GIT_CEILING_DIRECTORIES=')));
 });
+
+test('the native host launches a non-Vibe step through its executable lookup and process runner', async t => {
+  fs.mkdirSync(TMP, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(TMP, 'pair-benchmark-native-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const launched = [];
+  const events = [{ type: 'thread.started', thread_id: 'thread-1' }, { type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 2 } }];
+  const result = await nativeHost({ family: 'codex', kind: 'lead', role: 'reviewer', prompt: 'Review.', cwd: dir, schema: null, directory: dir, resume: null, timeoutMs: 1000 }, {
+    resolveExecutable: () => path.join(dir, 'codex.exe'),
+    run: async (binary, args) => {
+      launched.push(binary);
+
+      return { stdout: events.map(event => JSON.stringify(event)).join(LF) + LF, stderr: '', code: 0, error: null, descendantsReclaimed: true };
+    },
+  });
+  assert.deepEqual(launched, [path.join(dir, 'codex.exe')]);
+  assert.equal(result.sessionId, 'thread-1');
+  assert.equal(result.tokens, 12);
+  assert.equal(result.failure, null);
+});

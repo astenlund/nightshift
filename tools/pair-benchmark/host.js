@@ -194,7 +194,7 @@ function cacheEvidence(family, file, offset) {
   return unknown('The host did not expose first-call usage for this resume.');
 }
 
-async function nativeHost(step, { launchVibe = runVibe } = {}) {
+async function nativeHost(step, { launchVibe = runVibe, resolveExecutable = resolveTrustedExecutable, run = runProcess } = {}) {
   const { family, prompt, cwd, schema, directory, resume, timeoutMs } = step;
   if (family === 'vibe') {
     const artifacts = path.join(directory, 'native-vibe');
@@ -212,26 +212,26 @@ async function nativeHost(step, { launchVibe = runVibe } = {}) {
   const sessionId = resume ?? (family === 'claude' ? randomUUID() : null);
   const transcript = resume ? transcriptLocation(family, resume) : null;
   const offset = transcript ? fs.statSync(transcript, { throwIfNoEntry: false })?.size : undefined;
-  const binary = resolveTrustedExecutable({ root: cwd, basename: family + (process.platform === 'win32' ? '.exe' : '') });
+  const binary = resolveExecutable({ root: cwd, basename: family + (process.platform === 'win32' ? '.exe' : '') });
   if (schema) writeJson(path.join(directory, 'schema.json'), schema);
   const args = command(step, sessionId);
   writeJson(path.join(directory, 'invocation.json'), { executable: binary, args, cwd, timeoutMs });
-  const process = await runProcess(binary, args, { cwd, input: prompt, timeoutMs });
-  fs.writeFileSync(path.join(directory, family === 'claude' ? 'native-result.json' : 'native-events.jsonl'), process.stdout);
-  fs.writeFileSync(path.join(directory, 'stderr.txt'), process.stderr);
+  const execution = await run(binary, args, { cwd, input: prompt, timeoutMs });
+  fs.writeFileSync(path.join(directory, family === 'claude' ? 'native-result.json' : 'native-events.jsonl'), execution.stdout);
+  fs.writeFileSync(path.join(directory, 'stderr.txt'), execution.stderr);
   let result;
   try {
     const file = path.join(directory, 'native-reply.md');
-    result = family === 'claude' ? claudeResult(process.stdout, resume, step.priorThreadTokens)
-      : codexResult(process.stdout, fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null, resume, step.priorThreadTokens);
+    result = family === 'claude' ? claudeResult(execution.stdout, resume, step.priorThreadTokens)
+      : codexResult(execution.stdout, fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null, resume, step.priorThreadTokens);
   } catch (error) {
     result = { reply: null, usage: null, tokens: null, failure: `Unreadable native result: ${error.message}` };
   }
-  const failure = process.error ?? (process.descendantsReclaimed === false ? 'Host process tree termination is unverified' : null)
-    ?? result.failure ?? (process.code !== 0 ? `Host exited with code ${process.code}` : null)
+  const failure = execution.error ?? (execution.descendantsReclaimed === false ? 'Host process tree termination is unverified' : null)
+    ?? result.failure ?? (execution.code !== 0 ? `Host exited with code ${execution.code}` : null)
     ?? (!result.sessionId || (sessionId && result.sessionId !== sessionId) ? 'Host session identity does not match' : null);
   return { ...result, failure, cache: resume ? cacheEvidence(family, offset === undefined ? null : transcript, offset) : null,
-    model: MODELS[family], code: process.code };
+    model: MODELS[family], code: execution.code };
 }
 
 function stubHost(entries, applyEdits) {
