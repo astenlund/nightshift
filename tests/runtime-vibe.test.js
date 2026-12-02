@@ -1164,3 +1164,26 @@ test('a pre-launch check settles its record and removes its isolation when anoth
   assert.deepEqual(checkWorkers(f).map(worker => worker.status), ['complete']);
   assert.deepEqual(isolations(f), []);
 });
+
+test('a dispatch whose run changes in conflict with it during the pre-launch check is refused and starts no reviewer', async t => {
+  // Arrange
+  const f = fixture(t);
+  await f.check();
+  // The run is stopped while Vibe starts; the fake export is missing, so the check refuses the candidate and only Sol remains.
+  const runContained = async (file, args, options) => {
+    options.onPrepared({ runnerPid: 4242 });
+    f.store.update(actor, f.store.read().revision, 'stop', state => { state.status = 'stopped'; state.stop = { kind: 'user-stop', reason: 'Fixture stop during the check' }; });
+    options.onFinished({ descendantsReclaimed: true, code: 1 });
+    return { code: 1, stdout: '', stderr: '', descendantsReclaimed: true };
+  };
+  const calls = [];
+
+  // Act
+  const error = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', candidates: [GLM, SOL], substitutionReason: 'Sol stands in when the Vibe check refuses' } }, { ...REAL_CHECK, runContained, runAgent: options => agent(options, { calls }) }).then(() => null, caught => caught);
+
+  // Assert
+  assert.equal(error?.code, 'run-stopped');
+  assert.deepEqual(calls, []);
+  assert.deepEqual(f.store.read().workers.filter(worker => worker.role !== 'operation' || worker.action === 'vibe-check').map(worker => [worker.role, worker.status]), [['operation', 'complete']]);
+  assert.deepEqual(isolations(f), []);
+});

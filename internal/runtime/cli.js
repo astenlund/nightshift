@@ -149,7 +149,8 @@ async function execute(root, request, dependencies = {}) {
     if (request.action === 'inspect') return store.read(request.runId);
     // Awaited so the store stays open until the observation finishes; the finally below closes it.
     if (request.action === 'wait') return await awaitWorker(store, request, dependencies);
-    const state = store.read();
+    // A dispatch rereads it after a Vibe pre-launch check, which other writers can overlap.
+    let state = store.read();
     requireCondition(state, 'missing-state', 'No saved Nightshift run; create or recover the authorized run first');
     requireCondition(request.runId === undefined || request.runId === state.id, 'wrong-run', 'Mutations must name the current active run');
     // A closed record is read-only, so its refusal comes before release routing or ownership could name another cause.
@@ -188,11 +189,17 @@ async function execute(root, request, dependencies = {}) {
       requireCondition(request.review?.continuation === undefined && request.review?.continuationContext === undefined, 'invalid-continuation', 'continuation and continuationContext are resolved by the runtime, not supplied with a request');
       validateRequest(request.review);
       validateBase(store.root, request.review.baseSha);
-      const task = targetById(state, request.taskId);
-      const continued = resolveContinuation(store.root, state, task, request.review);
-      const relevance = request.review.relevance ? require('./relevance').resolveRelevance(store.root, state, task, request.review.relevance) : null;
-      let artifactPaths = relevance ? relevance.original.kind === 'spec' ? relevance.original.snapshot.files.map(file => file.path) : relevance.original.contextSnapshot?.includedPaths ?? [] : request.review.artifactPaths ?? (task.agreement?.spec ? [task.agreement.spec] : undefined);
-      if (request.review.kind === 'spec') requireCondition(require('./applicability').hasGoverningInput(store.root, artifactPaths, task.agreement?.spec), 'missing-governing-spec', 'Spec deciding inputs must include the configured governing artifact');
+      // Everything the dispatch derives from the run, derived again from a fresh read after a Vibe pre-launch check ran.
+      const derive = snapshot => {
+        const target = targetById(snapshot, request.taskId);
+        const resolved = resolveContinuation(store.root, snapshot, target, request.review);
+        const relevant = request.review.relevance ? require('./relevance').resolveRelevance(store.root, snapshot, target, request.review.relevance) : null;
+        const paths = relevant ? relevant.original.kind === 'spec' ? relevant.original.snapshot.files.map(file => file.path) : relevant.original.contextSnapshot?.includedPaths ?? [] : request.review.artifactPaths ?? (target.agreement?.spec ? [target.agreement.spec] : undefined);
+        if (request.review.kind === 'spec') requireCondition(require('./applicability').hasGoverningInput(store.root, paths, target.agreement?.spec), 'missing-governing-spec', 'Spec deciding inputs must include the configured governing artifact');
+
+        return { task: target, continued: resolved, relevance: relevant, artifactPaths: paths };
+      };
+      let { task, continued, relevance, artifactPaths } = derive(state);
       const closing = task.kind === 'closing';
       requireCondition(!closing || ['docs', 'skeptic'].includes(request.review.kind), 'wrong-review-kind', 'The closing record takes docs reviews and their skeptics only');
       // The helper is identified first, since a Vibe candidate's pre-launch check is a recorded launch that this process owns.
@@ -202,7 +209,18 @@ async function execute(root, request, dependencies = {}) {
       // An ineligible Vibe candidate is dropped before any time is reserved or reviewer registered, so it consumes neither; its
       // pre-launch check is recorded as an operation worker of its own.
       const vibeCheck = (dependencies.recordedVibeCheck ?? require('./vibe-check').recordedCheck)(store, request, helperProcess, dependencies);
-      const { eligible: candidates, dropped: ineligibleCandidates, versions: vibeVersions } = await eligibleCandidates(continued?.candidates ?? request.review.candidates, store.root, { ...dependencies, vibeCheck });
+      const requestedCandidates = continued?.candidates ?? request.review.candidates;
+      const { eligible: candidates, dropped: ineligibleCandidates, versions: vibeVersions } = await eligibleCandidates(requestedCandidates, store.root, { ...dependencies, vibeCheck });
+      // The check took seconds in which a hook, a stop or another dispatch could change the run. The dispatch continues from a fresh
+      // read: its owner, action guards and continuation refusals apply again, it refuses when the candidates it checked are no longer
+      // the ones to run, and registration below expects that read's revision, so a later change is refused as before.
+      if (vibeCheck.ran) {
+        state = store.read();
+        requireCondition(state.controller.session === request.actor.session && state.controller.host === request.actor.host, 'stale-owner', 'The run changed owner during the Vibe pre-launch check');
+        assertAction(state, request);
+        ({ task, continued, relevance, artifactPaths } = derive(state));
+        requireCondition(isDeepStrictEqual(continued?.candidates ?? request.review.candidates, requestedCandidates), 'stale-state', 'The run changed during the Vibe pre-launch check; read current obligations before retrying');
+      }
       const selection = selectionMetadata(ineligibleCandidates, request.review.substitutionReason);
       const attemptTimeoutMs = request.review.timeoutMs ?? DEFAULT_REVIEW_TIMEOUT_MS;
       requireDispatchFits(state, dependencies.resourceContext, candidates.length, attemptTimeoutMs);
@@ -230,8 +248,7 @@ async function execute(root, request, dependencies = {}) {
       const currencyScopes = request.review.dialogue && request.review.kind !== 'skeptic' ? request.review.dialogue.findingIds.map(id => scopeOf(task.findings.find(saved => saved.id === id))) : assigned.map(finding => (finding ? scopeOf(finding) : null));
       const lens = assigned.length > 0 && assigned.every(finding => finding && findingKind(finding, task) === 'docs') ? 'docs' : undefined;
       const continuation = continued?.continuation;
-      // A recorded pre-launch check advances the revision, so after one ran registration expects the current revision.
-      const registered = store.update(request.actor, vibeCheck.ran ? store.read().revision : state.revision, 'dispatch-started', current => {
+      const registered = store.update(request.actor, state.revision, 'dispatch-started', current => {
         requireCondition(!current.baseSha || current.baseSha === request.review.baseSha, 'changed-base', 'Cumulative run review must retain its original base');
         current.baseSha = request.review.baseSha;
         // A resumed dispatch holds its known session from the start, so a concurrent resume of the same session is refused.
