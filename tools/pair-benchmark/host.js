@@ -120,8 +120,9 @@ function command(step, sessionId) {
   }
   const opts = resume ? ['resume', sessionId, '-c', 'sandbox_mode="read-only"'] : ['-s', 'read-only', '--skip-git-repo-check', '-C', cwd];
   const ceiling = path.dirname(cwd).split(path.sep).join('/');
+  // Ignoring the user config also drops its Windows sandbox, without which a read-only session's shell commands are blocked by policy.
   const args = ['exec', ...opts, '-m', model, '-c', 'model_reasoning_effort="high"', '--ignore-user-config', '--ignore-rules',
-    '-c', 'features.codex_hooks=false', '-c', 'project_doc_max_bytes=0', '-c', `shell_environment_policy.set.GIT_CEILING_DIRECTORIES=${JSON.stringify(ceiling)}`,
+    '-c', 'windows.sandbox="elevated"', '-c', 'features.codex_hooks=false', '-c', 'project_doc_max_bytes=0', '-c', `shell_environment_policy.set.GIT_CEILING_DIRECTORIES=${JSON.stringify(ceiling)}`,
     '--json', '-o', path.join(directory, 'native-reply.md')];
   if (schema) args.push('--output-schema', path.join(directory, 'schema.json'));
   return [...args, '-'];

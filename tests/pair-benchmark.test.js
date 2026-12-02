@@ -588,3 +588,11 @@ test('the native host launches a non-Vibe step through its executable lookup and
   assert.equal(result.tokens, 12);
   assert.equal(result.failure, null);
 });
+
+test('codex steps keep the elevated Windows sandbox that the ignored user config would have supplied', () => {
+  const step = { family: 'codex', cwd: path.join(TMP, 'reviewer'), schema: null, directory: path.join(TMP, 'step'), resume: null };
+  for (const args of [command(step, null), command({ ...step, resume: 'thread-1' }, 'thread-1')]) {
+    assert.ok(args.includes('--ignore-user-config'));
+    assert.ok(args.includes('windows.sandbox="elevated"'), args.join(' '));
+  }
+});
