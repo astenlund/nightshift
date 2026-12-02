@@ -2,7 +2,7 @@
 
 ## Outcome and authority
 
-A GLM lead on installed Vibe 3.1.5 runs under the isolation that [the Vibe reviewer host](vibe-reviewer-host.md) promises. A Vibe installation whose effective configuration differs from the launcher's expectation in a way that a run without the real credential shows is refused before the dispatch reserves time or spends any model usage. A difference that appears only with the real account is still refused after the attempt. This fixes the bug "The Vibe reviewer host fails its configuration check on Vibe 3.1.5" in [BUGS.md](../BUGS.md).
+A GLM lead on installed Vibe 3.1.5 runs under the isolation that [the Vibe reviewer host](vibe-reviewer-host.md) promises. A Vibe installation whose effective configuration differs from the launcher's expectation in a way that a run without the real credential shows is refused before the dispatch reserves time or spends any model usage. A difference that appears only with the real account is still refused after the attempt. This fixes the bug "The Vibe reviewer host fails its configuration check on Vibe 3.1.5", now in [the bugs history](../BUGS_HISTORY.md#the-vibe-reviewer-host-fails-its-configuration-check-on-vibe-315).
 
 ## Cause, as probed on 2026-12-01
 
@@ -12,7 +12,7 @@ The probes ran installed Vibe 3.1.5 in a throwaway home with the launcher's allo
 
 - Every one of the nine settings takes effect when the Vibe home's `config.toml` sets it, and the connector load no longer happens.
 - A `.vibe/config.toml` in the untrusted working directory is ignored, so a project cannot override the home's settings.
-- With `strict_config = true` in the home's `config.toml`, Vibe refuses a configuration that holds a setting Vibe does not use, before any model call.
+- With `strict_config = true` in the home's `config.toml`, Vibe refused, before any model call, a configuration whose agent file named a setting Vibe does not know (`experimental_enable_model_catalog`). It did not refuse the settings that an agent may not set, which it only ignores with a warning.
 - The model entry, `system_prompt_id`, `active_model` and `enabled_tools` still take effect from the agent file without a warning.
 - After the move, the remaining differences come from Vibe's own schema changes. 3.1.5 removed `routed_default_model`, `routed_model_config`, `routed_extra_models` and `experimental_enable_model_catalog`. It changed the defaults of `default_agent` (now `"default"`, since the approval policy moved to `default_approval_policy`) and `tools` (now `write_file` and `edit` with permission `always`). It also changed the default of `enable_system_trust_store` to on, as its schema states and the export of dispatch `0520c6c1` records; the probe's home configuration set that key off, so the saved probe export does not show the default. It added 36 keys, counting those inside the model and provider entries, that the launcher records and does not compare, among them `enable_auto_approve`, `outside_workdir`, `enabled_plugins`, `max_subagents` and `experimental_target_runtime`.
 
