@@ -350,6 +350,44 @@ test('arm B applies edits whose paths a reviewer wrote relative to its own works
   assert.equal(read(project, SOURCE), REPAIRED);
 });
 
+test('arm A accepts controller notes on findings it was not asked to repair, and flags any edit made for one', async t => {
+  const minor = { ...finding, id: 'naming', severity: 'minor', consequence: 'A reader misreads the name.' };
+  const { summary } = await run(t, 'A', [
+    aLead(finding, minor),
+    step('skeptic', aReport([validation, { ...validation, id: 'naming' }]), 'claude'),
+    step('repair-a', task => {
+      put(task.cwd, SOURCE, REPAIRED);
+      return { actions: [
+        { id: '1:codex:wrong-value', detail: 'Corrected the export.', files: [SOURCE] },
+        { id: '1:codex:naming', detail: 'Deferred as an optional minor finding.', files: [] },
+      ], userChoices: [] };
+    }, 'claude'),
+    step('closure', aReport([], [{ id: '1:codex:wrong-value', closed: true, evidence: 'The export is 2.' }]), 'codex'),
+    aLead(),
+  ]);
+  assert.equal(summary.status, 'clean', summary.reason);
+  assert.deepEqual(summary.rounds[0].policyDeviations ?? [], []);
+});
+
+test('arm A records an edit the controller made for a deferred finding as a policy deviation', async t => {
+  const minor = { ...finding, id: 'naming', severity: 'minor', consequence: 'A reader misreads the name.' };
+  const { summary } = await run(t, 'A', [
+    aLead(finding, minor),
+    step('skeptic', aReport([validation, { ...validation, id: 'naming' }]), 'claude'),
+    step('repair-a', task => {
+      put(task.cwd, SOURCE, REPAIRED);
+      return { actions: [
+        { id: '1:codex:wrong-value', detail: 'Corrected the export.', files: [SOURCE] },
+        { id: '1:codex:naming', detail: 'Renamed it while I was there.', files: [SOURCE] },
+      ], userChoices: [] };
+    }, 'claude'),
+    step('closure', aReport([], [{ id: '1:codex:wrong-value', closed: true, evidence: 'The export is 2.' }]), 'codex'),
+    aLead(),
+  ]);
+  assert.equal(summary.status, 'clean', summary.reason);
+  assert.deepEqual(summary.rounds[0].policyDeviations.map(item => item.id), ['1:codex:naming']);
+});
+
 test('arm B reaches agreement in two turns and applies the accepted text', async t => {
   const { definition, summary, calls, output, project } = await run(t, 'B', [
     ...bStart,

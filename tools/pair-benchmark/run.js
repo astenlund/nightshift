@@ -322,10 +322,15 @@ async function armA(ctx, round) {
     const repairResponse = await controller(ctx, 'repair-a',
       'Apply the required repairs and leave optional findings as recorded. Return {actions: [{id, detail, files}], userChoices: [{question, answer, reason}]}. Include every assigned repair ID and give the project-relative files edited for it. If no edit is needed, use an empty files array and give the deciding evidence.',
       { decisions }, true);
-    if (!Array.isArray(repairResponse.actions) || repairResponse.actions.length !== repair.length
+    if (!Array.isArray(repairResponse.actions)
       || repair.some(item => repairResponse.actions.filter(action => action.id === item.id && typeof action.detail === 'string' && action.detail.trim()).length !== 1)) {
       throw new Error('Controller must account for each required repair');
     }
+    // The controller may also note why other findings need no edit. An edit it reports for a finding the policy defers breaks the
+    // decision policy and cannot be taken back once made, so it is recorded for the maintainer rather than stopping the run.
+    const required = new Set(repair.map(item => item.id));
+    const deviations = repairResponse.actions.filter(action => !required.has(action.id) && Array.isArray(action.files) && action.files.length);
+    if (deviations.length) (round.policyDeviations ??= []).push(...deviations.map(action => ({ id: action.id, files: action.files, detail: action.detail })));
     captureChoices(ctx, round, repairResponse.userChoices);
     (round.repairBatches ??= []).push(repairResponse);
     const changed = findChanges(ctx.project, tree);
