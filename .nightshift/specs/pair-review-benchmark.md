@@ -85,7 +85,7 @@ The pilot showed that one final reviewer is not enough: on the same five final s
 4. **A verdict table.** The controller maps the labels back and builds a table of entries against states. An entry present in the baseline and absent in a final state was fixed by that arm; an entry absent in the baseline and present in a final state was introduced by a repair. Where two states have the same tree, their verdicts measure the testers' consistency: in the pilot they agreed on 18 of 19 entries.
 5. **Adjudication.** The maintainer adjudicates from the table. An entry present in the baseline becomes a known defect in the answer key; an entry absent everywhere is a false finding.
 
-In the pilot, the three-reviewer final assessment cost about 5.6M tokens beyond the GLM reviews, and the six testers roughly 6M to 9M on Codex. The scripts that ran it in the pilot were session tools, not part of the harness.
+In the pilot, the three-reviewer final assessment cost about 5.6M tokens beyond the GLM reviews, and the six testers 3.5M on Codex, between 0.43M and 0.71M each. The scripts that ran it in the pilot were session tools, not part of the harness.
 
 ## Measures
 
