@@ -39,10 +39,21 @@ function allowProjectFile(project, file) {
   return resolved;
 }
 
+const CR = String.fromCharCode(13);
+
+// Models write proposed text with LF line endings. A file whose every line ends in CRLF receives the proposal in its own convention.
+function inFileEndings(current, text) {
+  if (current === null || text === null || text.includes(CR)) return text;
+  const lines = current.split(LF);
+  const crlfThroughout = lines.length > 1 && lines.slice(0, -1).every(line => line.endsWith(CR));
+  return crlfThroughout ? text.split(LF).join(CR + LF) : text;
+}
+
 function exactEdits(project, changes) {
   const staged = new Map();
   for (const change of changes) {
-    const { path: file, before, after } = change;
+    const { path: file } = change;
+    let { before, after } = change;
     if ((before !== null && typeof before !== 'string') || (after !== null && typeof after !== 'string') || before === after) throw new Error('Proposal has an invalid edit');
     const target = allowProjectFile(project, file);
     const key = process.platform === 'win32' ? target.toLowerCase() : target;
@@ -51,6 +62,8 @@ function exactEdits(project, changes) {
     const current = previous ? previous.after : fs.existsSync(target)
       ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(target))
       : null;
+    before = inFileEndings(current, before);
+    after = inFileEndings(current, after);
     let next;
     if (before === null && current === null) next = after;
     else if (after === null && current === before && current !== null) next = null;

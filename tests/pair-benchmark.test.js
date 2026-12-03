@@ -12,7 +12,7 @@ const { schemaFor } = require('../internal/runtime/review');
 const replySchemas = require('../tools/pair-benchmark/reply-schemas');
 const { pairSkepticReply } = require('../tools/pair-benchmark/review');
 const { LF, git, hash, loadCase, prepare, readJson, writeJson } = require('../tools/pair-benchmark/case');
-const { benchmark } = require('../tools/pair-benchmark/run');
+const { benchmark, exactEdits } = require('../tools/pair-benchmark/run');
 const { claudeResult, codexResult, cacheEvidence, command, nativeHost, runCheck, stubHost } = require('../tools/pair-benchmark/host');
 const { compareCase, grade } = require('../tools/pair-benchmark/cli');
 const { parseFinal } = require('../tools/pair-benchmark/final');
@@ -746,6 +746,16 @@ test('budget reserves both independent pair reviewers before dispatch', async t 
   assert.equal(summary.status, 'budget-stopped', summary.reason);
   assert.equal(summary.budgetStop.next.length, 2);
   assert.deepEqual(calls.map(item => item.kind), ['final-assessment']);
+});
+
+test('an edit written with LF line endings applies to a file that uses CRLF throughout and keeps its CRLF endings', t => {
+  const dir = fs.mkdtempSync(path.join(TMP, 'pair-benchmark-crlf-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const CRLF = String.fromCharCode(13) + LF;
+  fs.writeFileSync(path.join(dir, 'host.ts'), ['one', 'two', 'three', ''].join(CRLF));
+  const changed = exactEdits(dir, [{ path: 'host.ts', before: ['two', 'three', ''].join(LF), after: ['two', 'THREE', 'four', ''].join(LF) }]);
+  assert.deepEqual(changed, ['host.ts']);
+  assert.equal(fs.readFileSync(path.join(dir, 'host.ts'), 'utf8'), ['one', 'two', 'THREE', 'four', ''].join(CRLF));
 });
 
 test('a run told to skip the final assessment reserves nothing for it and dispatches no final review', async t => {
