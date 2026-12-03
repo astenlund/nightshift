@@ -1,6 +1,6 @@
 # Pair review benchmark
 
-Status: draft parameters, agreed with the user in chat on 2026-12-02, including the user's answers that day to the decisions the first draft left open. A plain review by Sol on 2026-12-02 raised six findings; the user had the fixes applied the same day, and the revised text has not been reviewed again. The aggregate budget is still open, as the last section says. It is the start of the second version of the suite that [the seeded-defect suite spec](seeded-defect-suite.md) anticipates, and it serves the decision that [Nightshift-hosted pair review](../features/pair-review.md) leaves to evidence: whether pair review should replace the single-lead loop.
+Status: draft parameters, agreed with the user in chat on 2026-12-02, including the user's answers that day to the decisions the first draft left open. A plain review by Sol on 2026-12-02 raised six findings; the user had the fixes applied the same day, and the revised text has not been reviewed again. The user set the aggregate budget on 2026-12-03, as the section on budget and pacing says. It is the start of the second version of the suite that [the seeded-defect suite spec](seeded-defect-suite.md) anticipates, and it serves the decision that [Nightshift-hosted pair review](../features/pair-review.md) leaves to evidence: whether pair review should replace the single-lead loop.
 
 ## Question and hypotheses
 
@@ -119,6 +119,8 @@ The criteria are fixed before any case runs. Each case's two arms are compared d
 
 The first estimate, 30M to 100M tokens, was a guess. The shortlisted tasks used between 9M and 127M tokens each in their historical runs, although those sums also count reviews that covered other tasks, so 24 runs could cost well over 100M. The benchmark therefore starts with a pilot: `probe-then-download`, one run per arm, capped at about 30M tokens across both arms, split evenly so that one arm cannot spend the other's share. The pilot's measured cost sets the aggregate budget for the rest.
 
+On 2026-12-03 the user set the aggregate budget for the cases after the pilot at 600M tokens and the cap at 20M tokens per arm and run. The pilot measured about 13M tokens per repetition for both arms together, from 3M to 22M, and about 12M per case for the final assessment recipe at two repetitions, so an average case costs about 40M, and the cap bounds one at about 90M. The pilot also spent 17M tokens on runs that harness defects ended, which a new case can repeat.
+
 The benchmark runs one case at a time and pauses after each case, the pilot included, until the user gives the go-ahead for the next, because the user's usage budget resets daily.
 
 **What a cap guarantees.** No harness can stop a model session partway through a turn without losing that turn, so a cap bounds spending to the cap plus at most one step. Before each step, the harness reserves the largest cost seen so far for a step of the same kind in the case, or a configured default when there is none, and starts the step only when that reservation fits in what remains. Steps that run in parallel reserve together. Where a host offers a hard limit for one session, the harness also sets it. A run that stops on the cap is recorded as stopped, with its measures at that point, and the report states any overrun.
@@ -129,5 +131,4 @@ Once Nightshift hosts pair review, both arms run again inside Nightshift on a su
 
 ## Open decisions
 
-- **The aggregate budget**, which the user sets from the pilot's measured cost.
 - **The same-family ablation**, an optional arm B with two reviewers from one family. It is left out of the first pass, and runs only if arm B wins and the findings that only one family raised are too few to show whether the second family earns its cost.
