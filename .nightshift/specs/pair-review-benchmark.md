@@ -1,6 +1,6 @@
 # Pair review benchmark
 
-Status: draft parameters, agreed with the user in chat on 2026-12-02, including the user's answers that day to the decisions the first draft left open. A plain review by Sol on 2026-12-02 raised six findings; the user had the fixes applied the same day, and the revised text has not been reviewed again. The user set the aggregate budget on 2026-12-03, as the section on budget and pacing says. It is the start of the second version of the suite that [the seeded-defect suite spec](seeded-defect-suite.md) anticipates, and it serves the decision that [Nightshift-hosted pair review](../features/pair-review.md) leaves to evidence: whether pair review should replace the single-lead loop.
+Status: run and adjudicated on 2026-12-03; the results section holds the outcome. Draft parameters, agreed with the user in chat on 2026-12-02, including the user's answers that day to the decisions the first draft left open. A plain review by Sol on 2026-12-02 raised six findings; the user had the fixes applied the same day, and the revised text has not been reviewed again. The user set the aggregate budget on 2026-12-03, as the section on budget and pacing says. It is the start of the second version of the suite that [the seeded-defect suite spec](seeded-defect-suite.md) anticipates, and it serves the decision that [Nightshift-hosted pair review](../features/pair-review.md) leaves to evidence: whether pair review should replace the single-lead loop.
 
 ## Question and hypotheses
 
@@ -137,6 +137,42 @@ On 2026-12-03 the user set the aggregate budget for the cases after the pilot at
 The benchmark runs one case at a time. Through the pilot it paused after each case until the user gave the go-ahead for the next, because the user's usage budget reset daily; on 2026-12-03 the user lifted that pause, so later cases run back to back within the aggregate budget.
 
 **What a cap guarantees.** No harness can stop a model session partway through a turn without losing that turn, so a cap bounds spending to the cap plus at most one step. Before each step, the harness reserves the largest cost seen so far for a step of the same kind in the case, or a configured default when there is none, and starts the step only when that reservation fits in what remains. Steps that run in parallel reserve together. Where a host offers a hard limit for one session, the harness also sets it. A run that stops on the cap is recorded as stopped, with its measures at that point, and the report states any overrun.
+
+## Results
+
+The five cases after the pilot ran on 2026-12-03, two repetitions each, with a 20M-token cap per arm and run, and the user adjudicated their final assessments the same day. From `footprint-analyzer-hardening` on, the two arms of each repetition ran at the same time, and from then on the in-run GLM final review was skipped, because the recipe's three blind final reviewers ran afterwards outside the arms. Runs that a harness or case defect ended were rerun from scratch and are not counted; the defects are listed below.
+
+**Rounds, time and tokens.** Each cell gives the status, the completed fresh rounds, the arm's tokens and its wall-clock minutes.
+
+| Case | Repetition | Arm A | Arm B | Repetition result |
+| --- | --- | --- | --- | --- |
+| `provider-start-retry` | 1 | clean, 3, 12.6M, 47 | clean, 3, 16.4M, 40 | no win for B |
+| `provider-start-retry` | 2 | clean, 2, 6.8M, 27 | clean, 2, 6.8M, 21 | no win for B |
+| `footprint-analyzer-hardening` | 1 | clean, 2, 5.0M, 12 | clean, 3, 11.4M, 21 | no win for B |
+| `footprint-analyzer-hardening` | 2 | clean, 2, 3.2M, 9 | clean, 2, 8.0M, 16 | no win for B |
+| `helper-cwd-length` | 1 | clean, 2, 13.4M, 39 | capped, 3, 19.1M, 50 | A |
+| `helper-cwd-length` | 2 | clean, 2, 12.2M, 34 | capped, 2, 18.0M, 40 | A |
+| `concurrent-scratch-cleanup` | 1 | clean, 2, 7.4M, 41 | clean, 3, 11.5M, 35 | no win for B |
+| `concurrent-scratch-cleanup` | 2 | capped, 3, 19.7M, 104 | clean, 4, 15.7M, 52 | B |
+| `repair-trace-survives-revalidation` | 1 | capped, 1, 18.8M, 54 | capped, 2, 18.8M, 27 | tie |
+| `repair-trace-survives-revalidation` | 2 | clean, 1, 2.9M, 7 | clean, 1, 7.4M, 9 | no win for B |
+
+Arm A spent 101.9M tokens and arm B 133.1M, 1.31 times as many. Arm A's ten runs took 374 minutes in total (37.4 on average) and arm B's 311 (31.1 on average); over the converged runs only, arm A's eight took 216 minutes (27.0 on average) and arm B's seven 194 (27.7 on average). Arm B was often faster, but in no repetition did it need fewer rounds than a converged arm A.
+
+**Known defects and regressions.** Each arm met 12 instances of a known defect from an answer key, one per run and known defect. A known defect counts as fixed where its tester found it absent, or, by the user's decision, partly present with a consequence that no longer follows.
+
+| Measure | Arm A | Arm B |
+| --- | --- | --- |
+| Known defects fixed, of 12 | 7, and 1 partly | 7 |
+| Known defects escaped | 4 | 5 |
+| Regressions rated important | 1 (`repair-trace-survives-revalidation` repetition 1, a capped run) | 2 (`concurrent-scratch-cleanup`, both repetitions) |
+| Regressions rated minor | 10 | 11 |
+
+Both arms missed the second known defect of `footprint-analyzer-hardening`, an untested command path, in every run; no reviewer raised it. Arm B's important regression left the scratch-cleanup helper unchanged while its bug record claimed that the fixture had not reproduced the failure, although the recorded check had; that is also why the case's known defect escaped in both of arm B's runs. Arm A's made the historical reader count another task's repair against a task that an earlier release had completed. The minor regressions are mostly history and bug-record entries that the repairs wrote with missing or wrong details. Seven master-list entries were false findings. One case had a setup artefact: the check list of `helper-cwd-length` names `runtime/test/launch-directory.test.ts`, which the first reviewed state lacks, because the list was taken from the delivery's later records; Node's test runner skips a named file that does not exist, and the findings about it were left untested.
+
+**Against the criteria.** With the pilot, arm B wins none of the six cases. It also fails the quality gate: over the five cases it let one more known defect escape and introduced two more regressions than arm A, and in the pilot both arms let five escape while arm B introduced four regressions to arm A's three. Under the criteria, arm B therefore loses. The token prediction holds: arm B spent 1.31 times arm A's tokens here and 1.09 times in the pilot. Five of the six cases come from one project, so the result speaks most for that project's kind of code.
+
+**Defects found by running the cases.** The harness gained these fixes during the runs, each with a test that failed first: edits written with LF line endings now apply to files that use CRLF; a pair proposal's explanatory no-change note that names no finding no longer fails the run; a round's checks are judged by their latest pass, not by a pass that a later repair superseded; a case can give every reviewer acknowledgements; and a run can skip its in-run final review. Two cases received acknowledgements for evidence that their requirements name and the replay cannot hold. One case had to run from a shorter folder, because its tests failed with the project at a path of 112 characters and passed at 91. Runs that these defects ended, and one Claude skeptic that exhausted its structured-output retries, were rerun.
 
 ## Later confirmation
 
