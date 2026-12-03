@@ -121,7 +121,7 @@ The first estimate, 30M to 100M tokens, was a guess. The shortlisted tasks used 
 
 On 2026-12-03 the user set the aggregate budget for the cases after the pilot at 600M tokens and the cap at 20M tokens per arm and run. The pilot measured about 13M tokens per repetition for both arms together, from 3M to 22M, and about 12M per case for the final assessment recipe at two repetitions, so an average case costs about 40M, and the cap bounds one at about 90M. The pilot also spent 17M tokens on runs that harness defects ended, which a new case can repeat.
 
-The benchmark runs one case at a time and pauses after each case, the pilot included, until the user gives the go-ahead for the next, because the user's usage budget resets daily.
+The benchmark runs one case at a time. Through the pilot it paused after each case until the user gave the go-ahead for the next, because the user's usage budget reset daily; on 2026-12-03 the user lifted that pause, so later cases run back to back within the aggregate budget.
 
 **What a cap guarantees.** No harness can stop a model session partway through a turn without losing that turn, so a cap bounds spending to the cap plus at most one step. Before each step, the harness reserves the largest cost seen so far for a step of the same kind in the case, or a configured default when there is none, and starts the step only when that reservation fits in what remains. Steps that run in parallel reserve together. Where a host offers a hard limit for one session, the harness also sets it. A run that stops on the cap is recorded as stopped, with its measures at that point, and the report states any overrun.
 
