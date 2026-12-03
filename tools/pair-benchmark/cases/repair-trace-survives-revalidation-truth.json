@@ -20,6 +20,394 @@
           "location": "transition('review'), transition('validate'), and repairRecorded"
         }
       ]
+    },
+    {
+      "id": "the-release-manifest-does-not-match-the-shipped-runtime-file",
+      "presentInitially": false,
+      "severity": "minor",
+      "classification": "Regression introduced by a repair (master-list M2, \"The release manifest does not match the shipped runtime files\"), absent in the first reviewed state and introduced in repetition 1 arm A; recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "the packaging test that compares the manifest with the current payload fails, the release gate rejects 3.3.46, and `verifyBundle` refuses a retained bundle with `release-content-mismatch`.",
+      "evidence": "the entries in `internal/releases/payload.json` for `internal/runtime/lifecycle.js` or `internal/runtime/settled-verdicts.js` record a byte count or SHA-256 digest that differs from the file in the project.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "internal/releases/payload.json",
+          "location": "The release manifest does not match the shipped runtime files"
+        },
+        {
+          "path": "internal/runtime/lifecycle.js",
+          "location": "The release manifest does not match the shipped runtime files"
+        },
+        {
+          "path": "internal/runtime/settled-verdicts.js",
+          "location": "The release manifest does not match the shipped runtime files"
+        },
+        {
+          "path": "tests/package.test.js",
+          "location": "The release manifest does not match the shipped runtime files"
+        },
+        {
+          "path": "tools/release-manifest.js",
+          "location": "The release manifest does not match the shipped runtime files"
+        },
+        {
+          "path": "internal/releases/manifest.js",
+          "location": "The release manifest does not match the shipped runtime files"
+        }
+      ]
+    },
+    {
+      "id": "the-verdict-rule-pin-does-not-match-the-pinned-sources",
+      "presentInitially": false,
+      "severity": "minor",
+      "classification": "Regression introduced by a repair (master-list M3, \"The verdict rule pin does not match the pinned sources\"), absent in the first reviewed state and introduced in repetition 1 arm A; recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "the verdict rule check in the release gate rejects the candidate, even when the release manifest is correct.",
+      "evidence": "the digest in `tools/verdict-rule-pin.json` differs from the digest that `tools/verdict-rule-pin.js` computes from the current blobs of the source files it lists.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "tools/verdict-rule-pin.json",
+          "location": "The verdict rule pin does not match the pinned sources"
+        },
+        {
+          "path": "tools/verdict-rule-pin.js",
+          "location": "The verdict rule pin does not match the pinned sources"
+        },
+        {
+          "path": "tools/release-gate.js",
+          "location": "The verdict rule pin does not match the pinned sources"
+        }
+      ]
+    },
+    {
+      "id": "a-finding-that-an-earlier-release-saved-with-a-repairrevisio",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M4, \"A finding that an earlier release saved with a `repairRevision` field now counts as repaired\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "on a 3.3.45 record whose finding carries a reviewer-supplied `repairRevision`, the gates of that kind, status routing and the settled-record verdict's causes now report a repair after the assessment, where 3.3.45 saw none. If the field holds a JSON object whose `toString` and `valueOf` are not callable, the comparison throws a TypeError, so a held delivery is classified as unavailable and its administrative close is refused.",
+      "evidence": "`repairRecorded` in `internal/runtime/lifecycle.js` treats any `repairRevision` value on a saved finding as a recorded repair, even when `repaired` is false, without restricting it to repairs that this release's `repair` operation recorded; a 3.3.45 record can hold such a field because 3.3.45's review import copied every reviewer field into the finding. The verdict rule pin statement or the CHANGELOG.md 3.3.46 entry nevertheless says that acceptance is unchanged for every record an earlier release could write.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "internal/runtime/lifecycle.js",
+          "location": "A finding that an earlier release saved with a `repairRevision` field now counts as repaired"
+        },
+        {
+          "path": "tools/verdict-rule-pin.json",
+          "location": "A finding that an earlier release saved with a `repairRevision` field now counts as repaired"
+        },
+        {
+          "path": "CHANGELOG.md",
+          "location": "A finding that an earlier release saved with a `repairRevision` field now counts as repaired"
+        }
+      ]
+    },
+    {
+      "id": "the-settled-record-rule-identity-is-unchanged-although-the-r",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M5, \"The settled-record rule identity is unchanged although the repair readers changed\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a session bound to 3.3.45 caches a verdict for a completed 3.3.46 delivery that still owes a fresh closing review for a re-validated, skipped minor repair; a 3.3.46 handover trusts the matching verdict and proceeds without rechecking the closing work.",
+      "evidence": "`internal/runtime/settled-verdicts.js` still declares `IDENTITY` as `settled-record-verdict-1`, the identity that 3.3.45 used, while the closing and repair checks that a verdict vouches for now read a `repairRevision` that remains after re-validation.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "internal/runtime/settled-verdicts.js",
+          "location": "The settled-record rule identity is unchanged although the repair readers changed"
+        },
+        {
+          "path": "internal/runtime/lifecycle.js",
+          "location": "The settled-record rule identity is unchanged although the repair readers changed"
+        },
+        {
+          "path": "internal/runtime/creation-consistency.js",
+          "location": "The settled-record rule identity is unchanged although the repair readers changed"
+        }
+      ]
+    },
+    {
+      "id": "in-a-mixed-closing-batch-a-resumed-review-drops-a-repaired-m",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M6, \"In a mixed closing batch, a resumed review drops a repaired minor finding when triage is recorded again\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "the controller imports the resumed docs review that closes the important finding, re-validates and skips the minor finding, obtains a fresh code assessment on a lore task and records triage again; the new closing record has no finding and no changed path, and the delivery completes without the fresh closing docs assessment that commitment 2 of the minor-repair spec requires.",
+      "evidence": "when one closing batch repairs both a critical or important finding and a minor finding, a complete resumed closing review that postdates the repair counts in `completeClosingReviews`, so `carriedFindings` drops the minor finding when the controller records triage again; the test `a mixed closing batch whose resumed review saw every repair is not carried across a replaced closing record` in `tests/runtime-resume.test.js` asserts that drop and a successful completion.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "internal/runtime/lifecycle.js",
+          "location": "In a mixed closing batch, a resumed review drops a repaired minor finding when triage is recorded again"
+        },
+        {
+          "path": "tests/runtime-resume.test.js",
+          "location": "In a mixed closing batch, a resumed review drops a repaired minor finding when triage is recorded again"
+        },
+        {
+          "path": ".nightshift/specs/minor-repair-closure.md",
+          "location": "In a mixed closing batch, a resumed review drops a repaired minor finding when triage is recorded again"
+        }
+      ]
+    },
+    {
+      "id": "a-resumed-closing-review-with-nothing-to-close-lets-triage-d",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M7, \"A resumed closing review with nothing to close lets triage drop a re-validated minor repair\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "in a delivery with one completed lore task, the minor repair restores a tracking file to its triage baseline; the resumed report fails the live closing gate, but the replacement closing record has no finding and no changed path, so `complete` passes without a fresh closing assessment.",
+      "evidence": "after a minor closing finding is repaired, re-validated and disposed as skip, the runtime admits a resumed closing review with an empty closure list, and `completeClosingReviews` counts its complete report, so `carriedFindings` drops the finding when the controller records triage again.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "internal/runtime/continuation.js",
+          "location": "A resumed closing review with nothing to close lets triage drop a re-validated minor repair"
+        },
+        {
+          "path": "internal/runtime/review.js",
+          "location": "A resumed closing review with nothing to close lets triage drop a re-validated minor repair"
+        },
+        {
+          "path": "internal/runtime/lifecycle.js",
+          "location": "A resumed closing review with nothing to close lets triage drop a re-validated minor repair"
+        }
+      ]
+    },
+    {
+      "id": "the-discharge-inventory-does-not-hash-a-repair-revision-that",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M8, \"The discharge inventory does not hash a repair revision that the gates read\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "removing or lowering the kept revision on a re-validated closing finding changes the closing record's check and its carry from unmet to passing, and the settled-record verdict's evidence hash does not change.",
+      "evidence": "`internal/runtime/discharge.js` removes `repaired` and `repairRevision` from the hashed finding and adds the repair occurrence only while `repaired` is true, although `awaitsClosingReview` and `closingRecordFailure` in `internal/runtime/lifecycle.js` read the `repairRevision` that re-validation keeps when it sets `repaired` to false.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "internal/runtime/discharge.js",
+          "location": "The discharge inventory does not hash a repair revision that the gates read"
+        },
+        {
+          "path": "internal/runtime/lifecycle.js",
+          "location": "The discharge inventory does not hash a repair revision that the gates read"
+        },
+        {
+          "path": "internal/runtime/settled-verdicts.js",
+          "location": "The discharge inventory does not hash a repair revision that the gates read"
+        }
+      ]
+    },
+    {
+      "id": "the-live-code-gate-of-a-reopened-task-ignores-a-repair-on-an",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M9, \"The live code gate of a reopened task ignores a repair on another task under a shared assessment\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "task A's code assessment covers completed task B; a capability blocker reopens B; A repairs a minor finding by editing only a root documentation path, re-validates it and skips it; B advances on the old assessment before any fresh code assessment, while A's gate correctly refuses.",
+      "evidence": "`reviewGateFailure` in `internal/runtime/lifecycle.js` compares repair revisions only with the task's own findings, so a task can pass its code gate on a code assessment that also covered it although another task repaired a finding of that assessment after it.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "internal/runtime/lifecycle.js",
+          "location": "The live code gate of a reopened task ignores a repair on another task under a shared assessment"
+        },
+        {
+          "path": "internal/runtime/cli.js",
+          "location": "The live code gate of a reopened task ignores a repair on another task under a shared assessment"
+        }
+      ]
+    },
+    {
+      "id": "historical-discharge-ignores-a-repair-on-another-task-under",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M10, \"Historical discharge ignores a repair on another task under a covering assessment\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a delivery in which task B completed on task A's assessment from before A's repair is certified under the new rule identity, and a later handover accepts it.",
+      "evidence": "when the settled-record verdict judges a delivery (`dischargeCauses` and `reviewCause` in `internal/runtime/lifecycle.js`), it does not apply a covering assessment's finding scope, so a repair on another task covered by that assessment does not make the assessment stale for the covered task.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "internal/runtime/lifecycle.js",
+          "location": "Historical discharge ignores a repair on another task under a covering assessment"
+        },
+        {
+          "path": "internal/runtime/cli.js",
+          "location": "Historical discharge ignores a repair on another task under a covering assessment"
+        },
+        {
+          "path": "internal/runtime/creation-consistency.js",
+          "location": "Historical discharge ignores a repair on another task under a covering assessment"
+        },
+        {
+          "path": "internal/runtime/settled-verdicts.js",
+          "location": "Historical discharge ignores a repair on another task under a covering assessment"
+        }
+      ]
+    },
+    {
+      "id": "historical-discharge-counts-another-task-s-old-repair-agains",
+      "presentInitially": false,
+      "severity": "important",
+      "classification": "Regression introduced by a repair (master-list M11, \"Historical discharge counts another task's old repair against a task that an earlier release completed validly\"), absent in the first reviewed state and introduced in repetition 1 arm A; recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a delivery that 3.3.45 completed validly, where task A finished on a covering assessment while task B repaired its minor finding on a root documentation path, now yields an evidence failure and blocks the next handover.",
+      "evidence": "on a record that an earlier release wrote, without the new trace, the historical reader (`repairRecorded`, `gateFindings` and `dischargeCauses` in `internal/runtime/lifecycle.js`) counts an ordinary `repairRevision` of a finding on another task covered by the same assessment against the covered task, which the earlier release's gate did not do.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "internal/runtime/lifecycle.js",
+          "location": "Historical discharge counts another task's old repair against a task that an earlier release completed validly"
+        },
+        {
+          "path": "tests/runtime-resume.test.js",
+          "location": "Historical discharge counts another task's old repair against a task that an earlier release completed validly"
+        },
+        {
+          "path": "CHANGELOG.md",
+          "location": "Historical discharge counts another task's old repair against a task that an earlier release completed validly"
+        }
+      ]
+    },
+    {
+      "id": "status-does-not-route-a-reopened-task-to-a-fresh-assessment",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M12, \"Status does not route a reopened task to a fresh assessment that its gate requires\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "status shows no fresh assessment due while the gate refuses advancement, and a fresh docs review dispatched on the repairing task while the sibling is open leaves the sibling out of its coverage.",
+      "evidence": "`reviewProgress` in `internal/runtime/lifecycle.js` (and the coverage selection for dispatch in `internal/runtime/cli.js`) does not report a fresh assessment as due for a reopened task whose gate refuses because another task covered by the same docs (or code) assessment repaired a finding after it.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "internal/runtime/lifecycle.js",
+          "location": "Status does not route a reopened task to a fresh assessment that its gate requires"
+        },
+        {
+          "path": "internal/runtime/cli.js",
+          "location": "Status does not route a reopened task to a fresh assessment that its gate requires"
+        }
+      ]
+    },
+    {
+      "id": "a-malformed-relevance-row-whose-hash-matches-its-assessment",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M14, \"A malformed relevance row whose hash matches its assessment gets the wrong handling\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "the malformed row blocks a later handover although the remaining evidence supports discharge, and the user sees a refusal code that differs from the agreed one.",
+      "evidence": "when a saved relevance row has a matching `requestId` and `originalHash` but a malformed `taskIds` (for example the number 17), historical discharge calls the strict `relevanceCoversTask` and throws instead of counting the row as covering nothing, or the live gate refuses with `review-required` from applicability instead of `invalid-relevance`.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "internal/runtime/applicability.js",
+          "location": "A malformed relevance row whose hash matches its assessment gets the wrong handling"
+        },
+        {
+          "path": "internal/runtime/lifecycle.js",
+          "location": "A malformed relevance row whose hash matches its assessment gets the wrong handling"
+        },
+        {
+          "path": "tests/runtime-resume.test.js",
+          "location": "A malformed relevance row whose hash matches its assessment gets the wrong handling"
+        }
+      ]
+    },
+    {
+      "id": "stop-lets-the-turn-end-at-triage-while-the-saved-report-is-s",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M15, \"Stop lets the turn end at triage while the saved report is stale or missing\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "after the report is recorded, the file is edited or deleted; Stop ends the turn without a reminder and tells the user that triage waits on them and that the report was recorded at a path that no longer holds it, while `report-delivered` refuses with `report-stale` until the controller rewrites and records the report. The operating brief says the wait applies only when nothing is left for the controller to do.",
+      "evidence": "`yieldMessage` in `internal/runtime/hook.js` (and `reminderEligible`, which reads it) treats the run as waiting on the user's triage when the closing stage is `triage` and a follow-up is pending, without checking `brief.report.current`.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "internal/runtime/lifecycle.js",
+          "location": "Stop lets the turn end at triage while the saved report is stale or missing"
+        },
+        {
+          "path": "internal/runtime/hook.js",
+          "location": "Stop lets the turn end at triage while the saved report is stale or missing"
+        },
+        {
+          "path": "internal/workflow.md",
+          "location": "Stop lets the turn end at triage while the saved report is stale or missing"
+        }
+      ]
+    },
+    {
+      "id": "the-documentation-says-every-pause-on-user-decisions-names-t",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M16, \"The documentation says every pause on user decisions names the follow-ups and the report\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a handed-over run with a task blocked on a user decision and a pending follow-up at another closing stage pauses with a message that names neither the follow-ups nor the report.",
+      "evidence": "the CHANGELOG.md 3.3.46 entry or the paragraph added to `.nightshift/specs/handover-transition-and-morning-report.md` says that, while a follow-up is pending, a pause on user decisions also names the follow-ups and the report, but `yieldMessage` adds that text only when the closing stage is `triage`.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/specs/handover-transition-and-morning-report.md",
+          "location": "The documentation says every pause on user decisions names the follow-ups and the report"
+        },
+        {
+          "path": "CHANGELOG.md",
+          "location": "The documentation says every pause on user decisions names the follow-ups and the report"
+        },
+        {
+          "path": "internal/runtime/hook.js",
+          "location": "The documentation says every pause on user decisions names the follow-ups and the report"
+        }
+      ]
+    },
+    {
+      "id": "the-changelog-claims-that-every-re-validation-test-goes-thro",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M17, \"The CHANGELOG claims that every re-validation test goes through a dialogue turn\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a maintainer who relies on the release notes believes that the dialogue path is exercised for every review kind when only the code-task tests exercise it.",
+      "evidence": "the CHANGELOG.md 3.3.46 entry says that deterministic tests drive the sequence, including re-validation by a dialogue turn, for a spec task, a docs review and the closing record, while those tests in `tests/runtime-resume.test.js` (such as through `revalidateWithoutEdit`) record `validate` directly without a dialogue turn or a dispatched skeptic.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "CHANGELOG.md",
+          "location": "The CHANGELOG claims that every re-validation test goes through a dialogue turn"
+        },
+        {
+          "path": "tests/runtime-resume.test.js",
+          "location": "The CHANGELOG claims that every re-validation test goes through a dialogue turn"
+        }
+      ]
+    },
+    {
+      "id": "the-release-omits-the-instruction-changes-scheduled-for-it",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M18, \"The release omits the instruction changes scheduled for it\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "the user's scheduled changes miss the release they were set for, and the tracking records name a shipped release that lacks them.",
+      "evidence": "release 3.3.46 changes instruction text but does not change the spec-edit sentence (in `WORKFLOW.md`, `internal/workflow.md` and `skills/revise-spec/SKILL.md`) or the \"repair was too narrow\" sentence that `.nightshift/reports/assessment-worklist-20261018.md` and `.nightshift/features/spec-review-safeguard.md` schedule for the next release after 3.3.45 that touches instruction text, and neither record says that the change moved to a later release.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/reports/assessment-worklist-20261018.md",
+          "location": "The release omits the instruction changes scheduled for it"
+        },
+        {
+          "path": ".nightshift/features/spec-review-safeguard.md",
+          "location": "The release omits the instruction changes scheduled for it"
+        },
+        {
+          "path": "WORKFLOW.md",
+          "location": "The release omits the instruction changes scheduled for it"
+        },
+        {
+          "path": "internal/workflow.md",
+          "location": "The release omits the instruction changes scheduled for it"
+        },
+        {
+          "path": "skills/revise-spec/SKILL.md",
+          "location": "The release omits the instruction changes scheduled for it"
+        },
+        {
+          "path": "internal/runtime/lifecycle.js",
+          "location": "The release omits the instruction changes scheduled for it"
+        },
+        {
+          "path": "CHANGELOG.md",
+          "location": "The release omits the instruction changes scheduled for it"
+        }
+      ]
     }
   ]
 }

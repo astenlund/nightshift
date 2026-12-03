@@ -20,6 +20,621 @@
           "location": "openBackend, lines 307-369"
         }
       ]
+    },
+    {
+      "id": "the-bug-record-backlog-and-specs-still-describe-the-state-be",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M2, \"The bug record, backlog and specs still describe the state before the change\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a maintainer or a readiness pass reads the backlog, finds an open bug with no blockers and the old diagnosis, and investigates or fixes it again, while the runtime design says nothing about the refusal the code now enforces.",
+      "evidence": "the change updates none, or not all, of `.nightshift/bugs/runtime-helper-cwd-length.md`, the \"Deep helper working directories\" entry in `.nightshift/BUGS.md` (or its move to `BUGS_HISTORY.md`) and the affected specs (`.nightshift/features/companion-execution-runtime.md`, `.nightshift/features/runtime-powershell-dependency.md`): the bug is still open as an investigation with its old measurements, and the specs do not describe the length limit or its refusal. The new measurement appears at most in a source comment.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/BUGS.md",
+          "location": "The bug record, backlog and specs still describe the state before the change"
+        },
+        {
+          "path": ".nightshift/bugs/runtime-helper-cwd-length.md",
+          "location": "The bug record, backlog and specs still describe the state before the change"
+        },
+        {
+          "path": ".nightshift/features/companion-execution-runtime.md",
+          "location": "The bug record, backlog and specs still describe the state before the change"
+        },
+        {
+          "path": ".nightshift/features/runtime-powershell-dependency.md",
+          "location": "The bug record, backlog and specs still describe the state before the change"
+        },
+        {
+          "path": "runtime/src/launch-directory.ts",
+          "location": "The bug record, backlog and specs still describe the state before the change"
+        }
+      ]
+    },
+    {
+      "id": "the-bug-record-does-not-state-what-each-stage-of-the-re-meas",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M3, \"The bug record does not state what each stage of the re-measurement found\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a later reader cannot tell from the record whether the limit was confirmed at one stage or both, or whether the second mode failed at all, so the decision to fix rather than close the bug as superseded cannot be checked from the repository.",
+      "evidence": "the bug record and its history entry do not say, for each probe mode, whether a launch at 259 characters failed and at which stage it failed (Node starting the broker with the companion root as working directory, or the broker's `StartProcess` with a long `Dir`); they state at most the probe's pass criteria, or say that the per-stage log stayed elsewhere.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/bugs/runtime-helper-cwd-length.md",
+          "location": "The bug record does not state what each stage of the re-measurement found"
+        },
+        {
+          "path": ".nightshift/BUGS.md",
+          "location": "The bug record does not state what each stage of the re-measurement found"
+        },
+        {
+          "path": ".nightshift/BUGS_HISTORY.md",
+          "location": "The bug record does not state what each stage of the re-measurement found"
+        },
+        {
+          "path": "runtime/src/launch-directory.ts",
+          "location": "The bug record does not state what each stage of the re-measurement found"
+        }
+      ]
+    },
+    {
+      "id": "the-probe-that-decided-the-limit-is-not-in-the-repository",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M4, \"The probe that decided the limit is not in the repository\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "the limit rests only on prose; on a configuration where the real limit differs, valid roots are refused and nothing in the repository can show or re-measure it.",
+      "evidence": "the probe that the bug record cites as deciding the 258/259 boundary is not in the project (for example the record names `runtime/test/launch-directory.test.ts`, which does not exist, or says the probe was not committed), and no test in the repository attempts a real launch at 259 characters without the new guard refusing it first.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/src/launch-directory.ts",
+          "location": "The probe that decided the limit is not in the repository"
+        },
+        {
+          "path": "runtime/test/process.test.ts",
+          "location": "The probe that decided the limit is not in the repository"
+        },
+        {
+          "path": "runtime/src/process.ts",
+          "location": "The probe that decided the limit is not in the repository"
+        },
+        {
+          "path": ".nightshift/bugs/runtime-helper-cwd-length.md",
+          "location": "The probe that decided the limit is not in the repository"
+        }
+      ]
+    },
+    {
+      "id": "the-probe-never-measures-the-broker-s-child-launch-at-259-ch",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M5, \"The probe never measures the broker's child launch at 259 characters\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "the bug closes with the limit confirmed for Node starting the broker, while the requirement's second stage, the broker's `StartProcess Dir`, stays unmeasured; repeating the probe stops at Node again.",
+      "evidence": "in the boundary probe in `runtime/test/process.test.ts`, the 259-character case gives both working directories the long path, so Node's spawn of the broker fails (for example with `ENOENT`) before the broker reaches `syscall.StartProcess`; no mode measures the Go child launch with only its `Dir` long.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/test/process.test.ts",
+          "location": "The probe never measures the broker's child launch at 259 characters"
+        },
+        {
+          "path": "runtime/src/process.ts",
+          "location": "The probe never measures the broker's child launch at 259 characters"
+        },
+        {
+          "path": "runtime/native/helper/internal/broker/child_windows.go",
+          "location": "The probe never measures the broker's child launch at 259 characters"
+        }
+      ]
+    },
+    {
+      "id": "the-probe-counts-any-broker-exit-125-as-a-child-launch-refus",
+      "presentInitially": false,
+      "severity": "minor",
+      "classification": "Regression introduced by a repair (master-list M6, \"The probe counts any broker exit 125 as a child launch refusal\"), absent in the first reviewed state and introduced in repetition 1 arm B, repetition 2 arm B; recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "under resource pressure the broker fails to create a pipe at 259, and the probe records that as the launch limit, which then justifies the 258 cap on every later start.",
+      "evidence": "the boundary probe accepts a broker `abnormal-exit` with code 125 before child readiness as proof that Go refused the child's working directory, although the broker (`runtime/native/helper/internal/broker/child_windows.go`, `main.go`) returns 125 for failures before it calls `StartProcess`, such as claiming the job or creating a pipe, and discards the underlying error.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/test/process.test.ts",
+          "location": "The probe counts any broker exit 125 as a child launch refusal"
+        },
+        {
+          "path": "runtime/native/helper/internal/broker/child_windows.go",
+          "location": "The probe counts any broker exit 125 as a child launch refusal"
+        },
+        {
+          "path": "runtime/native/helper/main.go",
+          "location": "The probe counts any broker exit 125 as a child launch refusal"
+        }
+      ]
+    },
+    {
+      "id": "the-change-bundles-unrelated-work-on-the-fixture-cleanup-con",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M7, \"The change bundles unrelated work on the fixture cleanup contract\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a runtime test whose fixture root is still briefly held at close, for example by an indexer or antivirus scanner, now fails where it passed before, with no evidence run against it; the backlog still shows the fixture bug as open and unfixed while its behavior has changed under another bug's commit.",
+      "evidence": "the change modifies shared test cleanup that belongs to the separate \"Fixture cleanup contract\" bug: it adds `Remove-ScratchCompanionRoot`, `Invoke-BoundedScratchRemoval` and `Get-ScratchResidue` to `core/tests/TestSupport.psm1`, makes `runtime/test/fixtures/companion-root.ps1` remove its root and exit 3 on residue, makes `companionFixture().close()` in `runtime/test/support/companion.ts` reject with `FixtureResidueError` or a removal-verification failure, and adds `runtime/test/companion-fixture.test.ts`. That bug's record and backlog entry are unchanged, and the configured checks run neither the new fixture test, `core/tests/Test-ScratchCleanup.ps1`, nor the suites that use the fixture.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/Test-ScratchCleanup.ps1",
+          "location": "The change bundles unrelated work on the fixture cleanup contract"
+        },
+        {
+          "path": ".nightshift/BUGS.md",
+          "location": "The change bundles unrelated work on the fixture cleanup contract"
+        },
+        {
+          "path": ".nightshift/bugs/fixture-cleanup-contract.md",
+          "location": "The change bundles unrelated work on the fixture cleanup contract"
+        }
+      ]
+    },
+    {
+      "id": "the-held-file-fixture-test-writes-outside-the-repository",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M8, \"The held-file fixture test writes outside the repository\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "on a host whose temp directory is outside the checkout, the test modifies files outside the repository against the project's hard limits, and a holder that fails before reporting readiness leaves the control directory behind.",
+      "evidence": "`holdExclusively` in `runtime/test/companion-fixture.test.ts` creates its control directory and stop file under `os.tmpdir()`, and returns the only cleanup for that directory after the readiness assertion succeeds.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/test/companion-fixture.test.ts",
+          "location": "The held-file fixture test writes outside the repository"
+        },
+        {
+          "path": "AGENTS.md",
+          "location": "The held-file fixture test writes outside the repository"
+        }
+      ]
+    },
+    {
+      "id": "a-fixture-host-can-outlive-a-failed-test-setup",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M9, \"A fixture host can outlive a failed test setup\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "Windows refuses the exclusive open; the test fails but its PowerShell fixture host keeps waiting on stdin, and the live host and its pipes keep the test process running until an external timeout.",
+      "evidence": "in `runtime/test/companion-fixture.test.ts`, a test acquires a companion fixture before a setup step (`holdExclusively`, or the initial file write) that can throw, and does not close the fixture when that step throws.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/test/companion-fixture.test.ts",
+          "location": "A fixture host can outlive a failed test setup"
+        },
+        {
+          "path": "runtime/test/support/companion.ts",
+          "location": "A fixture host can outlive a failed test setup"
+        },
+        {
+          "path": "runtime/test/fixtures/companion-root.ps1",
+          "location": "A fixture host can outlive a failed test setup"
+        }
+      ]
+    },
+    {
+      "id": "the-fixture-close-can-report-residue-that-the-exit-handler-a",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M10, \"The fixture close can report residue that the exit handler already removed\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a transient lock clears during host shutdown, the exit handler removes the root, and `close()` still fails with a residue error.",
+      "evidence": "when explicit removal fails, `TestSupport.psm1` keeps the root registered for `PowerShell.Exiting`, `companion-root.ps1` reports residue and exits 3, and `companionFixture().close()` throws on exit code 3 before it checks whether the root still exists.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/TestSupport.psm1",
+          "location": "The fixture close can report residue that the exit handler already removed"
+        },
+        {
+          "path": "runtime/test/fixtures/companion-root.ps1",
+          "location": "The fixture close can report residue that the exit handler already removed"
+        },
+        {
+          "path": "runtime/test/support/companion.ts",
+          "location": "The fixture close can report residue that the exit handler already removed"
+        }
+      ]
+    },
+    {
+      "id": "a-long-residue-report-is-cut-off-and-read-as-unknown",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M11, \"A long residue report is cut off and read as unknown\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "with 16 retained files that have 255-character names, `close()` rejects with an unknown count and an empty sample although the host counted and listed them.",
+      "evidence": "the fixture host writes a residue report of up to 16 sample paths as one JSON line, while the Node caller in `runtime/test/support/companion.ts` keeps only the last 4,096 characters of stderr, so a long report loses its start and fails to parse.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/TestSupport.psm1",
+          "location": "A long residue report is cut off and read as unknown"
+        },
+        {
+          "path": "runtime/test/fixtures/companion-root.ps1",
+          "location": "A long residue report is cut off and read as unknown"
+        },
+        {
+          "path": "runtime/test/support/companion.ts",
+          "location": "A long residue report is cut off and read as unknown"
+        }
+      ]
+    },
+    {
+      "id": "the-boundary-directory-helper-can-loop-forever",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M12, \"The boundary directory helper can loop forever\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "from a checkout whose scratch base is 156 characters long (for example a 125-character checkout path), the 258-character case reaches 257 and spins; the synchronous loop also stops the test's own timeout and cleanup from running.",
+      "evidence": "`directoryOfLength` in `runtime/test/process.test.ts` appends components of `min(remaining - 1, 100)` characters, so with one character remaining it joins an empty component and the path stops growing short of its target.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/test/process.test.ts",
+          "location": "The boundary directory helper can loop forever"
+        }
+      ]
+    },
+    {
+      "id": "the-boundary-tests-fail-outright-on-a-deep-checkout",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M13, \"The boundary tests fail outright on a deep checkout\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "in a deep checkout, the kind of environment this bug is about, the suite breaks instead of measuring or skipping the boundary.",
+      "evidence": "the boundary helpers (`directoryOfLength` in `runtime/test/process.test.ts`, `rootOfLength` in `runtime/test/launch-directory.test.ts`, or the native-image boundary test) assert that the checkout leaves room for a 258 or 259-character path and fail with an assertion, rather than skip, when the checkout path is too long.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/test/process.test.ts",
+          "location": "The boundary tests fail outright on a deep checkout"
+        },
+        {
+          "path": "runtime/test/native-image.test.ts",
+          "location": "The boundary tests fail outright on a deep checkout"
+        }
+      ]
+    },
+    {
+      "id": "a-companion-root-that-passes-admission-can-still-fail-the-fi",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M15, \"A companion root that passes admission can still fail the first-launch build\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a user moves a fresh installation to a path that fits the documented limit and still cannot run `chat`, `consumer` or `repair`; the refusal comes after the build guard is taken, build directories are created and swept and a pin-failing image is deleted, and it points at the toolchain.",
+      "evidence": "the companion-root admission allows roots of up to 258 characters, but `compileHelper` in `runtime/src/native-image.ts` separately refuses when the helper module directory (the root plus `runtime\\native\\helper`, 22 more characters) exceeds 258, so roots of about 237 to 258 characters are admitted and then refused as `nativeHelperUnavailable (buildFailed)`; the user-facing docs and specs (`runtime/STARTUP.md`, `runtime/README.md`, `companion-execution-runtime.md`) state the 258 limit without this lower bound for first launches.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/src/compiled-image-release.ts",
+          "location": "A companion root that passes admission can still fail the first-launch build"
+        },
+        {
+          "path": "runtime/src/native-image.ts",
+          "location": "A companion root that passes admission can still fail the first-launch build"
+        },
+        {
+          "path": "runtime/src/cli.ts",
+          "location": "A companion root that passes admission can still fail the first-launch build"
+        },
+        {
+          "path": "runtime/STARTUP.md",
+          "location": "A companion root that passes admission can still fail the first-launch build"
+        },
+        {
+          "path": "runtime/README.md",
+          "location": "A companion root that passes admission can still fail the first-launch build"
+        },
+        {
+          "path": ".nightshift/features/companion-execution-runtime.md",
+          "location": "A companion root that passes admission can still fail the first-launch build"
+        }
+      ]
+    },
+    {
+      "id": "the-length-diagnostic-tells-the-user-to-move-the-companion-r",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M16, \"The length diagnostic tells the user to move the companion root when another directory is too long\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "when the installation and the companion root differ, an operator shortens the companion root as directed and hits the same build refusal, because the build measures the installation's module directory.",
+      "evidence": "`launchDirectoryRefusal` in `runtime/src/launch-directory.ts` returns one fixed message ending \"Move the companion root to a shorter path.\", and the change reuses it where the refused directory is not the companion root: `compileHelper` refuses the helper module directory under the installation root (behind the `buildFailed` text \"Check the toolchain and retry.\"), and `ProcessSupervisor.spawn` refuses an arbitrary launch working directory.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/src/launch-directory.ts",
+          "location": "The length diagnostic tells the user to move the companion root when another directory is too long"
+        },
+        {
+          "path": "runtime/src/process.ts",
+          "location": "The length diagnostic tells the user to move the companion root when another directory is too long"
+        },
+        {
+          "path": "runtime/src/native-image.ts",
+          "location": "The length diagnostic tells the user to move the companion root when another directory is too long"
+        },
+        {
+          "path": "runtime/src/native-helper-error.ts",
+          "location": "The length diagnostic tells the user to move the companion root when another directory is too long"
+        }
+      ]
+    },
+    {
+      "id": "the-diagnostic-and-specs-state-a-universal-windows-limit",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M17, \"The diagnostic and specs state a universal Windows limit\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "on a host whose real boundary differs, such as a long-path-aware configuration, the refusal blames Windows for a limit that does not apply there, and the documentation overstates what was measured.",
+      "evidence": "the refusal message (\"Windows cannot start a process in a working directory longer than 258 characters\") or the specs state the 258 limit as a general Windows rule, while the bug record says the measurement is not a universal Windows path threshold and rests on one probe.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/src/launch-directory.ts",
+          "location": "The diagnostic and specs state a universal Windows limit"
+        },
+        {
+          "path": ".nightshift/bugs/runtime-helper-cwd-length.md",
+          "location": "The diagnostic and specs state a universal Windows limit"
+        }
+      ]
+    },
+    {
+      "id": "the-supervisor-s-length-refusal-uses-the-generic-transport-r",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M18, \"The supervisor's length refusal uses the generic transport reason\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "callers that branch on the reason cannot tell the refusal from a transport fault; the startup worker discards it and falls back, and the watcher treats it as transient and keeps rescheduling a launch that can never succeed.",
+      "evidence": "`ProcessSupervisor.spawn` throws `SupervisorError('result-invalid', ...)` for a length refusal, the same reason that the opaque \"Owned-process transport failed.\" error uses, and `SupervisorReason` has no reason for a launch directory refusal.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/src/process.ts",
+          "location": "The supervisor's length refusal uses the generic transport reason"
+        },
+        {
+          "path": "runtime/src/supervisor-error.ts",
+          "location": "The supervisor's length refusal uses the generic transport reason"
+        },
+        {
+          "path": "runtime/src/startup-worker-transport.ts",
+          "location": "The supervisor's length refusal uses the generic transport reason"
+        },
+        {
+          "path": "runtime/src/platform/watcher-supervisor.ts",
+          "location": "The supervisor's length refusal uses the generic transport reason"
+        }
+      ]
+    },
+    {
+      "id": "the-cli-does-not-check-the-companion-root-as-the-user-spelle",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M19, \"The CLI does not check the companion root as the user spelled it\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a junction path longer than 258 characters that resolves to a short companion root passes CLI admission, while the same spelling passed to `openBackend` is refused; an auditor following the spec finds no as-given check on the CLI path.",
+      "evidence": "`runCliInternal` in `runtime/src/cli.ts` canonicalizes the given root before it calls `admitLaunchRoot`, so the CLI measures only the canonical spelling, while the spec says chat, consumer and repair check the root \"as given and in its canonical final-path spelling\" and a direct `openBackend` call measures both.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/src/cli.ts",
+          "location": "The CLI does not check the companion root as the user spelled it"
+        },
+        {
+          "path": "runtime/src/backend/index.ts",
+          "location": "The CLI does not check the companion root as the user spelled it"
+        },
+        {
+          "path": ".nightshift/features/runtime-powershell-dependency.md",
+          "location": "The CLI does not check the companion root as the user spelled it"
+        }
+      ]
+    },
+    {
+      "id": "the-backend-measures-a-junction-s-spelling-instead-of-its-ta",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M20, \"The backend measures a junction's spelling instead of its target\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a direct backend caller passes a short junction to a 259-character companion root; the backend loads the configuration, starts the helper service, and reports a service startup failure instead of the early length refusal.",
+      "evidence": "`openBackend` measures the supplied root with `path.win32.resolve`, which does not follow a junction, while the CLI resolves the final path with `realpathSync.native` before it measures.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/src/cli.ts",
+          "location": "The backend measures a junction's spelling instead of its target"
+        },
+        {
+          "path": "runtime/src/backend/index.ts",
+          "location": "The backend measures a junction's spelling instead of its target"
+        },
+        {
+          "path": "runtime/src/launch-directory.ts",
+          "location": "The backend measures a junction's spelling instead of its target"
+        },
+        {
+          "path": "runtime/native/helper/internal/service/service.go",
+          "location": "The backend measures a junction's spelling instead of its target"
+        },
+        {
+          "path": "runtime/native/helper/internal/nativefs/admission.go",
+          "location": "The backend measures a junction's spelling instead of its target"
+        }
+      ]
+    },
+    {
+      "id": "no-test-drives-the-cli-with-an-overlong-companion-root",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M21, \"No test drives the CLI with an overlong companion root\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a regression that moves or removes the CLI admission, so that the build step runs first, passes the tests.",
+      "evidence": "no test calls `runCli` with a companion root over 258 characters to show that `chat`, `consumer` and `repair` are refused before the native build step; the boundary tests cover only the supervisor, `admitLaunchRoot`, `openBackend` and `compileHelper`.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/test/client/cli.test.ts",
+          "location": "No test drives the CLI with an overlong companion root"
+        },
+        {
+          "path": "runtime/test/process.test.ts",
+          "location": "No test drives the CLI with an overlong companion root"
+        },
+        {
+          "path": "runtime/test/native-image.test.ts",
+          "location": "No test drives the CLI with an overlong companion root"
+        }
+      ]
+    },
+    {
+      "id": "the-bug-record-or-history-overstates-the-boundary-test-cover",
+      "presentInitially": false,
+      "severity": "minor",
+      "classification": "Regression introduced by a repair (master-list M22, \"The bug record or history overstates the boundary test coverage\"), absent in the first reviewed state and introduced in repetition 2 arm A; recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a maintainer relying on the record believes a command path or a boundary is tested when it is not.",
+      "evidence": "the bug record or its `BUGS_HISTORY.md` entry claims more coverage than the tests have, for example that the 259 refusal is tested at `runCli` \"for every command\" when the test loops only over `chat`, `repair` and `consumer runtime` (not `consumer bridge`), or that 258 and 259 are covered at the CLI when the CLI is tested only at 259.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/bugs/runtime-helper-cwd-length.md",
+          "location": "The bug record or history overstates the boundary test coverage"
+        },
+        {
+          "path": ".nightshift/BUGS_HISTORY.md",
+          "location": "The bug record or history overstates the boundary test coverage"
+        },
+        {
+          "path": "runtime/test/process.test.ts",
+          "location": "The bug record or history overstates the boundary test coverage"
+        },
+        {
+          "path": "runtime/src/cli.ts, parseCommand",
+          "location": "The bug record or history overstates the boundary test coverage"
+        }
+      ]
+    },
+    {
+      "id": "the-native-image-boundary-test-has-no-case-at-the-limit",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M23, \"The native-image boundary test has no case at the limit\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "an off-by-one in the build-path guard that refuses 258 passes the tests.",
+      "evidence": "the test in `runtime/test/native-image.test.ts` for a helper module directory that is too long checks only a directory one character over the limit, and no test shows that a module directory of exactly 258 characters still reaches the toolchain.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/test/native-image.test.ts",
+          "location": "The native-image boundary test has no case at the limit"
+        },
+        {
+          "path": "runtime/src/native-image.ts",
+          "location": "The native-image boundary test has no case at the limit"
+        },
+        {
+          "path": "runtime/test/process.test.ts",
+          "location": "The native-image boundary test has no case at the limit"
+        }
+      ]
+    },
+    {
+      "id": "the-history-entry-and-status-note-break-the-backlog-conventi",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M24, \"The history entry and status note break the backlog conventions\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a later audit cannot trace the fix to its run, date or commit from the history.",
+      "evidence": "the new \"Deep helper working directories\" entry in `.nightshift/BUGS_HISTORY.md` ends with only a commit subject and lacks the Nightshift run id and date (or commit identifier) that sibling entries carry, or the bug record's status note does not say plainly that the bug was fixed and archived.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/BUGS_HISTORY.md",
+          "location": "The history entry and status note break the backlog conventions"
+        },
+        {
+          "path": ".nightshift/BUGS.md",
+          "location": "The history entry and status note break the backlog conventions"
+        },
+        {
+          "path": ".nightshift/bugs/runtime-helper-cwd-length.md",
+          "location": "The history entry and status note break the backlog conventions"
+        },
+        {
+          "path": "runtime/src/process.ts",
+          "location": "The history entry and status note break the backlog conventions"
+        }
+      ]
+    },
+    {
+      "id": "no-test-exercises-launchdirectoryrefusal-on-its-own",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M25, \"No test exercises `launchDirectoryRefusal` on its own\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a regression in how `launchDirectoryRefusal` measures such inputs passes the test suite.",
+      "evidence": "no test in the project calls `launchDirectoryRefusal` directly with inputs such as a relative path or a path with a trailing separator; it is exercised only through the launch paths that call it.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/src/launch-directory.ts",
+          "location": "No test exercises `launchDirectoryRefusal` on its own"
+        },
+        {
+          "path": "runtime/test/process.test.ts",
+          "location": "No test exercises `launchDirectoryRefusal` on its own"
+        },
+        {
+          "path": "runtime/test/native-image.test.ts",
+          "location": "No test exercises `launchDirectoryRefusal` on its own"
+        },
+        {
+          "path": "runtime/src/process.ts",
+          "location": "No test exercises `launchDirectoryRefusal` on its own"
+        },
+        {
+          "path": "runtime/src/native-image.ts",
+          "location": "No test exercises `launchDirectoryRefusal` on its own"
+        }
+      ]
+    },
+    {
+      "id": "the-boundary-test-does-not-show-the-child-s-working-director",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M26, \"The boundary test does not show the child's working directory\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "the test still passes if the broker launches the child from a shorter directory or rewrites an absolute scope argument, or if a broker started and exited before the job check.",
+      "evidence": "the 258-character boundary case in `runtime/test/process.test.ts` passes the child only plain arguments, and the fixture (`runtime/test/fixtures/process-child.ts`) does not report its working directory; the 259-character case checks only the refusal and a later absent job, not that no broker was created.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/test/process.test.ts",
+          "location": "The boundary test does not show the child's working directory"
+        },
+        {
+          "path": "runtime/test/fixtures/process-child.ts",
+          "location": "The boundary test does not show the child's working directory"
+        }
+      ]
+    },
+    {
+      "id": "adapter-commands-launch-from-a-directory-deeper-than-the-adm",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M27, \"Adapter commands launch from a directory deeper than the admitted root\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a companion root of about 245 characters is admitted and chat starts, but every state extraction fails with a generic adapter launch failure on a working directory of more than 258 characters, and nothing points the user at the path.",
+      "evidence": "the admission checks only the companion root, while the core launches adapter commands (`Invoke-AdapterCommand` from `core/private/Acquisition.ps1`, through `core/private/ProcessRunner.ps1`) with the working directory `<root>\\adapters\\<adapter>`, which is longer than the root.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/private/AdapterConfig.ps1",
+          "location": "Adapter commands launch from a directory deeper than the admitted root"
+        },
+        {
+          "path": "core/private/Acquisition.ps1",
+          "location": "Adapter commands launch from a directory deeper than the admitted root"
+        },
+        {
+          "path": "core/private/ProcessRunner.ps1",
+          "location": "Adapter commands launch from a directory deeper than the admitted root"
+        },
+        {
+          "path": "runtime/src/native-image.ts",
+          "location": "Adapter commands launch from a directory deeper than the admitted root"
+        }
+      ]
     }
   ]
 }

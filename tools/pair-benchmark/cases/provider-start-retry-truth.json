@@ -16,6 +16,348 @@
           "location": "starts the provider in the same process with the published correction instead of requiring another restart"
         }
       ]
+    },
+    {
+      "id": "the-backlog-does-not-record-the-outcome-of-the-provider-retr",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M2, \"The backlog does not record the outcome of the provider retry bug\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a maintainer or a Ready pass sees the retry as open, unblocked work with an unknown cause and investigates a retry that the change has already removed; the diagnosis that the retry came from the synthetic fixture's reused session id is lost.",
+      "evidence": "`.nightshift/BUGS.md` still lists \"Provider start retried on a restart that carries a correction\" as open, with text saying that its cause has not been investigated, and `.nightshift/BUGS_HISTORY.md` has no entry that records the diagnosis and the fix.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/BUGS.md",
+          "location": "The backlog does not record the outcome of the provider retry bug"
+        },
+        {
+          "path": ".nightshift/BUGS_HISTORY.md",
+          "location": "The backlog does not record the outcome of the provider retry bug"
+        },
+        {
+          "path": "runtime/test/support/synthetic-provider.ts",
+          "location": "The backlog does not record the outcome of the provider retry bug"
+        }
+      ]
+    },
+    {
+      "id": "no-committed-artifact-records-the-captured-error-of-the-firs",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M3, \"No committed artifact records the captured error of the first start attempt\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "the message `Persisted control metadata is invalid.` comes from more than one `requireControl` check, so a maintainer cannot verify from the repository that the duplicate session id caused the original retry; if the diagnosis is wrong, the bug is closed on a mistaken explanation.",
+      "evidence": "the change adds no probe report, log or other record of the error that the first fresh provider start actually raised before the fix; the history entry for the provider retry bug presents the cause as an explanation read from the binding code (`SessionStore.sameSessionHistory` and `requireControl`).",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/test/support/synthetic-provider.ts",
+          "location": "No committed artifact records the captured error of the first start attempt"
+        },
+        {
+          "path": "runtime/src/session-store.ts",
+          "location": "No committed artifact records the captured error of the first start attempt"
+        },
+        {
+          "path": "runtime/src/control-values.ts",
+          "location": "No committed artifact records the captured error of the first start attempt"
+        },
+        {
+          "path": ".nightshift/BUGS.md",
+          "location": "No committed artifact records the captured error of the first start attempt"
+        }
+      ]
+    },
+    {
+      "id": "the-history-entry-states-the-binding-refusal-more-narrowly-t",
+      "presentInitially": false,
+      "severity": "minor",
+      "classification": "Regression introduced by a repair (master-list M5, \"The history entry states the binding refusal more narrowly than the check\"), absent in the first reviewed state and introduced in repetition 1 arm B, repetition 2 arm B; recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a reader concludes that reusing a session id is safe as long as the safety generation stays the same, and misjudges when the refusal can happen.",
+      "evidence": "the history entry for the provider retry bug says that the session store refuses a binding that reuses the same provider and session ids with a different safety generation, while `sameSessionHistory` in `runtime/src/session-store.ts` also requires equal `createdAt` and `instructionsSha256` and a `turnsCompleted` that is not lower, so a fresh session that reuses an indexed id fails even within the same safety generation.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/BUGS_HISTORY.md",
+          "location": "The history entry states the binding refusal more narrowly than the check"
+        },
+        {
+          "path": "runtime/src/session-store.ts",
+          "location": "The history entry states the binding refusal more narrowly than the check"
+        },
+        {
+          "path": "runtime/src/provider-lifecycle.ts",
+          "location": "The history entry states the binding refusal more narrowly than the check"
+        }
+      ]
+    },
+    {
+      "id": "the-records-do-not-say-that-the-published-recovery-gate-timi",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M6, \"The records do not say that the published recovery gate timings include the fixture retry\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a reader of the gate report takes the recovery timings as product startup cost, about one second higher than the product's own cost.",
+      "evidence": "neither the history entry for the provider retry bug nor `.nightshift/reports/runtime-startup-gate-evidence-20261116.md` says that the recovery attachment times measured by the private startup gates include the avoidable one-second retry, although the removed bug entry said so and the gate harness uses `SyntheticProvider`; nothing records whether the gates now attach without the retry.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/BUGS.md",
+          "location": "The records do not say that the published recovery gate timings include the fixture retry"
+        },
+        {
+          "path": ".nightshift/BUGS_HISTORY.md",
+          "location": "The records do not say that the published recovery gate timings include the fixture retry"
+        },
+        {
+          "path": ".nightshift/reports/runtime-startup-gate-evidence-20261116.md",
+          "location": "The records do not say that the published recovery gate timings include the fixture retry"
+        },
+        {
+          "path": "runtime/test/acceptance/startup-gates/gate-main.ts",
+          "location": "The records do not say that the published recovery gate timings include the fixture retry"
+        }
+      ]
+    },
+    {
+      "id": "the-history-entry-does-not-identify-the-commit-the-fix-lande",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M7, \"The history entry does not identify the commit the fix landed in\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a maintainer cannot locate from the history alone the commit that holds the fix or the single-start assertion, and must recover it with `git log` or `git blame`.",
+      "evidence": "the `.nightshift/BUGS_HISTORY.md` entry for the provider retry bug does not name every commit of the fix by hash or subject; for example, it ends \"The fix is in the commit that adds this entry\", ends with links only, or names one commit and refers to the single-start assertion repair only as \"the following commit\". The backlog's convention asks for the commit the fix landed in, and earlier entries name the commit subject.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/BUGS.md",
+          "location": "The history entry does not identify the commit the fix landed in"
+        },
+        {
+          "path": ".nightshift/BUGS_HISTORY.md",
+          "location": "The history entry does not identify the commit the fix landed in"
+        }
+      ]
+    },
+    {
+      "id": "new-history-entries-lack-the-date-and-provenance-that-earlie",
+      "presentInitially": false,
+      "severity": "minor",
+      "classification": "Regression introduced by a repair (master-list M8, \"New history entries lack the date and provenance that earlier entries carry\"), absent in the first reviewed state and introduced in repetition 1 arm A, repetition 1 arm B, repetition 2 arm B; recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a maintainer cannot tell from the history when or through which run the fixes landed, for example when matching the fixture fix to the gate measurements that predate it.",
+      "evidence": "the entries that the change adds to `.nightshift/BUGS_HISTORY.md` end with a commit subject but without the date and the attribution (direct work or a Nightshift run id) that every earlier entry in the file carries.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/BUGS_HISTORY.md",
+          "location": "New history entries lack the date and provenance that earlier entries carry"
+        }
+      ]
+    },
+    {
+      "id": "the-history-entry-says-that-no-production-code-changed",
+      "presentInitially": false,
+      "severity": "minor",
+      "classification": "Regression introduced by a repair (master-list M9, \"The history entry says that no production code changed\"), absent in the first reviewed state and introduced in repetition 1 arm A, repetition 2 arm A; recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "someone who audits the change by its history entry finds production edits that no record explains.",
+      "evidence": "the history entry for the provider retry bug says \"No production code changed\", while the change also edits production sources such as `runtime/src/session-host.ts` or `runtime/src/text-client.ts`.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/BUGS_HISTORY.md",
+          "location": "The history entry says that no production code changed"
+        },
+        {
+          "path": "runtime/src/session-host.ts",
+          "location": "The history entry says that no production code changed"
+        },
+        {
+          "path": "runtime/src/text-client.ts",
+          "location": "The history entry says that no production code changed"
+        }
+      ]
+    },
+    {
+      "id": "the-comment-on-freshsessionid-names-the-wrong-reason-to-over",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M10, \"The comment on freshSessionId names the wrong reason to override it\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a future fixture author whose provider never outlives a runtime skips the override, and two instances over one root collide on the session id again, bringing back the one-second retry.",
+      "evidence": "the doc comment on `FakeProvider.freshSessionId` in `runtime/test/client/support.ts` says that a provider that outlives one runtime overrides it, while the hazard that the override in `SyntheticProvider` addresses is several provider instances, one per runtime, over one root.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/test/client/support.ts",
+          "location": "The comment on freshSessionId names the wrong reason to override it"
+        },
+        {
+          "path": "runtime/test/support/synthetic-chat.ts",
+          "location": "The comment on freshSessionId names the wrong reason to override it"
+        },
+        {
+          "path": "runtime/test/client/startup-recovery-invalidation.test.ts",
+          "location": "The comment on freshSessionId names the wrong reason to override it"
+        },
+        {
+          "path": "runtime/test/support/synthetic-provider.ts",
+          "location": "The comment on freshSessionId names the wrong reason to override it"
+        }
+      ]
+    },
+    {
+      "id": "the-change-alters-turn-failure-classification-when-the-helpe",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M11, \"The change alters turn-failure classification when the helper is exhausted\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "clients receive a different failure code and a restart remedy instead of a retry in a case unrelated to the provider start, and a reviewer of the retry fix takes on a behavior change that nobody requested; because `helperRefuses` treats any error as a refusal once the helper is exhausted, the classification does not depend on what made safety unavailable.",
+      "evidence": "`SessionHost.runTurn` in `runtime/src/session-host.ts` computes whether the native helper refused (`helperRefuses`) and no longer treats `stateSafety: unavailable` as `stateInvalidated` when it did, so a turn that fails while the helper is exhausted and safety reads unavailable ends `turn.failed` with `nativeHelperUnavailable` and `retryable: false` instead of `stateInvalidated` with `retryable: true`. The governing requirement covers only the provider start retry.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/src/session-host.ts",
+          "location": "The change alters turn-failure classification when the helper is exhausted"
+        },
+        {
+          "path": "runtime/src/native-helper-error.ts",
+          "location": "The change alters turn-failure classification when the helper is exhausted"
+        },
+        {
+          "path": "runtime/src/text-client.ts",
+          "location": "The change alters turn-failure classification when the helper is exhausted"
+        },
+        {
+          "path": "runtime/test/client/chat-helper-lifecycle.test.ts",
+          "location": "The change alters turn-failure classification when the helper is exhausted"
+        }
+      ]
+    },
+    {
+      "id": "the-backlog-and-design-records-contradict-the-changed-helper",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M12, \"The backlog and design records contradict the changed helper classification\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a later agent picks up the open bug and re-probes, re-decides or reverts behavior that has already shipped, and the code, the design and the backlog disagree with no decision on record.",
+      "evidence": "the code ranks `nativeHelperUnavailable` above an unavailable-safety `stateInvalidated` (see M11), while the records disagree with it or say nothing of it: `.nightshift/BUGS.md` still lists \"Exhausted-helper turn reported as a retryable invalidation\" as open and asks someone to probe reachability first and then decide, or `.nightshift/features/companion-execution-runtime.md` still says that `stateInvalidated` keeps its precedence, or no history entry records the decision that changes the ordering that the user set on 2026-11-18.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/BUGS.md",
+          "location": "The backlog and design records contradict the changed helper classification"
+        },
+        {
+          "path": ".nightshift/BUGS_HISTORY.md",
+          "location": "The backlog and design records contradict the changed helper classification"
+        },
+        {
+          "path": ".nightshift/features/companion-execution-runtime.md",
+          "location": "The backlog and design records contradict the changed helper classification"
+        },
+        {
+          "path": "runtime/src/session-host.ts",
+          "location": "The backlog and design records contradict the changed helper classification"
+        }
+      ]
+    },
+    {
+      "id": "no-unit-test-pins-the-new-negative-branches-of-the-helper-cl",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M13, \"No unit test pins the new negative branches of the helper classification\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a later edit swaps one of these branches and no test fails.",
+      "evidence": "the classification table in `runtime/test/client/session-host.test.ts` has no case that sets `stateSafety` to unavailable, so no unit test checks that unavailable safety while the helper still serves stays `stateInvalidated`, or that an explicit `turn.invalidated` while the helper is exhausted stays `stateInvalidated`; the only new coverage is the integration test in `chat-helper-lifecycle.test.ts` for the exhausted path.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/test/client/support.ts",
+          "location": "No unit test pins the new negative branches of the helper classification"
+        },
+        {
+          "path": "runtime/test/client/session-host.test.ts",
+          "location": "No unit test pins the new negative branches of the helper classification"
+        },
+        {
+          "path": "runtime/test/client/chat-helper-lifecycle.test.ts",
+          "location": "No unit test pins the new negative branches of the helper classification"
+        },
+        {
+          "path": "runtime/src/session-host.ts",
+          "location": "No unit test pins the new negative branches of the helper classification"
+        }
+      ]
+    },
+    {
+      "id": "the-change-adds-the-watcher-state-to-the-chat-status-line",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M14, \"The change adds the watcher state to the chat status line\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "applying the retry fix also changes the chat status output and the evidence that operators collect for live startup runs, and settles a separate bug under the same change.",
+      "evidence": "`formatStatus` in `runtime/src/text-client.ts` adds a `watcher:` field, and the change rewrites the live-run procedure report to count `watcher: running` in place of its process check, although the governing requirement covers only the provider start retry.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/src/text-client.ts",
+          "location": "The change adds the watcher state to the chat status line"
+        },
+        {
+          "path": ".nightshift/reports/runtime-startup-live-run-procedure-20261116.md",
+          "location": "The change adds the watcher state to the chat status line"
+        }
+      ]
+    },
+    {
+      "id": "the-backlog-and-gate-report-still-say-that-chat-omits-the-wa",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M15, \"The backlog and gate report still say that chat omits the watcher state\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a maintainer picks up work that the code already implements, or a live tester follows an obsolete limitation on how to establish a healthy attachment.",
+      "evidence": "`formatStatus` prints the watcher state (see M14), while `.nightshift/BUGS.md` still lists \"Watcher state missing from the chat client readout\" as open, `.nightshift/BUGS_HISTORY.md` has no entry for its fix, or the Limits section of `.nightshift/reports/runtime-startup-gate-evidence-20261116.md` still says that chat omits the watcher.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/BUGS.md",
+          "location": "The backlog and gate report still say that chat omits the watcher state"
+        },
+        {
+          "path": ".nightshift/BUGS_HISTORY.md",
+          "location": "The backlog and gate report still say that chat omits the watcher state"
+        },
+        {
+          "path": ".nightshift/reports/runtime-startup-gate-evidence-20261116.md",
+          "location": "The backlog and gate report still say that chat omits the watcher state"
+        },
+        {
+          "path": ".nightshift/reports/runtime-startup-live-run-procedure-20261116.md",
+          "location": "The backlog and gate report still say that chat omits the watcher state"
+        },
+        {
+          "path": "runtime/src/text-client.ts",
+          "location": "The backlog and gate report still say that chat omits the watcher state"
+        }
+      ]
+    },
+    {
+      "id": "the-recorded-checks-do-not-run-the-tests-of-the-changed-prod",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M16, \"The recorded checks do not run the tests of the changed production code\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a regression in the status line rendering, in the session-host failure precedence or in the refactored fake provider ships without any recorded check failing.",
+      "evidence": "the change modifies `formatStatus` in `runtime/src/text-client.ts`, the `runTurn` classification in `runtime/src/session-host.ts` or `FakeProvider.start` in `runtime/test/client/support.ts`, while the recorded checks run only `tsc --noEmit` and four client test files (startup-recovery-invalidation, chat-helper-lifecycle, orphan-watcher-start and invalid-marker-recovery), not `runtime/test/client/text-client.test.ts` or `runtime/test/client/session-host.test.ts`.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/test/client/text-client.test.ts",
+          "location": "The recorded checks do not run the tests of the changed production code"
+        },
+        {
+          "path": "runtime/test/client/session-host.test.ts",
+          "location": "The recorded checks do not run the tests of the changed production code"
+        },
+        {
+          "path": "runtime/test/client/chat-helper-lifecycle.test.ts",
+          "location": "The recorded checks do not run the tests of the changed production code"
+        },
+        {
+          "path": "runtime/test/client/startup-recovery-invalidation.test.ts",
+          "location": "The recorded checks do not run the tests of the changed production code"
+        }
+      ]
     }
   ]
 }

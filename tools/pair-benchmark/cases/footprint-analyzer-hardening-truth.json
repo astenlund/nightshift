@@ -39,6 +39,239 @@
           "location": "Trace statistics tests, lines 405-440"
         }
       ]
+    },
+    {
+      "id": "the-quick-win-is-not-retired-and-the-blocker-lists-still-nam",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M3, \"The quick win is not retired and the blocker lists still name it\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a planner or readiness check treats both features as blocked by work the change already did, and can schedule the hardening again.",
+      "evidence": "`.nightshift/QUICK_WINS.md` still holds the active entry \"Footprint analyzer rerun hardening\", `.nightshift/QUICK_WINS_HISTORY.md` has no entry for it, or the `Requires:` lines of Research cache read access and Native file-tool enablement in `.nightshift/FEATURES.md` still link to it.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/QUICK_WINS.md",
+          "location": "The quick win is not retired and the blocker lists still name it"
+        },
+        {
+          "path": ".nightshift/QUICK_WINS_HISTORY.md",
+          "location": "The quick win is not retired and the blocker lists still name it"
+        },
+        {
+          "path": ".nightshift/FEATURES.md",
+          "location": "The quick win is not retired and the blocker lists still name it"
+        }
+      ]
+    },
+    {
+      "id": "saved-analyzer-options-without-final-end-still-pass",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M4, \"Saved analyzer options without `final.end` still pass\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a maintainer reruns the analyzer with options saved by the earlier probe on a capture that stopped before provider shutdown, and the analysis exits successfully.",
+      "evidence": "the analyzer's command line (`cliOptionsUsable` and `FootprintAnalyzer.result` in `trace-footprint.ts`) accepts an options file whose expected-marker list lacks `final.end`, such as one an earlier probe saved ending at `final.start`, and then checks only the markers that list names; a test in `trace-footprint.test.ts` accepts such a list, while the footprint report or the history entry describes the shutdown marker as something the analyzer always requires.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/test/live/trace-footprint.ts",
+          "location": "Saved analyzer options without `final.end` still pass"
+        },
+        {
+          "path": "runtime/test/live/trace-footprint.test.ts",
+          "location": "Saved analyzer options without `final.end` still pass"
+        },
+        {
+          "path": ".nightshift/reports/runtime-file-tool-footprint-20261121.md",
+          "location": "Saved analyzer options without `final.end` still pass"
+        }
+      ]
+    },
+    {
+      "id": "a-setup-failure-still-writes-final-end-and-records-verified",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M5, \"A setup failure still writes `final.end` and records verified termination\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a capture from a run whose provider never started holds a `final.end` marker and a record claiming verified termination; the analyzer still rejects it only because other markers and provider activity are missing.",
+      "evidence": "in `main` of `probe-file-tool-footprint.ts`, when setup fails after the markers directory exists but before the supervisor is created (for example when the `attrib` command fails), the shutdown step skips every check, records `terminationVerified: true` and writes `final.end`.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/test/live/probe-file-tool-footprint.ts",
+          "location": "A setup failure still writes `final.end` and records verified termination"
+        },
+        {
+          "path": "runtime/test/live/trace-footprint.ts",
+          "location": "A setup failure still writes `final.end` and records verified termination"
+        }
+      ]
+    },
+    {
+      "id": "a-failed-attempt-to-create-final-end-counts-as-a-present-mar",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M6, \"A failed attempt to create `final.end` counts as a present marker\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "the probe fails to create `final.end` and exits unsuccessfully, but the analyzer still treats the marker as present and can exit successfully for that capture.",
+      "evidence": "`FootprintAnalyzer.feed` in `trace-footprint.ts` records a marker when it sees the create request, and a later failed completion of that create does not remove the marker from the list that `result()` uses to compute `missingMarkers`.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/test/live/trace-footprint.ts",
+          "location": "A failed attempt to create `final.end` counts as a present marker"
+        },
+        {
+          "path": "runtime/test/live/probe-file-tool-footprint.ts",
+          "location": "A failed attempt to create `final.end` counts as a present marker"
+        }
+      ]
+    },
+    {
+      "id": "analysisfailed-no-longer-fails-a-capture-with-no-markers",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M7, \"`analysisFailed` no longer fails a capture with no markers\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a caller that builds a `FootprintAnalyzer` without expected markers gets a capture with no markers reported as usable; today only the command line, which guards with `cliOptionsUsable`, calls the function.",
+      "evidence": "`analysisFailed` in `trace-footprint.ts` no longer contains the `markers.length === 0` condition, although `expectedMarkers` stays optional in `FootprintOptions`.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/test/live/trace-footprint.ts",
+          "location": "`analysisFailed` no longer fails a capture with no markers"
+        }
+      ]
+    },
+    {
+      "id": "a-test-title-still-says-lazy-writer-attribution-requires-a-h",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M8, \"A test title still says lazy-writer attribution requires a held-open file object\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a maintainer who reads the test suite as the contract takes a `lazyWriter` entry as proof of an open handle and overstates what the trace shows.",
+      "evidence": "a test in `runtime/test/live/trace-footprint.test.ts` is titled 'attributes lazy-writer flushes only while a tree process holds the file object open', although the analyzer comment and the footprint report say that a `lazyWriter` entry establishes only a remembered file object and path, not that a tree process still held it open.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/test/live/trace-footprint.test.ts",
+          "location": "A test title still says lazy-writer attribution requires a held-open file object"
+        },
+        {
+          "path": "runtime/test/live/trace-footprint.ts",
+          "location": "A test title still says lazy-writer attribution requires a held-open file object"
+        },
+        {
+          "path": ".nightshift/reports/runtime-file-tool-footprint-20261121.md",
+          "location": "A test title still says lazy-writer attribution requires a held-open file object"
+        }
+      ]
+    },
+    {
+      "id": "no-test-pins-attribution-after-fileiocleanup",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M9, \"No test pins attribution after `FileIoCleanup`\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a later change that forgets remembered objects on `FileIoCleanup` passes every test while the documentation becomes false.",
+      "evidence": "no test in `trace-footprint.test.ts` sends a System write after a tree process's `FileIoCleanup` and before its `FileIoClose` and checks that the analyzer still attributes it, although the analyzer comment and the report say remembered objects are not cleared on cleanup.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/test/live/trace-footprint.test.ts",
+          "location": "No test pins attribution after `FileIoCleanup`"
+        },
+        {
+          "path": "runtime/test/live/trace-footprint.ts",
+          "location": "No test pins attribution after `FileIoCleanup`"
+        },
+        {
+          "path": ".nightshift/reports/runtime-file-tool-footprint-20261121.md",
+          "location": "No test pins attribution after `FileIoCleanup`"
+        }
+      ]
+    },
+    {
+      "id": "the-footprint-report-dates-the-hardening-to-2026-11-27",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M10, \"The footprint report dates the hardening to 2026-11-27\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a reader who reconstructs which analyzer and probe version produced an analysis gets conflicting dates and ties the hardening to the wrong run.",
+      "evidence": "`.nightshift/reports/runtime-file-tool-footprint-20261121.md` says the analyzer's tracestats loss check and the probe's post-shutdown `final.end` marker exist \"since 2026-11-27\" (or refers the third and fourth runs to \"the 2026-11-27 changes\"), while `.nightshift/QUICK_WINS_HISTORY.md` records the hardening as shipped on a different date and the 2026-11-27 history entries cover only the tool-denial and offered-tools changes.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/reports/runtime-file-tool-footprint-20261121.md",
+          "location": "The footprint report dates the hardening to 2026-11-27"
+        },
+        {
+          "path": ".nightshift/QUICK_WINS_HISTORY.md",
+          "location": "The footprint report dates the hardening to 2026-11-27"
+        },
+        {
+          "path": ".nightshift/BUGS_HISTORY.md",
+          "location": "The footprint report dates the hardening to 2026-11-27"
+        },
+        {
+          "path": ".nightshift/QUICK_WINS.md",
+          "location": "The footprint report dates the hardening to 2026-11-27"
+        }
+      ]
+    },
+    {
+      "id": "the-history-entry-for-the-hardening-names-no-commit-or-run",
+      "presentInitially": false,
+      "severity": "minor",
+      "classification": "Regression introduced by a repair (master-list M11, \"The history entry for the hardening names no commit or run\"), absent in the first reviewed state and introduced in repetition 1 arm A, repetition 1 arm B, repetition 2 arm A, repetition 2 arm B; recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a reader cannot trace the hardening from the history file to the change that delivered it.",
+      "evidence": "the \"Footprint analyzer rerun hardening\" entry in `.nightshift/QUICK_WINS_HISTORY.md` names neither the commit nor the Nightshift run it landed in, although the file's preamble asks for \"the commit or scope it landed in\" and the neighbouring entries name both.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/QUICK_WINS_HISTORY.md",
+          "location": "The history entry for the hardening names no commit or run"
+        }
+      ]
+    },
+    {
+      "id": "the-report-s-retained-evidence-text-no-longer-reproduces-wit",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M12, \"The report's retained-evidence text no longer reproduces with the committed marker list\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a maintainer who regenerates the options from the current probe and re-analyzes the retained captures gets a missing `final.end` failure for every one of them instead of the recorded result.",
+      "evidence": "the footprint report still says the cited analysis `footprint-v5.json` was made with the committed analyzer from the committed expected-marker list and found no marker missing, although the committed `expectedMarkers` now includes `final.end`, which the report says none of the four runs wrote.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/reports/runtime-file-tool-footprint-20261121.md",
+          "location": "The report's retained-evidence text no longer reproduces with the committed marker list"
+        },
+        {
+          "path": "runtime/test/live/probe-file-tool-footprint.ts",
+          "location": "The report's retained-evidence text no longer reproduces with the committed marker list"
+        },
+        {
+          "path": "runtime/test/live/trace-footprint.ts",
+          "location": "The report's retained-evidence text no longer reproduces with the committed marker list"
+        }
+      ]
+    },
+    {
+      "id": "the-change-also-alters-which-tools-production-sessions-are-o",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M13, \"The change also alters which tools production sessions are offered\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "accepting the change as the analyzer hardening also approves an unreviewed change to the hosted session's tool boundary and its documentation, with no supplied check showing the new provider test passing.",
+      "evidence": "the change modifies production code outside the requirement: `runtime/src/tool-boundary.ts` gains `offeredTools` (and `admittedFileTools`), the Claude provider in `runtime/src/claude-provider.ts` passes `offeredTools` instead of `hostedTools` as `options.tools`, and the backlog retires the bug \"Refused file tools are still offered to the model\" and the quick win \"Reuse the exported tool denial\"; the provider test that the change adds in `runtime/test/claude-provider.test.ts` is not among the case's supplied checks.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/src/tool-boundary.ts",
+          "location": "The change also alters which tools production sessions are offered"
+        },
+        {
+          "path": "runtime/src/claude-provider.ts",
+          "location": "The change also alters which tools production sessions are offered"
+        },
+        {
+          "path": "runtime/test/claude-provider.test.ts",
+          "location": "The change also alters which tools production sessions are offered"
+        }
+      ]
     }
   ]
 }

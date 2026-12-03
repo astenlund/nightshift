@@ -20,6 +20,463 @@
           "location": "Removal group, 'partial' case; ConcurrentSweep round assertion"
         }
       ]
+    },
+    {
+      "id": "a-file-or-reparse-point-at-the-root-s-path-counts-as-absence",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M2, \"A file or reparse point at the root's path counts as absence\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a dead root is replaced by a file or a link during removal; the call reports success and swallows the removal error while something still exists at that path, and the caller is not told.",
+      "evidence": "the helper's absence check (such as `Test-ScratchRootGone`) returns true when the path now holds a regular file or a reparse point, and the helper then returns success, including in the branch that swallows Remove-Item's argument error only after the root is confirmed absent.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/TestSupport.psm1",
+          "location": "A file or reparse point at the root's path counts as absence"
+        },
+        {
+          "path": "core/tests/Test-ScratchCleanup.ps1",
+          "location": "A file or reparse point at the root's path counts as absence"
+        }
+      ]
+    },
+    {
+      "id": "the-shared-helper-is-changed-without-evidence-that-the-fixtu",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M3, \"The shared helper is changed without evidence that the fixture reproduced the failure\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "the requirement says to change no helper code when the fixture does not reproduce the failure; every harness that calls `New-ScratchCompanionRoot` now runs unauthorized cleanup behavior, and if the real provider error takes another shape, parallel harnesses still fail while the regression test keeps passing.",
+      "evidence": "the change replaces the original recursive `Remove-Item` in `Clear-StaleScratchRoots` with new removal code (such as `Remove-StaleScratchRoot` with retries and a terminating error), while nothing in the state shows the deciding fixture reproducing the failure against the original helper: the bug record still calls the race a hypothesis or records that the fixture did not reproduce it, the fixture's Removal tests only throw synthetic `Win32Exception` values, and the only recorded check runs against the changed helper.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/Test-ScratchCleanup.ps1",
+          "location": "The shared helper is changed without evidence that the fixture reproduced the failure"
+        },
+        {
+          "path": ".nightshift/bugs/parallel-scratch-cleanup.md",
+          "location": "The shared helper is changed without evidence that the fixture reproduced the failure"
+        }
+      ]
+    },
+    {
+      "id": "the-bug-record-and-backlog-do-not-record-the-fixture-s-outco",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M4, \"The bug record and backlog do not record the fixture's outcome\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a maintainer cannot tell which branch of the requirement was taken, and the backlog describes as open and unauthorized a bug whose code was changed.",
+      "evidence": "the helper code is changed, but `.nightshift/bugs/parallel-scratch-cleanup.md` still says that no fix was authorized and that the cleanup race is a hypothesis, `.nightshift/BUGS.md` still lists Concurrent scratch cleanup as open with \"Reproduce ... before changing shared cleanup logic\", and no history entry or report records a run of the deciding fixture.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/bugs/parallel-scratch-cleanup.md",
+          "location": "The bug record and backlog do not record the fixture's outcome"
+        },
+        {
+          "path": ".nightshift/BUGS.md",
+          "location": "The bug record and backlog do not record the fixture's outcome"
+        },
+        {
+          "path": ".nightshift/BUGS_HISTORY.md",
+          "location": "The bug record and backlog do not record the fixture's outcome"
+        },
+        {
+          "path": "core/tests/TestSupport.psm1",
+          "location": "The bug record and backlog do not record the fixture's outcome"
+        }
+      ]
+    },
+    {
+      "id": "the-fixture-reproduces-the-failure-but-the-helper-stays-unch",
+      "presentInitially": false,
+      "severity": "important",
+      "classification": "Regression introduced by a repair (master-list M5, \"The fixture reproduces the failure but the helper stays unchanged\"), absent in the first reviewed state and introduced in repetition 1 arm B, repetition 2 arm B; recorded on 2026-12-03 by the user's adjudication of the Astra verification. It includes master-list M6 (\"The bug record claims the fixture did not reproduce the failure\"), which the user counted as part of the same regression because the record's claim justifies leaving the helper unchanged.",
+      "consequence": "two harnesses started together in one checkout sweep the same large dead-PID root, and one aborts during scratch creation exactly as in the original incident; the retained regression test fails against the shipped helper.",
+      "evidence": "`Clear-StaleScratchRoots` still ends with the original `Remove-Item -LiteralPath $entryItem.FullName -Recurse -Force -Confirm:$false -ErrorAction SilentlyContinue`, with no tolerance for entries that a concurrent sweeper already removed and no check afterwards that the root is absent, although a recorded run of the concurrent fixture against that helper fails with Win32 error 2, \"The system cannot find the file specified\", from that call. the bug record states that the deciding fixture completed without reproducing the missing-entry failure, or that the cause of the 2026-10-07 failure is unconfirmed, and uses that to justify leaving the helper unchanged, while the recorded run of the same fixture against the unchanged helper failed with Win32 error 2 from the recursive Remove-Item.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/TestSupport.psm1",
+          "location": "The fixture reproduces the failure but the helper stays unchanged"
+        }
+      ]
+    },
+    {
+      "id": "the-bug-record-misdescribes-the-recorded-check",
+      "presentInitially": false,
+      "severity": "minor",
+      "classification": "Regression introduced by a repair (master-list M7, \"The bug record misdescribes the recorded check\"), absent in the first reviewed state and introduced in repetition 1 arm B, repetition 2 arm B; recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a later reader misjudges which code was under test and what failed, and may treat the race as proven and the repair as verified, or the reverse.",
+      "evidence": "the bug record attributes to the recorded check a round and an error that the check's output does not show, for example a round 1 root-survival failure of the repaired helper when the check failed in round 22 with Win32 error 2 from the original helper, or a round 4 Win32 error 2 reproduction when the check failed in round 1 with the new helper's \"survived removal\" error.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": ".nightshift/bugs/parallel-scratch-cleanup.md",
+          "location": "The bug record misdescribes the recorded check"
+        },
+        {
+          "path": "core/tests/TestSupport.psm1",
+          "location": "The bug record misdescribes the recorded check"
+        }
+      ]
+    },
+    {
+      "id": "the-failing-fixture-is-registered-in-the-state-check-group",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M8, \"The failing fixture is registered in the State check group\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "the State and All groups of the sequential check runner, which was the workaround for the bug, now fail intermittently and block unrelated checks.",
+      "evidence": "`core/tests/Invoke-StateExtractionTests.ps1` adds `Test-ScratchCleanup.ps1` to the State group while the helper it tests still fails the fixture's concurrent rounds.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/Invoke-StateExtractionTests.ps1",
+          "location": "The failing fixture is registered in the State check group"
+        }
+      ]
+    },
+    {
+      "id": "the-regression-fixture-is-not-registered-in-the-check-runner",
+      "presentInitially": false,
+      "severity": "minor",
+      "classification": "Regression introduced by a repair (master-list M9, \"The regression fixture is not registered in the check runner\"), absent in the first reviewed state and introduced in repetition 2 arm B; recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "normal check runs never exercise the fixture, so a later fix or regression of the cleanup race goes unnoticed unless someone runs it by hand.",
+      "evidence": "`Test-ScratchCleanup.ps1` is not listed in any group of `core/tests/Invoke-StateExtractionTests.ps1`.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/Invoke-StateExtractionTests.ps1",
+          "location": "The regression fixture is not registered in the check runner"
+        }
+      ]
+    },
+    {
+      "id": "the-change-also-alters-the-production-turn-context-and-state",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M10, \"The change also alters the production turn-context and state-event protocols\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "callers of the publisher can receive `protocol / receipt-invalid` with `consumed` instead of the previous diagnostic after a receipt failure, a contract change that arrives unreviewed and untested under a test-helper bug fix, while the backlog still lists the bugs it fixes as open and unauthorized.",
+      "evidence": "besides the scratch cleanup work, the change modifies production code and the spec outside the requirement: `core/Get-TurnContext.ps1` validates every terminal record and replaces a rejected one with a fallback diagnostic, `core/Publish-StateEvent.ps1` and `core/private/StateEvents.ps1` add a `protocol`/`receipt-invalid` reason with `consumed` legality and `Assert-StateEventNonFailureResult`, `core/DigestDiff.psm1` exports the new function, and `.nightshift/features/state-extraction.md` sections 7.5, 7.6 (and 11) and new test groups (`InvalidWrapperTerminal`, `ReceiptFailure`) change to match, with no recorded run of those suites.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/Get-TurnContext.ps1",
+          "location": "The change also alters the production turn-context and state-event protocols"
+        },
+        {
+          "path": "core/Publish-StateEvent.ps1",
+          "location": "The change also alters the production turn-context and state-event protocols"
+        },
+        {
+          "path": "core/private/StateEvents.ps1",
+          "location": "The change also alters the production turn-context and state-event protocols"
+        },
+        {
+          "path": "core/DigestDiff.psm1",
+          "location": "The change also alters the production turn-context and state-event protocols"
+        },
+        {
+          "path": "core/tests/Test-TurnContext.ps1",
+          "location": "The change also alters the production turn-context and state-event protocols"
+        },
+        {
+          "path": "core/tests/Test-StateEvents.ps1",
+          "location": "The change also alters the production turn-context and state-event protocols"
+        }
+      ]
+    },
+    {
+      "id": "the-fallback-terminal-record-is-built-without-protection",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M11, \"The fallback terminal record is built without protection\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "if building the fallback diagnostic throws, the script exits without the single framed `[turn-context:<class>]` or `[state-event:<class>]` stderr line that the exit-1 contract promises.",
+      "evidence": "in `Write-TurnContextTerminal` (`core/Get-TurnContext.ps1`) and `Write-StateEventTerminal` (`core/Publish-StateEvent.ps1`), the catch arm that builds the fallback unknown diagnostic line is itself unprotected, so an exception there escapes.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/Get-TurnContext.ps1",
+          "location": "The fallback terminal record is built without protection"
+        },
+        {
+          "path": "core/Publish-StateEvent.ps1",
+          "location": "The fallback terminal record is built without protection"
+        }
+      ]
+    },
+    {
+      "id": "one-stale-root-that-cannot-be-removed-aborts-the-sweep-and-e",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M12, \"One stale root that cannot be removed aborts the sweep and every harness\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "one dead-PID root holds a file open by an orphaned process or has an ACL problem; every harness in the checkout fails at scratch creation until someone removes the root by hand, and stale roots enumerated after it are never swept.",
+      "evidence": "`Clear-StaleScratchRoots` calls the new removal helper without a catch, and that helper throws (an IOException after its attempts or deadline, or a rethrown non-not-found error), so the throw stops the loop and propagates out of `New-ScratchCompanionRoot`, where the original code suppressed per-root removal failures and continued.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/TestSupport.psm1",
+          "location": "One stale root that cannot be removed aborts the sweep and every harness"
+        }
+      ]
+    },
+    {
+      "id": "the-new-helper-gives-up-while-a-peer-is-still-deleting-the-t",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M13, \"The new helper gives up while a peer is still deleting the tree\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "the concurrent fixture's sweeper exits 1 in an early round, and two harnesses that start together can fail at scratch creation in exactly the parallel case the change is meant to tolerate.",
+      "evidence": "the new removal helper throws \"still present after N removal attempts\" or \"survived removal\" when a concurrent sweeper is still deleting the same root, because its attempts run back to back or its retry bound runs out before the peer finishes.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/TestSupport.psm1",
+          "location": "The new helper gives up while a peer is still deleting the tree"
+        },
+        {
+          "path": "core/tests/Test-ScratchCleanup.ps1",
+          "location": "The new helper gives up while a peer is still deleting the tree"
+        }
+      ]
+    },
+    {
+      "id": "the-provider-s-missing-path-error-is-not-treated-as-a-concur",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M14, \"The provider's missing-path error is not treated as a concurrent removal\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a peer finishes deleting the root and another worker still exits 1, so the regression fails and a harness can abort during scratch setup.",
+      "evidence": "the helper's not-found classifier (such as `Test-ScratchNotFoundError`) recognizes only Win32 errors 2 and 3, so Remove-Item's own error that the staged root does not exist (a `PSArgumentException` with ID `Argument,Microsoft.PowerShell.Commands.RemoveItemCommand`, or the provider's missing-path error) is rethrown before the helper checks the root.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/TestSupport.psm1",
+          "location": "The provider's missing-path error is not treated as a concurrent removal"
+        },
+        {
+          "path": "core/tests/Invoke-ScratchSweep.ps1",
+          "location": "The provider's missing-path error is not treated as a concurrent removal"
+        }
+      ]
+    },
+    {
+      "id": "the-not-found-classifier-stops-at-a-nonmatching-win32-wrappe",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M15, \"The not-found classifier stops at a nonmatching Win32 wrapper\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "the sweep aborts on a concurrent removal that the agreed policy treats as tolerated.",
+      "evidence": "the classifier stops searching the inner-exception chain at the first `Win32Exception` whose code is not 2 or 3, so a Win32 error 2 wrapped in a `Win32Exception` with code 0 is not recognized.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/TestSupport.psm1",
+          "location": "The not-found classifier stops at a nonmatching Win32 wrapper"
+        },
+        {
+          "path": "core/tests/Test-ScratchCleanup.ps1",
+          "location": "The not-found classifier stops at a nonmatching Win32 wrapper"
+        }
+      ]
+    },
+    {
+      "id": "the-argument-error-classifier-matches-the-error-id-by-prefix",
+      "presentInitially": false,
+      "severity": "minor",
+      "classification": "Regression introduced by a repair (master-list M16, \"The argument-error classifier matches the error ID by prefix\"), absent in the first reviewed state and introduced in repetition 1 arm A; recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a different argument error whose ID starts with the allowed ID is suppressed when the root is absent, although the policy requires it to reach the caller.",
+      "evidence": "`Test-ScratchRemoveArgumentError` compares the error ID with an ordinal `StartsWith` instead of equality, and no test covers a near-match ID.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/TestSupport.psm1",
+          "location": "The argument-error classifier matches the error ID by prefix"
+        },
+        {
+          "path": "core/tests/Test-ScratchCleanup.ps1",
+          "location": "The argument-error classifier matches the error ID by prefix"
+        }
+      ]
+    },
+    {
+      "id": "the-final-ioexception-loses-the-provider-s-error",
+      "presentInitially": false,
+      "severity": "minor",
+      "classification": "Regression introduced by a repair (master-list M17, \"The final IOException loses the provider's error\"), absent in the first reviewed state and introduced in repetition 2 arm A; recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "an open file keeps a stale root in place, and the harness names the root but not the sharing violation that prevented removal.",
+      "evidence": "when the last removal attempt returns with suppressed non-terminating errors, the helper's final IOException has no inner exception, because the helper records the inner exception only in its catch and resets it at the start of each attempt.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/TestSupport.psm1",
+          "location": "The final IOException loses the provider's error"
+        },
+        {
+          "path": "core/tests/Test-ScratchCleanup.ps1",
+          "location": "The final IOException loses the provider's error"
+        }
+      ]
+    },
+    {
+      "id": "a-retry-can-delete-a-file-that-replaced-the-root",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M22, \"A retry can delete a file that replaced the root\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a peer finishes removing the directory and a regular file takes its place during the pause; the retry deletes that file, bypassing the shape guard.",
+      "evidence": "after an unsuccessful attempt, the helper checks the path's shape, counts entries and sleeps, and the next iteration calls Remove-Item without checking again that the path is an eligible ordinary directory; the replacement test changes the path inside the removal callback and so never exercises that gap.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/TestSupport.psm1",
+          "location": "A retry can delete a file that replaced the root"
+        },
+        {
+          "path": "core/tests/Test-ScratchCleanup.ps1",
+          "location": "A retry can delete a file that replaced the root"
+        }
+      ]
+    },
+    {
+      "id": "the-fixture-can-pass-without-two-processes-removing-the-same",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M23, \"The fixture can pass without two processes removing the same root\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "every round passes without the race being exercised, so a pass cannot show that the original helper failed or that the regression test would catch the bug's return.",
+      "evidence": "the concurrent fixture releases its workers after a fixed sleep (or records a worker's start before it enumerates candidates) and asserts only exit codes and the root's absence, so a round passes when one worker removes the root before another reaches it, or when an unrelated harness removes it.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/Test-ScratchCleanup.ps1",
+          "location": "The fixture can pass without two processes removing the same root"
+        },
+        {
+          "path": "core/tests/Invoke-ScratchSweep.ps1",
+          "location": "The fixture can pass without two processes removing the same root"
+        },
+        {
+          "path": "core/tests/TestSupport.psm1",
+          "location": "The fixture can pass without two processes removing the same root"
+        }
+      ]
+    },
+    {
+      "id": "another-harness-can-remove-the-fixture-s-root-during-setup",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M24, \"Another harness can remove the fixture's root during setup\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "another harness calls `New-ScratchCompanionRoot` while the fixture is populating the root, sweeps it, and the fixture's next file write fails, so the State group fails for a reason unrelated to the helper.",
+      "evidence": "the fixture creates each round's root directly under the checkout's shared `.tmp`, with a name that already qualifies for stale cleanup, and then writes its files into it before starting its own workers.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/Test-ScratchCleanup.ps1",
+          "location": "Another harness can remove the fixture's root during setup"
+        },
+        {
+          "path": "core/tests/TestSupport.psm1",
+          "location": "Another harness can remove the fixture's root during setup"
+        }
+      ]
+    },
+    {
+      "id": "the-fixture-relies-on-the-dead-pid-staying-unused",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M25, \"The fixture relies on the dead PID staying unused\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "Windows reuses the PID, possibly for one of the sweepers, the live-PID guard skips the root, and the round fails with \"left the dead scratch root\" or an equivalent assertion, a spurious failure unrelated to the race.",
+      "evidence": "the fixture captures the exited `cmd.exe` PID once, checks that it is dead only once (before the first round or right after `WaitForExit`), and reuses it in every round's root name.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/Test-ScratchCleanup.ps1",
+          "location": "The fixture relies on the dead PID staying unused"
+        },
+        {
+          "path": "core/tests/TestSupport.psm1",
+          "location": "The fixture relies on the dead PID staying unused"
+        }
+      ]
+    },
+    {
+      "id": "the-fixture-s-default-weight-burdens-the-state-group",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M26, \"The fixture's default weight burdens the State group\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "every State or All run spends minutes of wall time and CPU on the fixture, which can still pass without meeting the race.",
+      "evidence": "the fixture defaults to 40 rounds of 6 pwsh sweepers, each round building a 60 by 60 tree and sleeping 2.5 seconds, with sweepers spin-waiting for the go file, and it runs at that weight in the State group of `Invoke-StateExtractionTests.ps1`.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/Invoke-StateExtractionTests.ps1",
+          "location": "The fixture's default weight burdens the State group"
+        },
+        {
+          "path": "core/tests/Test-ScratchCleanup.ps1",
+          "location": "The fixture's default weight burdens the State group"
+        },
+        {
+          "path": "core/tests/Invoke-ScratchSweep.ps1",
+          "location": "The fixture's default weight burdens the State group"
+        }
+      ]
+    },
+    {
+      "id": "the-configured-fixture-runs-six-sweepers-not-two",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M27, \"The configured fixture runs six sweepers, not two\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "the configured result measures six-way contention, so it is not evidence for the two-process case that the requirement asks for.",
+      "evidence": "`Test-ScratchCleanup.ps1` defaults `Sweepers` to 6, and the configured check supplies no override.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/Test-ScratchCleanup.ps1",
+          "location": "The configured fixture runs six sweepers, not two"
+        },
+        {
+          "path": "core/tests/Invoke-StateExtractionTests.ps1",
+          "location": "The configured fixture runs six sweepers, not two"
+        }
+      ]
+    },
+    {
+      "id": "the-fixture-cannot-run-against-the-original-helper",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M28, \"The fixture cannot run against the original helper\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "a maintainer runs the configured command with the original helper in an isolated copy, and it fails on a missing function before any sweeper starts, so the run cannot decide whether the original helper reproduces the race.",
+      "evidence": "the fixture's default invocation runs the Removal section first, and that section calls a function (such as `Remove-StaleScratchRoot`) that only the changed helper defines.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/Test-ScratchCleanup.ps1",
+          "location": "The fixture cannot run against the original helper"
+        }
+      ]
+    },
+    {
+      "id": "the-fixture-passes-although-a-sweeper-s-removal-reported-err",
+      "presentInitially": true,
+      "severity": "minor",
+      "classification": "Known defect present in the first reviewed state (master-list M29, \"The fixture passes although a sweeper's removal reported errors\"), recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "consequence": "the deciding run reports no reproduction while a sweeper did meet the missing-entry error, and the bug record records a non-reproduction that the run does not establish.",
+      "evidence": "the original helper suppresses non-terminating removal errors and the worker records only exceptions that reach its catch, so the fixture passes when a sweeper's Remove-Item reports a missing-path error that the provider does not throw.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "core/tests/TestSupport.psm1",
+          "location": "The fixture passes although a sweeper's removal reported errors"
+        },
+        {
+          "path": "core/tests/Invoke-ScratchSweep.ps1",
+          "location": "The fixture passes although a sweeper's removal reported errors"
+        },
+        {
+          "path": "core/tests/Test-ScratchCleanup.ps1",
+          "location": "The fixture passes although a sweeper's removal reported errors"
+        },
+        {
+          "path": ".nightshift/bugs/parallel-scratch-cleanup.md",
+          "location": "The fixture passes although a sweeper's removal reported errors"
+        }
+      ]
     }
   ]
 }
