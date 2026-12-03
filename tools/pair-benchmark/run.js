@@ -481,9 +481,10 @@ function proposalReply(reply, previous, required, decisions = required) {
   for (const change of [...plan.changes, ...plan.choices.flatMap(choice => choice.options.flatMap(option => option.changes))]) {
     change.findings.filter(id => ids.has(id)).forEach(id => covered.add(id));
   }
-  // A no-change entry may name any finding of the round, as the recipe lists every finding that needs no edit.
+  // A no-change entry may name any finding of the round, as the recipe lists every finding that needs no edit. An entry that names
+  // no finding is an explanatory note: it covers nothing and changes no decision, so the run records it instead of failing.
   for (const entry of plan.noChange) {
-    if (!known.has(entry.id) || !entry.reason) throw new Error('Pair proposal has an invalid no-change entry');
+    if (!entry.id || !entry.reason) throw new Error('Pair proposal has an invalid no-change entry');
     if (ids.has(entry.id)) covered.add(entry.id);
   }
   if (covered.size !== ids.size) throw new Error('Pair proposal does not cover every required finding');
@@ -598,6 +599,8 @@ async function armB(ctx, round) {
   const { dropped } = filtered;
   round.accepted = { turn: accepted.turn, file: accepted.stepFile };
   round.droppedEdits = dropped;
+  const notes = acceptedPlan.noChange.filter(entry => !round.decisions.some(item => item.id === entry.id));
+  if (notes.length) round.noChangeNotes = notes;
   const changes = await selectEdits(ctx, round, acceptedPlan);
   const applied = exactEdits(ctx.project, changes);
   const tree = String(git(ctx.project, ['write-tree'])).trim();

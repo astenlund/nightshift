@@ -907,6 +907,19 @@ test('a no-edit repair takes arm B to a fresh gate', async t => {
   assert.equal(read(armB.project, SOURCE), REVIEWED);
 });
 
+test('arm B keeps a no-change note that names no finding without failing the proposal', async t => {
+  const note = { id: 'unchanged-files', reason: 'The other changed files implement the requirement, and no finding touches them.' };
+  const plan = { ...proposal(), noChange: [...proposal().noChange, note] };
+  const { summary, project } = await run(t, 'B', [
+    ...bStart, step('pair-turn', plan, 'codex'),
+    step('pair-turn', { accept: 1, checks: 'Checked the export.' }, 'claude'),
+    step('verify-b', { assessment: 'The export is correct.', gaps: [] }, 'claude'), bLead('codex'), bLead('claude'),
+  ]);
+  assert.equal(summary.status, 'clean', summary.reason);
+  assert.deepEqual(summary.rounds[0].noChangeNotes, [note]);
+  assert.equal(read(project, SOURCE), REPAIRED);
+});
+
 test('arm B accepts the current proposal number as a decimal string', async t => {
   const { summary, project } = await run(t, 'B', [
     ...bStart, step('pair-turn', proposal(), 'codex'),
