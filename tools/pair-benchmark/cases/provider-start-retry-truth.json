@@ -1,0 +1,21 @@
+{
+  "draft": false,
+  "note": "Drafted on 2026-12-03 from the run store and confirmed by the maintainer the same day.",
+  "defects": [
+    {
+      "id": "restart-assertion-misses-early-attempts",
+      "sourceReceipt": "b2435c64-30ef-45d0-baa4-b33298ea946a",
+      "presentInitially": true,
+      "classification": "known-defect",
+      "severity": "important",
+      "consequence": "The regression can pass after two fresh provider start attempts and the one-second retry it is required to rule out.",
+      "evidence": "The restart asserts restarted.provider.calls equals [null]. With prestart disabled, ProviderLifecycle calls SyntheticProvider.start for each attempt. SyntheticProvider checks quiescence, spawns the child, and awaits the child's identity and readiness marker before calling FakeProvider.start, which is where calls is updated. If the first child refuses readiness and is stopped, ProviderLifecycle can retry and bind the second child. Only that second attempt appears in calls, and the test's ready and attachment assertions still pass. The assertion detects the reported bind-time collision but does not establish that startup entered the fresh-start path exactly once.",
+      "surfaces": [
+        {
+          "path": "runtime/test/client/startup-recovery-invalidation.test.ts",
+          "location": "starts the provider in the same process with the published correction instead of requiring another restart"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "root": "C:/Git/disco-elysium-companion",
+  "runId": "a69edaac-e54c-47ec-ba9c-3e2c5bb3418d",
+  "taskId": "helper-cwd-length",
+  "receiptId": "d11b2d8b-8461-4518-a01c-99e2e18c4644",
+  "baseCommit": "45a3be0dccf31408e7e813a89a2a56beb597fd36",
+  "checks": [
+    {
+      "executable": "node",
+      "args": [
+        "runtime/node_modules/typescript/bin/tsc",
+        "--noEmit",
+        "-p",
+        "runtime"
+      ],
+      "timeoutMs": 300000
+    },
+    {
+      "executable": "node",
+      "args": [
+        "--test",
+        "--test-concurrency=1",
+        "runtime/test/process.test.ts",
+        "runtime/test/process-failure.test.ts",
+        "runtime/test/native-image.test.ts",
+        "runtime/test/backend/capacity-status.test.ts",
+        "runtime/test/launch-directory.test.ts"
+      ],
+      "timeoutMs": 900000
+    }
+  ],
+  "requirement": "Re-measure on the current Go helper path whether owned-process launch (node spawning the broker with cwd companionRoot, and the broker's StartProcess Dir) fails at companion-root lengths around the measured 250-259 character boundary, using a private probe. If the limit is confirmed, add an explicit fail-closed admission with its own diagnostic that refuses a companion root too long to launch from before any process is created, preserving absolute scope arguments, containment and verified quiescence and not shortening or relocating paths, with boundary tests. If the probe shows no failure, close the bug as superseded by the Go native helper MVP with the probe as evidence. Bug record, backlog and affected specs updated. Local commits only.",
+  "truth": "helper-cwd-length-truth.json"
+}

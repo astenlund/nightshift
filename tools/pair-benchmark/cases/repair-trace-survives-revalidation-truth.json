@@ -1,0 +1,25 @@
+{
+  "draft": false,
+  "note": "Drafted on 2026-12-03 from the run store and confirmed by the maintainer the same day.",
+  "defects": [
+    {
+      "id": "review-output-can-supply-a-repair-revision",
+      "sourceReceipt": "33cf07ae-b04d-4430-8e92-c6f2d9dca2b4",
+      "presentInitially": true,
+      "classification": "known-defect",
+      "severity": "important",
+      "consequence": "Nightshift can demand a fresh assessment for a finding that the controller skipped without ever repairing.",
+      "evidence": "Vibe receives the report schema as an instruction in its prompt, so its output can contain extra fields. If a lead includes a numeric repairRevision on an otherwise valid finding, the local validator accepts the field and review import copies it into the saved finding. When the skeptic validates the finding and the controller skips it, the new validate branch keeps that field. The gate then treats it as a recorded repair if the value is at or after the assessment revision, although no repair operation occurred. This requires no change to project-owned files. Keep reviewer-supplied fields separate from repair state so that only the runtime can establish a repair revision.",
+      "surfaces": [
+        {
+          "path": "internal/runtime/review.js",
+          "location": "schemaFor, validateReport, and dispatchReview receipt construction"
+        },
+        {
+          "path": "internal/runtime/lifecycle.js",
+          "location": "transition('review'), transition('validate'), and repairRecorded"
+        }
+      ]
+    }
+  ]
+}

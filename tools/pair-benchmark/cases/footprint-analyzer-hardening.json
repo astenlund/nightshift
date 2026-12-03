@@ -1,0 +1,31 @@
+{
+  "root": "C:/Git/disco-elysium-companion",
+  "runId": "7d13da3f-a001-47d1-92da-fb095d231f33",
+  "taskId": "footprint-analyzer-hardening",
+  "receiptId": "204f3915-37c2-45c4-8c8a-36e3f5a405d5",
+  "baseCommit": "be14b070536ce4e3af7c238308a16a0005cd55cf",
+  "checks": [
+    {
+      "executable": "node",
+      "args": [
+        "runtime/node_modules/typescript/bin/tsc",
+        "--noEmit",
+        "-p",
+        "runtime"
+      ],
+      "timeoutMs": 300000
+    },
+    {
+      "executable": "node",
+      "args": [
+        "--test",
+        "--test-concurrency=1",
+        "runtime/test/live/trace-footprint.test.ts",
+        "runtime/test/live/probe-file-tool-footprint.test.ts"
+      ],
+      "timeoutMs": 600000
+    }
+  ],
+  "requirement": "runtime/test/live/trace-footprint.ts: the command line runs xperf -a tracestats and fails the analysis when any events or buffers were lost, with the parser tested against real tracestats output from a kept kernel trace under .tmp/4e0750a0-ns/ (read-only use); probe-file-tool-footprint.ts writes a marker after provider shutdown and expectedMarkers includes it; the lazyWriter role's documentation is clarified to state it establishes a remembered file object and path, not an open provider handle or write origin (remembered objects are not cleared on cleanup); analysisFailed test cases that analyzer output can no longer produce are dropped. The quick-win entry is retired and the blocker lists that name it updated in the same delivery. No elevated trace is run.",
+  "truth": "footprint-analyzer-hardening-truth.json"
+}

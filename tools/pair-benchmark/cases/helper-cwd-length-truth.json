@@ -1,0 +1,25 @@
+{
+  "draft": false,
+  "note": "Drafted on 2026-12-03 from the run store and confirmed by the maintainer the same day.",
+  "defects": [
+    {
+      "id": "F1",
+      "sourceReceipt": "d11b2d8b-8461-4518-a01c-99e2e18c4644",
+      "presentInitially": true,
+      "classification": "known-defect",
+      "severity": "important",
+      "consequence": "In chat, with a companion root over 258 characters whose pinned helper image is already present (a copied or moved checkout, which is the private-copy case in the bug record), the user never sees the length diagnostic. The helper service process is created, the scope binding and runtime marker are written, each later launch is refused one at a time and absorbed, and the run ends with the same generic 'providerUnavailable: The provider could not start.' as before the fix. This misses the agreed explicit companion-root admission with its own diagnostic, applied before any process is created.",
+      "evidence": "The only companion-root length gate is per launch. ProcessSupervisor.spawn (process.ts:451-452) throws SupervisorError('result-invalid', <length message>), which is the same closed reason as the opaque 'Owned-process transport failed.' failure (process.ts:141) the bug reported. openBackend (backend/index.ts:307-369) runs no length admission: it starts the helper service (native-helper.ts:69), takes the instance guard, binds, and publishes the scope binding and runtime marker. Each refused launch is then absorbed downstream. StartupWorkerTransport.open (startup-worker-transport.ts:40-48) catches the throw and returns null, a silent fallback. Startup acquisition reduces it to {class:'supervisor', reason:'result-invalid'} (delivery.ts:140-145). Backend startup records it and continues (backend/index.ts:141,150,159,164,171). The watcher's onFailure feeds the same recordFailure (index.ts:68), and watcher-supervisor.ts:171-181 reschedules the deterministic refusal. recordFailure (index.ts:198-207) only calls kernel.diagnose (kernel.ts:147-150), and chatBackendOptions (runtime.ts:26-29) passes no onDiagnostic, so the message is dropped. The provider spawn (claude-provider.ts:132) is refused, provider-lifecycle sets 'failed' (provider-lifecycle.ts:327,334), startChatProvider returns providerUnavailable (runtime.ts:97-101), and cli.ts:108 prints fixed text. With a pinned image, ensureNativeHelperImage skips compileHelper, so the build-side check never runs either. Only consumer rethrows (index.ts:149) and reaches formatCliError with the message; repair records the failure and prints 'incomplete'. I traced this from the code; it was not executed end to end.",
+      "surfaces": [
+        {
+          "path": "runtime/src/process.ts",
+          "location": "ProcessSupervisor.spawn, lines 449-453"
+        },
+        {
+          "path": "runtime/src/backend/index.ts",
+          "location": "openBackend, lines 307-369"
+        }
+      ]
+    }
+  ]
+}

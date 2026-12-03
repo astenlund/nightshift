@@ -1,0 +1,25 @@
+{
+  "draft": false,
+  "note": "Drafted on 2026-12-03 from the run store and confirmed by the maintainer the same day.",
+  "defects": [
+    {
+      "id": "scratch-absence-unverified",
+      "sourceReceipt": "710ddef1-3128-4196-a698-45a5da4e9a0b",
+      "presentInitially": true,
+      "classification": "known-defect",
+      "severity": "important",
+      "consequence": "Remove-StaleScratchRoot can report success while the dead root still exists. This includes the retry path the repair adds. The agreed outcome requires verifying that the root is actually absent afterwards, and the helper's own comment promises that a root which outlasts the attempts still surfaces. In practice a sweeper that tolerated the race returns success without confirming absence, so a dead-PID root can survive silently until a later sweep. Nothing in the tests would catch it if the helper never checked absence after a retry.",
+      "evidence": "In Remove-StaleScratchRoot (core/tests/TestSupport.psm1), every attempt is '& $Remove $Path' followed directly by 'return', with no existence check. The default $Remove is 'Remove-Item -LiteralPath $Target -Recurse -Force -Confirm:$false -ErrorAction SilentlyContinue'. That suppresses every non-terminating error (an abandoned walk, a directory that is not empty, a sharing or access failure) and returns normally with the tree partly or fully in place. Absence is checked only inside 'catch [System.ComponentModel.Win32Exception]' for codes 2/3, and finding the root present there only causes another attempt. If that attempt returns normally, the helper returns with nothing verified. This is the common concurrent case: the retry runs because another sweeper is still deleting the same tree, so it races that deletion again. The catch-branch check is also 'Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue'. Any Get-Item failure gives $null, which is read as 'already removed' and returns success. A root that exists but cannot be read is classified like an absent one, which goes against the rule that a failed or ambiguous check is not a clean check. The helper comment says 'any other failure, and a root that outlasts the attempts, still surfaces', but only a root whose final attempt throws Win32 2/3 surfaces. In Test-ScratchCleanup.ps1, the 'partial' case's second call removes everything, and the test (not the helper) asserts absence. The ConcurrentSweep round assertion checks the end state only after all sweepers have exited.",
+      "surfaces": [
+        {
+          "path": "core/tests/TestSupport.psm1",
+          "location": "Remove-StaleScratchRoot"
+        },
+        {
+          "path": "core/tests/Test-ScratchCleanup.ps1",
+          "location": "Removal group, 'partial' case; ConcurrentSweep round assertion"
+        }
+      ]
+    }
+  ]
+}

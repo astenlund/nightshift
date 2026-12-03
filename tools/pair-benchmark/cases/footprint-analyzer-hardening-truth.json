@@ -1,0 +1,44 @@
+{
+  "draft": false,
+  "note": "Drafted on 2026-12-03 from the run store and confirmed by the maintainer the same day.",
+  "defects": [
+    {
+      "id": "footprint-marker-without-shutdown-proof",
+      "sourceReceipt": "204f3915-37c2-45c4-8c8a-36e3f5a405d5",
+      "presentInitially": true,
+      "classification": "known-defect",
+      "severity": "critical",
+      "consequence": "The standalone analyzer can exit successfully for a capture that ends before provider shutdown. The probe itself records a failure, but the analyzer does not read that verdict and can accept the capture as complete.",
+      "evidence": "The accepted Footprint analyzer rerun hardening commitment requires a marker written after provider shutdown. The probe catches a failed stop or quiescence check and then writes final.end unconditionally. This branch is reachable: ProcessSupervisor can reject when the owned provider job remains present or its termination cannot be verified within the deadline. If the capture already contains the earlier markers and provider activity, the unconditional marker satisfies the analyzer's completeness check even if the provider is still running and xperf reports no losses. Emit final.end only after positive provider shutdown verification, and cover the failed-verification branch with a test that asserts the marker is absent.",
+      "surfaces": [
+        {
+          "path": "runtime/test/live/probe-file-tool-footprint.ts",
+          "location": "main, lines 725-734"
+        },
+        {
+          "path": "runtime/test/live/probe-file-tool-footprint.test.ts",
+          "location": "expectedMarkers test, lines 400-408"
+        },
+        {
+          "path": ".nightshift/reports/runtime-file-tool-footprint-20261121.md",
+          "location": "Method, line 82"
+        }
+      ]
+    },
+    {
+      "id": "trace-loss-cli-regression-not-covered",
+      "sourceReceipt": "3af66aa0-a179-480e-b7e8-e08b1a0ad325",
+      "presentInitially": true,
+      "classification": "known-defect",
+      "severity": "important",
+      "consequence": "The regression suite would still pass if the analyzer continued printing loss totals but stopped rejecting a lossy capture.",
+      "evidence": "The accepted Footprint analyzer rerun hardening item requires the command line to fail on lost buffers or events. The new tests invoke parseTraceStats and traceLossFailed separately; none exercises the command path that uses the predicate to set the exit code. The recorded failing run already passed all three new statistics tests, and the kept traces provide zero-loss format evidence only. A command-path check with an otherwise acceptable capture and positive reported loss can establish the specific refusal without an elevated trace.",
+      "surfaces": [
+        {
+          "path": "runtime/test/live/trace-footprint.test.ts",
+          "location": "Trace statistics tests, lines 405-440"
+        }
+      ]
+    }
+  ]
+}

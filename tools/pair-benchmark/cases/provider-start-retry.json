@@ -1,0 +1,33 @@
+{
+  "root": "C:/Git/disco-elysium-companion",
+  "runId": "5a3f909b-40dd-4593-b61b-06fcf70a323a",
+  "taskId": "provider-start-retry",
+  "receiptId": "b2435c64-30ef-45d0-baa4-b33298ea946a",
+  "baseCommit": "19f483a9741b95f778daa6a64651c7777591b97c",
+  "checks": [
+    {
+      "executable": "node",
+      "args": [
+        "runtime/node_modules/typescript/bin/tsc",
+        "--noEmit",
+        "-p",
+        "runtime"
+      ],
+      "timeoutMs": 300000
+    },
+    {
+      "executable": "node",
+      "args": [
+        "--test",
+        "--test-concurrency=1",
+        "runtime/test/client/startup-recovery-invalidation.test.ts",
+        "runtime/test/client/chat-helper-lifecycle.test.ts",
+        "runtime/test/client/orphan-watcher-start.test.ts",
+        "runtime/test/client/invalid-marker-recovery.test.ts"
+      ],
+      "timeoutMs": 900000
+    }
+  ],
+  "requirement": "Probe first: capture the error of the first fresh provider start attempt in runtime/test/client/startup-recovery-invalidation.test.ts (the attempt that ProviderLifecycle retries after its 1-second providerRetry delay). If the failure is avoidable, fix its cause so the restart starts the provider fresh exactly once, with the test asserting a single fresh start. If the retry is doing real work, record why and close the bug as working as designed with no behavior change. Either way the outcome is recorded in the backlog per its history conventions.",
+  "truth": "provider-start-retry-truth.json"
+}

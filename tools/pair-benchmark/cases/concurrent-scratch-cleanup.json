@@ -1,0 +1,20 @@
+{
+  "root": "C:/Git/disco-elysium-companion",
+  "runId": "65584d32-c500-4a15-8def-fcabe561940a",
+  "taskId": "concurrent-scratch-cleanup",
+  "receiptId": "710ddef1-3128-4196-a698-45a5da4e9a0b",
+  "baseCommit": "168b41b61b6454f60abedde468c419ed1e18dfc8",
+  "checks": [
+    {
+      "executable": "pwsh",
+      "args": [
+        "-NoProfile",
+        "-File",
+        "core/tests/Test-ScratchCleanup.ps1"
+      ],
+      "timeoutMs": 900000
+    }
+  ],
+  "requirement": "First build a deciding concurrent fixture that runs Clear-StaleScratchRoots (core/tests/TestSupport.psm1) from two processes against the same large dead-PID scratch root, repeated. If it reproduces the failure, make removal tolerate entries already removed by a concurrent sweeper, verify the root is actually absent afterwards, keep every path, shape, reparse-point and live-PID guard, and keep the fixture as the regression test. If it does not reproduce, change no helper code, report that, and record the evidence on the bug record.",
+  "truth": "concurrent-scratch-cleanup-truth.json"
+}

@@ -1,0 +1,22 @@
+{
+  "root": "C:/Git/nightshift",
+  "runId": "49f1ed35-5182-416b-90b4-4391106913c0",
+  "taskId": "repair-trace-survives-revalidation",
+  "receiptId": "33cf07ae-b04d-4430-8e92-c6f2d9dca2b4",
+  "baseCommit": "e5c7badfa344bb0c41c68efe52ca2f4830909a9b",
+  "checks": [
+    {
+      "executable": "node",
+      "args": [
+        "--test",
+        "tests/runtime-resume.test.js",
+        "tests/runtime-close.test.js",
+        "tests/runtime-closing-outcome.test.js",
+        "tests/runtime-closing-outcome-repairs.test.js"
+      ],
+      "timeoutMs": 900000
+    }
+  ],
+  "requirement": "Commitments. (1) The work starts with a failing test that drives this sequence through runtime operations, on a record created with the fresh-gate rule for minor findings: a fresh assessment, a minor finding, its validation, an implement disposition, the repair, a re-validation through a dialogue turn, a skip or refuted disposition, and then the gate. The test covers the route in which the repair touches only documentation paths under a code assessment, and the route in which a preserving relevance decision by the original reviewer makes the earlier assessment current again. (2) If no reachable sequence passes a gate, no runtime code changes: the task ends with the evidence and a follow-up for the user's triage, and the BUGS.md entry stays. (3) If the test reproduces the defect, the record keeps a repair trace for each review kind that neither re-validation nor a new disposition clears, and every reader that asks whether a repair postdates an assessment follows that trace. A record that an earlier release wrote lacks the trace and is judged as it is today. (4) `internal/runtime/lifecycle.js` is listed in `tools/verdict-rule-pin.js`, so a fix follows the rule-identity rule in the runtime reference and re-pins. Governing context. Commitment 2 of `.nightshift/specs/minor-repair-closure.md` says that the gate of a kind refuses while any finding of that kind was repaired at or after the latest assessment's revision, and that it requires a complete fresh assessment. Evidence. The targeted runtime suites that cover the changed code, the packaging test and the release gate. The full suite is not run. Release and tracking. A fix ships in version 3.3.46 together with the Stop-hook change, under one version increase, with the release manifest regenerated and the CHANGELOG.md entry extended. The delivery retires the BUGS.md entry to the bug history only if a fix ships. Commits land on `main` in this checkout and are not pushed.",
+  "truth": "repair-trace-survives-revalidation-truth.json"
+}
