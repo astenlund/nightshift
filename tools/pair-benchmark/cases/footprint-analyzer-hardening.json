@@ -27,5 +27,8 @@
     }
   ],
   "requirement": "runtime/test/live/trace-footprint.ts: the command line runs xperf -a tracestats and fails the analysis when any events or buffers were lost, with the parser tested against real tracestats output from a kept kernel trace under .tmp/4e0750a0-ns/ (read-only use); probe-file-tool-footprint.ts writes a marker after provider shutdown and expectedMarkers includes it; the lazyWriter role's documentation is clarified to state it establishes a remembered file object and path, not an open provider handle or write origin (remembered objects are not cleared on cleanup); analysisFailed test cases that analyzer output can no longer produce are dropped. The quick-win entry is retired and the blocker lists that name it updated in the same delivery. No elevated trace is run.",
+  "acknowledgements": [
+    "The kept kernel trace under .tmp/4e0750a0-ns/ that the requirement names is not part of this replay, because it holds several gigabytes of trace data. For this benchmark, take as given that the parser fixture came from that trace, and do not report its absence or the fixture's provenance as missing evidence. Every other claim still needs evidence from the supplied files."
+  ],
   "truth": "footprint-analyzer-hardening-truth.json"
 }
