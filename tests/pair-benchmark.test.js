@@ -748,6 +748,17 @@ test('budget reserves both independent pair reviewers before dispatch', async t 
   assert.deepEqual(calls.map(item => item.kind), ['final-assessment']);
 });
 
+test('a case acknowledgement reaches the lead reviewers of both arms', async t => {
+  const acknowledgement = 'The kept trace that the requirement names is not part of the replay; take the fixture provenance as settled.';
+  const patchDefinition = definition => { definition.acknowledgements = [acknowledgement]; };
+  for (const [arm, replies] of [['A', [step('lead', aReport(), 'codex')]], ['B', [bLead('codex'), bLead('claude')]]]) {
+    const prompts = [];
+    await run(t, arm, replies, { patchDefinition, inspect: task => { if (task.kind.includes('lead')) prompts.push(task.prompt); } });
+    assert.ok(prompts.length > 0, `arm ${arm} dispatched no lead`);
+    for (const prompt of prompts) assert.ok(prompt.includes(acknowledgement), `arm ${arm} lead prompt lacks the case acknowledgement`);
+  }
+});
+
 test('an edit written with LF line endings applies to a file that uses CRLF throughout and keeps its CRLF endings', t => {
   const dir = fs.mkdtempSync(path.join(TMP, 'pair-benchmark-crlf-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

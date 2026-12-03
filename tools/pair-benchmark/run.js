@@ -636,7 +636,7 @@ async function benchmark(definition, arm, destination, input, dependencies = {})
   const summary = { arm, case: { runId: definition.runId, taskId: definition.taskId, receiptId: definition.receiptId }, cap: options.cap,
     stub: dependencies.host !== undefined, status: 'running', tokens: 0, tokensByRole: {}, usageComplete: true, firstDispatchAt: null, baselineChecks: [], rounds: [], steps: [] };
   const summaryFile = path.join(output, 'summary.json');
-  const ctx = { arm, definition, output, workspace, project, acknowledgements: [], check: dependencies.check ?? runCheck, coin: dependencies.coin ?? (() => randomInt(2)) };
+  const ctx = { arm, definition, output, workspace, project, acknowledgements: [...(definition.acknowledgements ?? [])], check: dependencies.check ?? runCheck, coin: dependencies.coin ?? (() => randomInt(2)) };
   ctx.dispatch = makeLedger(summary, output, options, dependencies.host ?? nativeHost);
   ctx.verify = async round => {
     const checks = round ? round.checks : summary.baselineChecks;

@@ -54,6 +54,8 @@ function loadCase(file) {
     throw new Error(`Invalid case definition: ${file}`);
   }
   if (definition.probes !== undefined && !Array.isArray(definition.probes)) throw new Error('Case probes must be an array');
+  if (definition.acknowledgements !== undefined && (!Array.isArray(definition.acknowledgements)
+    || !definition.acknowledgements.every(item => typeof item === 'string' && item.trim()))) throw new Error('Case acknowledgements must be nonempty strings');
   for (const check of [...definition.checks, ...(definition.probes ?? [])]) {
     if (typeof check.executable !== 'string' || !check.executable || !Array.isArray(check.args) || !check.args.every(arg => typeof arg === 'string')
       || (Object.hasOwn(check, 'dependsOnPrevious') && typeof check.dependsOnPrevious !== 'boolean')
