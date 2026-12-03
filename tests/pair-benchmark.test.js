@@ -748,6 +748,16 @@ test('budget reserves both independent pair reviewers before dispatch', async t 
   assert.deepEqual(calls.map(item => item.kind), ['final-assessment']);
 });
 
+test('a run told to skip the final assessment reserves nothing for it and dispatches no final review', async t => {
+  const { summary, calls } = await run(t, 'B', [], { cap: 3, defaultEstimate: 2, skipFinal: true });
+  assert.equal(summary.status, 'budget-stopped', summary.reason);
+  assert.equal(summary.finalReservation, 0);
+  assert.equal(summary.budgetStop.remaining, 3);
+  assert.deepEqual(calls, []);
+  assert.equal(summary.finalAssessment.status, 'skipped');
+  assert.ok(summary.finalAssessment.checks.length > 0);
+});
+
 test('rebuild rejects the wrong receipt hash before creating the replay', t => {
   const { definition, output, receiptPath } = fixture(t);
   const receipt = readJson(receiptPath);

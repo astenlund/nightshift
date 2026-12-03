@@ -136,6 +136,7 @@ async function main(args) {
     'default-estimate': { type: 'string' },
     estimates: { type: 'string' },
     'deadline-ms': { type: 'string' },
+    'skip-final': { type: 'boolean' },
     stub: { type: 'string' },
     adjudication: { type: 'string' },
     'claude-max-budget-usd': { type: 'string' },
@@ -146,7 +147,7 @@ async function main(args) {
   const [action, caseFile, target, arm] = positionals;
   const comparing = action === 'grade' && (values['arm-a'] || values['arm-b']);
   if (!['prepare', 'run', 'grade'].includes(action) || !caseFile || positionals.length !== (comparing ? 2 : action === 'run' ? 4 : 3)) {
-    throw new Error(`Usage: node ${name} prepare <case.json> <new directory> | run <case.json> <new directory> <A|B> --cap <tokens> [--stub <replies.json>] | grade <case.json> <run directory> [--adjudication <decisions.json>]`);
+    throw new Error(`Usage: node ${name} prepare <case.json> <new directory> | run <case.json> <new directory> <A|B> --cap <tokens> [--skip-final] [--stub <replies.json>] | grade <case.json> <run directory> [--adjudication <decisions.json>]`);
   }
   const definition = loadCase(caseFile);
   if (action === 'prepare') {
@@ -156,6 +157,7 @@ async function main(args) {
     const options = { cap: Number(values.cap ?? 10000000) };
     if (values['default-estimate'] !== undefined) options.defaultEstimate = Number(values['default-estimate']);
     if (values['deadline-ms'] !== undefined) options.timeoutMs = Number(values['deadline-ms']);
+    if (values['skip-final']) options.skipFinal = true;
     if (values.estimates) options.estimates = readJson(values.estimates);
     if (values['claude-max-budget-usd'] !== undefined) options.claudeMaxBudgetUsd = Number(values['claude-max-budget-usd']);
     if (values['prior-run']) {

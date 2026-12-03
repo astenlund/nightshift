@@ -86,7 +86,7 @@ function makeLedger(summary, output, options, host) {
   const spend = new Map(Object.entries(options.observedMax ?? {}));
   const sessionTotals = new Map();
   const estimate = kind => spend.get(kind) ?? options.estimates?.[kind] ?? options.defaultEstimate;
-  const finalReserve = estimate('final-assessment');
+  const finalReserve = options.skipFinal ? 0 : estimate('final-assessment');
   if (finalReserve > options.cap) throw new Error('The final assessment reservation exceeds the arm cap');
   summary.finalReservation = finalReserve;
   return async (tasks, { final = false } = {}) => {
@@ -613,7 +613,7 @@ async function benchmark(definition, arm, destination, input, dependencies = {})
   }
   if (definition.pilot && options.cap > PILOT_ARM_CAP) throw new Error('The pilot reserves at most 15000000 tokens per arm');
   if (options.claudeMaxBudgetUsd !== undefined && (!Number.isFinite(options.claudeMaxBudgetUsd) || options.claudeMaxBudgetUsd <= 0)) throw new Error('The Claude API budget must be positive');
-  const finalReserve = options.observedMax?.['final-assessment'] ?? options.estimates?.['final-assessment'] ?? options.defaultEstimate;
+  const finalReserve = options.skipFinal ? 0 : options.observedMax?.['final-assessment'] ?? options.estimates?.['final-assessment'] ?? options.defaultEstimate;
   if (!number(finalReserve) || finalReserve > options.cap) throw new Error('The final assessment reservation exceeds the arm cap');
   const output = replayDestination(definition.root, destination);
   const workspace = path.join(output, 'workspace');
@@ -702,11 +702,15 @@ async function benchmark(definition, arm, destination, input, dependencies = {})
     let inputRoot;
     try {
       await ctx.verify(final);
-      inputRoot = fs.mkdtempSync(path.join(path.dirname(output), 'final-input-'));
-      const task = blindAssessmentInput(project, inputRoot, definition, final.checks);
-      const [assessment] = await ctx.dispatch([task], { final: true });
-      final.report = parseFinal(assessment.reply);
-      final.status = 'complete';
+      if (options.skipFinal) {
+        final.status = 'skipped';
+      } else {
+        inputRoot = fs.mkdtempSync(path.join(path.dirname(output), 'final-input-'));
+        const task = blindAssessmentInput(project, inputRoot, definition, final.checks);
+        const [assessment] = await ctx.dispatch([task], { final: true });
+        final.report = parseFinal(assessment.reply);
+        final.status = 'complete';
+      }
     } catch (error) {
       final.status = 'incomplete';
       final.reason = error.message;
