@@ -476,6 +476,26 @@ test('arm A validates and repairs a new required finding from its resumed review
   assert.deepEqual(calls.filter(item => item.kind === 'closure').map(item => item.resume), ['stub-1', 'stub-1']);
 });
 
+test('a clean verdict is judged by the latest check pass, not by a pass that a later repair superseded', async t => {
+  const later = { ...finding, id: 'another-finding' };
+  const laterValidation = { ...validation, id: later.id };
+  const repair = (id, source) => step('repair-a', task => {
+    put(task.cwd, SOURCE, source);
+    return { actions: [{ id, detail: 'Changed the exported value.' }], userChoices: [] };
+  }, 'claude');
+  const first = '1:codex:wrong-value';
+  const second = '1:codex:reassessment-1:another-finding';
+  const closure = (id, items) => step('closure', aReport(items, [{ id, closed: true, evidence: 'Checked the change.' }]), 'codex');
+  let passes = 0;
+  const { summary } = await run(t, 'A', [
+    aLead(finding), step('skeptic', aReport([validation]), 'claude'), repair(first, REPAIRED),
+    closure(first, [later]), step('skeptic', aReport([laterValidation]), 'claude'), repair(second, OLD),
+    closure(second, []), aLead(),
+  ], { checkRunner: async () => (passes++ === 1 ? { code: 1, stdout: 'type error', stderr: '', error: null } : { code: 0, stdout: '', stderr: '', error: null }) });
+  assert.deepEqual(summary.rounds[0].checks.map(item => item.code), [1, 0]);
+  assert.equal(summary.status, 'clean', summary.reason);
+});
+
 const probe = { ...check, id: 'check-value', purpose: 'Verify the deciding behavior.', paths: [SOURCE] };
 const probeA = task => ({ ...aReport()(task), status: 'incomplete', probes: [probe] });
 const pairProbe = { executable: check.executable, args: check.args, cwd: '.', purpose: probe.purpose, inputs: [SOURCE] };

@@ -643,9 +643,13 @@ async function benchmark(definition, arm, destination, input, dependencies = {})
   ctx.dispatch = makeLedger(summary, output, options, dependencies.host ?? nativeHost);
   ctx.verify = async round => {
     const checks = round ? round.checks : summary.baselineChecks;
+    // A round can run its checks more than once; each pass is judged on its own, so an earlier pass that a later repair
+    // superseded neither skips a dependent check nor fails the clean verdict nor reaches the reviewers.
+    const passStart = checks.length;
+    const currentPass = () => checks.slice(passStart);
     for (const check of definition.checks) {
       const startedAt = now();
-      if (check.dependsOnPrevious && checks.some(previous => previous.code !== 0 || previous.error)) {
+      if (check.dependsOnPrevious && currentPass().some(previous => previous.code !== 0 || previous.error)) {
         checks.push({ ...check, startedAt, endedAt: now(), code: null, error: 'Prior check failed', skipped: true });
         continue;
       }
@@ -656,8 +660,8 @@ async function benchmark(definition, arm, destination, input, dependencies = {})
       writeJson(summaryFile, summary);
       if (result.descendantsReclaimed === false) throw new RunStop('incomplete', `Check process tree termination is unverified: ${result.error ?? 'no cleanup evidence'}`);
     }
-    ctx.latestChecks = checks;
-    refreshContext(workspace, project, definition, reviewerCheckEvidence(checks, [[project, '<project>'], [output, '<run>']]));
+    ctx.latestChecks = currentPass();
+    refreshContext(workspace, project, definition, reviewerCheckEvidence(ctx.latestChecks, [[project, '<project>'], [output, '<run>']]));
   };
   let status = 'not-converged';
   try {
