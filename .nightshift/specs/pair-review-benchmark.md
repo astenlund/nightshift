@@ -1,6 +1,6 @@
 # Pair review benchmark
 
-Status: run and adjudicated on 2026-12-03; the results section holds the outcome. Draft parameters, agreed with the user in chat on 2026-12-02, including the user's answers that day to the decisions the first draft left open. A plain review by Sol on 2026-12-02 raised six findings; the user had the fixes applied the same day, and the revised text has not been reviewed again. The user set the aggregate budget on 2026-12-03, as the section on budget and pacing says. It is the start of the second version of the suite that [the seeded-defect suite spec](seeded-defect-suite.md) anticipates, and it serves the decision that [Nightshift-hosted pair review](../features/pair-review.md) leaves to evidence: whether pair review should replace the single-lead loop.
+Status: run and adjudicated on 2026-12-03, with a supplementary repetition adjudicated on 2026-12-04; the results section holds the outcome. Draft parameters, agreed with the user in chat on 2026-12-02, including the user's answers that day to the decisions the first draft left open. A plain review by Sol on 2026-12-02 raised six findings; the user had the fixes applied the same day, and the revised text has not been reviewed again. The user set the aggregate budget on 2026-12-03, as the section on budget and pacing says. It is the start of the second version of the suite that [the seeded-defect suite spec](seeded-defect-suite.md) anticipates, and it serves the decision that [Nightshift-hosted pair review](../features/pair-review.md) leaves to evidence: whether pair review should replace the single-lead loop.
 
 ## Question and hypotheses
 
@@ -173,6 +173,24 @@ Both arms missed the second known defect of `footprint-analyzer-hardening`, an u
 **Against the criteria.** With the pilot, arm B wins none of the six cases. It also fails the quality gate: over the five cases it let one more known defect escape and introduced two more regressions than arm A, and in the pilot both arms let five escape while arm B introduced four regressions to arm A's three. Under the criteria, arm B therefore loses. The token prediction holds: arm B spent 1.31 times arm A's tokens here and 1.09 times in the pilot. Five of the six cases come from one project, so the result speaks most for that project's kind of code.
 
 **Defects found by running the cases.** The harness gained these fixes during the runs, each with a test that failed first: edits written with LF line endings now apply to files that use CRLF; a pair proposal's explanatory no-change note that names no finding no longer fails the run; a round's checks are judged by their latest pass, not by a pass that a later repair superseded; a case can give every reviewer acknowledgements; and a run can skip its in-run final review. Two cases received acknowledgements for evidence that their requirements name and the replay cannot hold. One case had to run from a shorter folder, because its tests failed with the project at a path of 112 characters and passed at 91. Runs that these defects ended, and one Claude skeptic that exhausted its structured-output retries, were rerun.
+
+### Supplementary repetition with a 30M cap
+
+On 2026-12-03 and 2026-12-04, the three cases in which a run had hit the cap ran once more, both arms, with a 30M-token cap per arm and run and the same final assessment recipe. The user adjudicated the result on 2026-12-04. The cells use the same form as the main table.
+
+| Case | Arm A | Arm B |
+| --- | --- | --- |
+| `helper-cwd-length` | clean, 3, 19.6M, 54 | clean, 4, 28.3M, 62 |
+| `concurrent-scratch-cleanup` | clean, 1, 2.5M, 24 | clean, 4, 14.4M, 51 |
+| `repair-trace-survives-revalidation` | clean, 1, 4.8M, 6 | capped, 2, 25.8M, 44 |
+
+Arm A spent 26.9M tokens and 84 minutes, and arm B 68.5M tokens, 2.54 times as many, and 157 minutes. Arm A converged in every case and in fewer rounds than arm B, so the raised cap gives arm B no win. Arm B converged in two of the three cases and hit the raised cap again in `repair-trace-survives-revalidation`.
+
+Arm A fixed the known defect of `helper-cwd-length` and let the known defects of the other two cases escape; its two one-round runs left those cases essentially as their first reviewed state. Arm B fixed the known defects of `helper-cwd-length` and `repair-trace-survives-revalidation`, let the one of `concurrent-scratch-cleanup` escape, and also repaired more of the minor defects present in the first reviewed state. Neither arm introduced a regression rated important. The user rated three regressions minor: arm A's run and arm B's run of `helper-cwd-length` both left the backend checking the canonical spelling of the companion root only after the helper service has started, and arm B's run also made the boundary probe fail on a host where a launch at 259 characters succeeds and repeated the probe's reading of any broker exit 125 as a refusal, which arm B's two earlier runs had also introduced.
+
+With the cap out of the way, arm B's extra tokens bought it one more fixed known defect and more cleanup, at about two and a half times arm A's tokens and more rounds in every case. The supplement does not change the result above. It suggests that arm B's quality depends more on its budget than arm A's does.
+
+In the supplement, the Claude skeptic of arm A in `repair-trace-survives-revalidation` exhausted its structured-output retries, and the run was rerun from scratch; the skeptic that failed in the main runs served the same case and arm. That case's project is this repository; the cause of either failure is not established.
 
 ## Later confirmation
 
