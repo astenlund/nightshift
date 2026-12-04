@@ -1,0 +1,38 @@
+# Give Vibe reviewers read-only search
+
+## Outcome and authority
+
+A Vibe reviewer can search the dispatch's private copy with `grep` and `find`, so it can check that no file says something, or sweep for every statement of a changed fact, without reading every file in scope. This amends the commitment "Tools: `read_file` only" of [the Vibe reviewer host](vibe-reviewer-host.md) and the agent file's `enabled_tools` there. The user decided on 2026-12-04 to open Vibe's `bash` tool for search, with `grep` and `find` only, and to leave `rg` for later. This replaces the plan of the quick win "Give Vibe reviewers read-only search", which proposed Vibe's standalone `grep` tool with every shell tool kept closed.
+
+## Cause, as probed on 2026-12-04
+
+The probes ran installed Vibe 3.1.5 in a throwaway home that held the launcher's own `config.toml`, agent file and empty trust file, with the launcher's allowlisted environment and an untrusted working directory. Two of them were short GLM 5.3 sessions at low effort. The others called Vibe's own permission resolver (`Bash.resolve_permission` in `vibe/core/tools/builtins/bash.py`) directly from Vibe's Python environment, without a model. The probes established these facts:
+
+- Vibe's unified harness does not offer the standalone `grep` tool to the model. With `read_file` and `grep` enabled, the model found only `bash`, `edit`, `read_file` and `write_file` under the `file_system` connector. Vibe's `grep` name labels a grep command that runs through `bash`, and with `bash` closed every such call was denied. The reviewers in the inbox report of 2026-12-03 about a Vibe docs reviewer's timeout met the same denial and paged the tree with `read_file` instead.
+- On Windows, Vibe runs `bash` through Git Bash when it finds one, and then applies its POSIX command checker. A command that the checker clears runs without approval. Every other command asks for approval, and headless Vibe denies every request for approval with "Tool execution denied by approval callback".
+- With `bash` enabled and its settings at Vibe's defaults, the checker asks before a recursive `grep`, because it cannot rule out that the search reads a file that matches its sensitive-file patterns, such as `.env`. A `grep` of one named file, `find -name`, `cat` and `ls` run without approval.
+- With `[tools.bash] sensitive_file_patterns = []`, the checker also clears `grep -r`, `grep -rn --include`, and a `grep` piped into `head`. It still asks before, and headless Vibe therefore denies, each of these: a redirection, a second command joined by `;` or `&&` that writes, command substitution, `xargs`, `tee`, `sort -o`, `find -exec`, `find -delete`, `find -fprint`, `find -fprintf`, `find -fls`, `git diff --output`, and any path outside the working directory, including a `grep -f` pattern file. In the end-to-end GLM session, `grep -rn` and `find -name` returned their matches. Vibe refused a chained write, a `grep -l | xargs rm` pipe and a read outside the working directory, and the working directory was unchanged.
+- A `[tools.bash] allowlist` extends Vibe's default allowlist rather than replacing it. The launcher therefore cannot narrow `bash` to `grep` and `find`, and Vibe's other read-only commands, such as `cat`, `head`, `ls`, `wc` and `git log`, stay open with them.
+- Vibe checks the paths of a command for the working directory only when the command is in its own read-only list. `rg` is not in that list, so an allowlisted `rg` runs without approval on any path, and `rg --pre <command>` runs a program. That is why `rg` stays closed.
+- With the change, the launcher's effective-configuration check differs from today's expectation in exactly two keys, `enabled_tools` and `tools`, and Vibe records the bash table as `{"sensitive_file_patterns": []}`.
+
+## Commitments
+
+1. **Tools.** The launcher enables `read_file` and `bash`, through `--enabled-tools` and the agent file's `enabled_tools`, on every Vibe attempt, the pre-launch check included. The launcher's `config.toml` sets `[tools.bash] sensitive_file_patterns = []` and nothing else under `tools`. The expected configuration records that table beside Vibe's built-in `write_file` and `edit` entries, so the comparison before and after each attempt refuses any other value.
+2. **The guard.** Vibe's own command checker, with headless Vibe's denial of every approval request, is what keeps `bash` read-only and inside the private copy. The dispatch's check that the copy is unchanged, the private copy itself and the runtime's Windows job stay behind it. Clearing the sensitive-file patterns lets `bash` read a sensitive file that is in the copy, which `read_file` still refuses. The copy holds only tracked files and untracked files that Git does not ignore, as Claude's `Read` and Codex's sandbox already see it, so an ignored credential file never reaches the reviewer.
+3. **Accepted risk.** A later Vibe version can loosen the command checker, or change which commands it clears, without changing any configuration key. That falls under the existing accepted risk that later versions run unprobed. The maintainer's recourse is the same: rerun these probes on a newer version, and raise the floor or close `bash` in a release when the checker clears a command that writes or leaves the copy.
+4. **Prompt.** The Vibe lead's prompt states that its `bash` tool runs read-only search commands, such as `grep -rn` and `find -name`, inside its working directory, and that Vibe refuses any other command, any write and any path outside that directory. It keeps the rule that a sandbox run is not execution evidence. A shell search is not execution evidence either, since it runs no project code.
+5. **Records that state the old contract.** Every current statement that a Vibe reviewer has only `read_file` is updated in the same release, among them the runtime reference, the Vibe reviewer host spec and the seeded-defect suite spec. Historical records, such as acceptance and evaluation reports and earlier release notes, keep what they recorded. The quick win retires with the release.
+
+## Boundaries
+
+- `rg`, a hook that would guard it, and any other command that Vibe's checker does not cover stay out of scope. The user may add `rg` later, behind a hook that enforces the copy boundary for it.
+- Admission, the models table, roles, resume, receipt import and the report rules do not change. A resumed attempt gets the same tools and table as a fresh one.
+- Only a host with Git Bash, which the verified Windows target has, was probed. Where Vibe finds no Git Bash, it falls back to `cmd.exe`, and how its checker treats a search there is unchecked.
+
+## Acceptance evidence
+
+- Deterministic tests: the agent file and `--enabled-tools` naming `read_file` and `bash` on fresh, resumed and pre-launch runs; the home's `config.toml` holding the bash table; the comparison passing an export with that table and refusing one without it or with another `tools.bash` value; and the Vibe lead prompt carrying the search sentence. Each new refusal test asserts its specific code and keys, and fails against the code without the change.
+- Installed-host evidence: one GLM lead dispatch, or an equivalent launch through the runtime's launcher on installed Vibe 3.1.5, whose session shows a recursive `grep` that ran, and whose post-run check passes. If no such run happens, the release notes mark the live path unverified.
+- The seeded-defect suite's launcher shares the changed module, so its review machinery hash moves; the release notes say so.
+- The release gate passes with one version increase over 3.3.48, with notes in CHANGELOG.md and a regenerated manifest.
