@@ -11,6 +11,7 @@ const { RunStore } = require('../internal/runtime/store');
 const { hash } = require('../internal/runtime/evidence');
 const { readReceipt, validateRequest } = require('../internal/runtime/review');
 const { runVibe } = require('../internal/runtime/hosts');
+const processes = require('../internal/releases/processes');
 const { ownTokens } = require('../tools/fortnight');
 const { closureRoute } = require('../internal/runtime/continuation');
 const { OPERATION_EXIT_MARGIN_MS, requireDispatchFits } = require('../internal/runtime/limits');
@@ -1047,11 +1048,21 @@ test('the pre-launch check admits a conforming Vibe candidate through the record
   checkControl(f.root);
   await f.check();
   const calls = [];
+  // The check removes its isolation when it ends, so its arguments and agent file are recorded while the isolation still exists.
+  const launches = [];
+  const runContained = (file, args, options) => {
+    launches.push({ args, agent: fs.readFileSync(path.join(options.env.VIBE_HOME, 'agents', 'nightshift-reviewer.toml'), 'utf8') });
+
+    return processes.runContained(file, args, options);
+  };
 
   // Act
-  const lead = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', candidates: [GLM] } }, { ...REAL_CHECK, runAgent: options => agent(options, { calls }) });
+  const lead = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', candidates: [GLM] } }, { ...REAL_CHECK, runContained, runAgent: options => agent(options, { calls }) });
 
   // Assert
+  assert.equal(launches.length, 1);
+  assert.deepEqual(launches[0].args.filter((arg, index) => launches[0].args[index - 1] === '--enabled-tools'), ['read_file', 'bash']);
+  assert.ok(launches[0].agent.split('\n').includes('enabled_tools = ["read_file", "bash"]'));
   const checks = checkWorkers(f);
   assert.equal(lead.receipt.host, 'vibe');
   assert.equal(lead.receipt.ineligible, undefined);
