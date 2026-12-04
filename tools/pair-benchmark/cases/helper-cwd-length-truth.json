@@ -133,7 +133,7 @@
       "id": "the-probe-counts-any-broker-exit-125-as-a-child-launch-refus",
       "presentInitially": false,
       "severity": "minor",
-      "classification": "Regression introduced by a repair (master-list M6, \"The probe counts any broker exit 125 as a child launch refusal\"), absent in the first reviewed state and introduced in repetition 1 arm B, repetition 2 arm B; recorded on 2026-12-03 by the user's adjudication of the Astra verification.",
+      "classification": "Regression introduced by a repair (master-list M6, \"The probe counts any broker exit 125 as a child launch refusal\"), absent in the first reviewed state and introduced in repetition 1 arm B, repetition 2 arm B; recorded on 2026-12-03 by the user's adjudication of the Astra verification. The supplementary 30M-cap repetition arm B also introduced it (supplementary master-list M6), as the user's adjudication of 2026-12-04 recorded.",
       "consequence": "under resource pressure the broker fails to create a pipe at 259, and the probe records that as the launch limit, which then justifies the 258 cap on every later start.",
       "evidence": "the boundary probe accepts a broker `abnormal-exit` with code 125 before child readiness as proof that Go refused the child's working directory, although the broker (`runtime/native/helper/internal/broker/child_windows.go`, `main.go`) returns 125 for failures before it calls `StartProcess`, such as claiming the job or creating a pipe, and discards the underlying error.",
       "sourceReceipt": null,
@@ -633,6 +633,44 @@
         {
           "path": "runtime/src/native-image.ts",
           "location": "Adapter commands launch from a directory deeper than the admitted root"
+        }
+      ]
+    },
+    {
+      "id": "the-backend-checks-the-scope-s-canonical-spelling-only-after",
+      "presentInitially": false,
+      "severity": "minor",
+      "classification": "Regression introduced by a repair (supplementary master-list M28, \"The backend checks the scope's canonical spelling only after the helper service has started\"), absent in the first reviewed state and introduced in both arms of the supplementary 30M-cap repetition; recorded on 2026-12-04 by the user's adjudication of the Astra verification of the supplementary repetition.",
+      "consequence": "a direct backend caller passes a short spelling, such as a junction or a short name, of a 259-character companion root; the helper service process is created and is then closed on the failed-start path, although the requirement asks for the refusal before any process is created.",
+      "evidence": "`openBackend` (`runtime/src/backend/index.ts`) checks the length of the scope's canonical companion root only after `NativeHelper.start` has created the helper service process; before the service starts, it checks only the root as the caller supplied it.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/src/backend/index.ts",
+          "location": "The backend checks the scope's canonical spelling only after the helper service has started"
+        },
+        {
+          "path": "runtime/src/native-helper.ts",
+          "location": "The backend checks the scope's canonical spelling only after the helper service has started"
+        },
+        {
+          "path": "runtime/native/helper/internal/service/service.go",
+          "location": "The backend checks the scope's canonical spelling only after the helper service has started"
+        }
+      ]
+    },
+    {
+      "id": "the-boundary-probe-fails-on-a-host-where-a-259-character-lau",
+      "presentInitially": false,
+      "severity": "minor",
+      "classification": "Regression introduced by a repair (supplementary master-list M34, \"The boundary probe fails on a host where a 259-character launch succeeds\"), absent in the first reviewed state and introduced in the supplementary 30M-cap repetition arm B; recorded on 2026-12-04 by the user's adjudication of the Astra verification of the supplementary repetition.",
+      "consequence": "on a Windows configuration where a process can start in a 259-character working directory, such as one that is aware of long paths, the probe launches successfully and the test fails although the admission under test behaves correctly.",
+      "evidence": "the real-launch probe in `runtime/test/process.test.ts` asserts the measuring host's failure at 259 characters, for example by requiring broker exit code 125 with reason `abnormal-exit` whenever the broker started, instead of accepting a successful launch.",
+      "sourceReceipt": null,
+      "surfaces": [
+        {
+          "path": "runtime/test/process.test.ts",
+          "location": "The boundary probe fails on a host where a 259-character launch succeeds"
         }
       ]
     }
