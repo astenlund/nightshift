@@ -267,6 +267,32 @@ test('the launcher runs Mistral Large 4 at off for low and high otherwise, while
   assert.deepEqual([refusal('code'), refusal('skeptic')], ['review-strength', 'review-strength']);
 });
 
+test('the launcher runs DeepSeek V4.1 Flash at none for low and high otherwise, while no gate admits it in either role', async t => {
+  // Arrange
+  const model = 'deepseek-4-1';
+  const refusal = kind => {
+    try {
+      validateRequest({ kind, requirements: 'r', rules: 'r', findings: kind === 'skeptic' ? [] : undefined, candidates: [{ host: 'vibe', model, effort: 'high' }] });
+      return null;
+    } catch (error) {
+      return error.code;
+    }
+  };
+
+  // Act
+  const mapped = ['low', 'medium', 'high', 'xhigh', undefined].map(effort => vibe.effortLevel(model, effort));
+  const high = await launch(t, { model, effort: 'xhigh' });
+  const low = await launch(t, { model, effort: 'low' });
+
+  // Assert
+  assert.deepEqual(mapped, ['none', 'high', 'high', 'high', 'high']);
+  assert.deepEqual([high.result.status, high.result.model, high.result.effort, low.result.effort], ['complete', model, 'high', 'none']);
+  for (const line of ['active_model = "deepseek-4-1"', '[models."deepseek-4-1"]', 'name = "deepseek-v4-1-flash-1017"', 'thinking = "high"', 'thinking_levels = ["none", "low", "high", "max"]', 'supports_images = false']) assert.ok(high.invocation.agent.split('\n').includes(line), line);
+  assert.ok(low.invocation.agent.includes('thinking = "none"'));
+  assert.equal(vibe.newestGlm(), 'glm-5-3');
+  assert.deepEqual([refusal('code'), refusal('skeptic')], ['review-strength', 'review-strength']);
+});
+
 test('the effective-configuration check refuses changed, missing and entry differences and passes allowlisted preferences', async t => {
   // Arrange
   const changed = (edit) => { const config = cleanConfig(); edit(config); return { config }; };

@@ -40,11 +40,13 @@ const SYSTEM_VARIABLES = Object.freeze(['PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC
 // levels, the offered level a low effort runs at, sampling and the figures Vibe reports cost and compaction by. An entry is added
 // only when it offers high, the level every other effort runs at. The entry turns image support off, since Vibe otherwise takes it
 // from its own table of known models, and Vibe records the entry's other compared fields at their defaults: no top_p, output or
-// context limit and no requirement. Holding an entry does not admit a model; mistral-large-4 is in no
-// admitted family and is run only by the seeded-defect suite's evaluation launcher.
+// context limit and no requirement. Holding an entry does not admit a model; mistral-large-4 and deepseek-4-1 are in no
+// admitted family and are run only by the seeded-defect suite's evaluation launcher. Vibe's model catalog lists no prices for
+// deepseek-4-1, so its entry records 0, which only Vibe's own cost display reads.
 const MODELS = Object.freeze({
   'glm-5-3': Object.freeze({ name: 'zai-glm-5-3', provider: 'mistral', levels: Object.freeze(['low', 'high', 'max']), low: 'low', temperature: 1.0, input_price: 1.4, output_price: 4.4, auto_compact_threshold: 800000 }),
   'mistral-large-4': Object.freeze({ name: 'mistral-large-4', provider: 'mistral', levels: Object.freeze(['off', 'high']), low: 'off', temperature: 1.0, input_price: 1.36, output_price: 4.18, auto_compact_threshold: 800000 }),
+  'deepseek-4-1': Object.freeze({ name: 'deepseek-v4-1-flash-1017', provider: 'mistral', levels: Object.freeze(['none', 'low', 'high', 'max']), low: 'none', temperature: 1.0, input_price: 0, output_price: 0, auto_compact_threshold: 800000 }),
 });
 const MODEL_ENTRY_DEFAULTS = Object.freeze({ top_p: null, max_output_tokens: null, supports_images: false, max_context_length: null, requires: null });
 
@@ -62,7 +64,7 @@ function resolveAlias(host, model) {
 }
 
 // A requested low runs at the entry's level that sends no reasoning, and every other requested effort at high: GLM's high and max
-// are the same on the wire, and Mistral Large 4 offers no other level.
+// are the same on the wire, Mistral Large 4 offers no other level, and DeepSeek's low and max go unused.
 function effortLevel(model, effort) {
   return effort === 'low' ? MODELS[model].low : 'high';
 }
