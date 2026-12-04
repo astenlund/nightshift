@@ -1,17 +1,17 @@
 {
   "schema": 1,
   "name": "nightshift",
-  "version": "3.3.49",
+  "version": "3.3.50",
   "files": [
     {
       "path": ".claude-plugin/plugin.json",
       "bytes": 641,
-      "sha256": "1c4391397aee4407cd1897eec9374bed321192226948aa5fe0eeb68dd154c7bc"
+      "sha256": "1352fe597b9434fee89014a0d13acf51dc936bbbfa6cec7b3d64644d61267a82"
     },
     {
       "path": ".codex-plugin/plugin.json",
       "bytes": 1161,
-      "sha256": "9001c7d4e80b476d77c5dfabd49de0bbecdacb21b0e6e6cdbd0cc592654dd3b8"
+      "sha256": "59e2e8a58f0efc229651557fa497ae0173c0edb6ed90875d06042dca14231592"
     },
     {
       "path": "LICENSE",
@@ -510,8 +510,8 @@
     },
     {
       "path": "internal/runtime/vibe.js",
-      "bytes": 23832,
-      "sha256": "b5fdb8145c3d123e8ff5919f996999b3e660bae35f77ea8dd46c450bcc3def8f"
+      "bytes": 24334,
+      "sha256": "ddf31b2a05e21907e887553577c034c73722fdcd24737874c3a76e863098993c"
     },
     {
       "path": "internal/runtime/wait.js",
