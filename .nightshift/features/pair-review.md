@@ -64,6 +64,8 @@ On 2026-11-29 the controller proposed recording the rationale, and the user agre
 
 The user then refined the second and third points and clarified the fourth: "2 and 3 might be more about nuance as a result of continuity that's not anchored to a single agent." and "when i said fast convergence, i meant in terms of wall-clock time, not number of turns. this workflow seems to have quicker turnarounds than the regular review loops do." The controller's reading, which the user's question invited: the single-lead loop either keeps continuity anchored in one agent, as in a resumed reviewer that sees the change through its own finding, or loses continuity when a fixer or a fresh reviewer starts from a finding's text alone, while the pair keeps two contexts alive across the repair that correct each other. Nobody has measured any of these points.
 
+On 2026-12-04 the user added a further reason: because the pair works out the fixes, the hosted mode takes the controller out of the repair loop, which keeps review detail out of the controller's context. This serves the user's overall aim of keeping the controller free for executive decisions. [The pair review benchmark](../specs/pair-review-benchmark.md) bears on it only through token counts, which stand in for how much the controller reads: over its 16 counted runs per arm, the controller of arm A, the single-lead loop, used 22.1M tokens, 1.38M per run and 15 percent of the arm's tokens, while the controller of arm B, the pair recipe, used 12.3M, 0.77M per run and 6 percent.
+
 ## Carried from earlier entries
 
 From [Dual strong review for critical work](dual-strong-review.md), the answers that still apply, which the user settled on 2026-10-03 and 2026-10-04:
