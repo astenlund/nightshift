@@ -32,7 +32,7 @@ The probes ran installed Vibe 3.1.5. The probes that launched Vibe ran in a thro
 
 ## Acceptance evidence
 
-- Deterministic tests: the agent file and `--enabled-tools` naming `read_file` and `bash` on fresh, resumed and pre-launch runs; the home's `config.toml` holding the bash table; the comparison passing an export with that table and refusing one without it or with another `tools.bash` value; and the Vibe lead prompt carrying the search sentence. Each new refusal test asserts its specific code and keys, and fails against the code without the change.
+- Deterministic tests: the agent file and `--enabled-tools` naming `read_file` and `bash` on fresh, resumed and pre-launch runs; the home's `config.toml` holding the bash table; the comparison passing an export with that table and refusing one without it or with another `tools.bash` value; and the Vibe lead prompt carrying the search sentence. The new comparison cases assert that `tools` is the only differing key, and the existing tests of the pre-launch check and of the check after an attempt assert the refusal codes. The comparison test fails against the code without the change.
 - Installed-host evidence: one GLM lead dispatch, or an equivalent launch through the runtime's launcher on installed Vibe 3.1.5, whose session shows a recursive `grep` that ran, and whose post-run check passes. If no such run happens, the release notes mark the live path unverified.
 - The seeded-defect suite's launcher shares the changed module, so its review machinery hash moves; the release notes say so.
 - The release gate passes with one version increase over 3.3.48, with notes in CHANGELOG.md and a regenerated manifest.
