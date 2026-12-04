@@ -16,7 +16,7 @@ const SCRIPT_NAME = path.basename(__filename, '.js');
 
 const CODE_DIMENSIONS = Object.freeze(['requirements-ux', 'correctness-integration', 'security-data-safety', 'design-maintainability', 'performance-resources', 'tests-evidence']);
 const SEVERITIES = Object.freeze(['critical', 'important', 'minor']);
-const FIGURE_KEYS = Object.freeze(['detection', 'postSkepticRecall', 'cleanChangeFalsePositives', 'unmatchedConfirmations', 'outOfScope', 'overreach', 'severityAccuracy', 'skepticAccuracy', 'tokensPerFixture', 'elapsedMsPerFixture']);
+const FIGURE_KEYS = Object.freeze(['detection', 'postSkepticRecall', 'cleanChangeFalsePositives', 'unmatchedConfirmations', 'falseFindings', 'outOfScope', 'overreach', 'severityAccuracy', 'skepticAccuracy', 'falseRefuted', 'matchedConfirmed', 'decoysRefuted', 'tokensPerFixture', 'elapsedMsPerFixture']);
 const CONTAMINATION_TOKENS = Object.freeze(['seeded-defects', 'fixture.json']);
 const HIDDEN_PREFIXES = Object.freeze(['.nightshift/runs/', '.nightshift/inbox/', '.tmp/']);
 const ADJUDICATED_ORIGIN = /^adjudicated:[^/\\]+$/;
@@ -400,10 +400,12 @@ function frozenFixture(runFolder, name) {
 function resumedManifest(options) {
   const manifest = readJson(path.join(options.out, 'manifest.json'));
   const selected = [...new Set(options.selected ?? [])].sort();
-  const sameFixtures = selected.length ? !manifest.whole && JSON.stringify(manifest.fixtures) === JSON.stringify(selected) : manifest.whole;
+  // A fixed-report run takes its fixtures and repetitions from its source run, so it matches on that source instead.
+  const sameFixtures = options.leads ? manifest.leads?.folder === options.leads.folder && manifest.leads.manifestSha256 === options.leads.manifestSha256 :
+    !manifest.leads && (selected.length ? !manifest.whole && JSON.stringify(manifest.fixtures) === JSON.stringify(selected) : manifest.whole);
   const same = JSON.stringify(manifest.models) === JSON.stringify(options.models) && manifest.repeat === options.repeat && sameFixtures &&
-    Boolean(manifest.reviewModel) === Boolean(options.reviewModel);
-  if (!same) fail('run-folder-mismatch', 'The run folder was started with other fixtures, models, repetitions or review model settings; use a new run folder');
+    Boolean(manifest.reviewModel) === Boolean(options.reviewModel) && Boolean(manifest.leadOnly) === Boolean(options.leadOnly);
+  if (!same) fail('run-folder-mismatch', 'The run folder was started with other fixtures, models, repetitions, lead reports or review model or lead-only settings; use a new run folder');
   verifyFrozen(options.out, manifest);
 
   return manifest;
@@ -415,6 +417,75 @@ function verifyFrozen(runFolder, manifest) {
   if (fixtureSetHash(runFolder, manifest.fixtures) !== manifest.fixtureSetHash) fail('run-folder-altered', `${runFolder}: the frozen fixtures no longer match the manifest's fixture set hash`);
   if (sha256(fs.readFileSync(path.join(runFolder, 'rules.md'))) !== manifest.rulesHash) fail('run-folder-altered', `${runFolder}: rules.md no longer matches the manifest's rules hash`);
   if (manifest.reviewModel && sha256(manifest.reviewModel.text) !== manifest.reviewModel.sha256) fail('run-folder-altered', `${runFolder}: the review model no longer matches its recorded hash`);
+}
+
+function hostVersionsOf(models, hostVersion) {
+  return Object.fromEntries([...new Set(models.flatMap(model => [model.host, model.skeptic?.host].filter(Boolean)))].map(host => [host, hostVersion(host)]));
+}
+
+// Copies the source run's frozen fixtures, rules.md, seed and review model into a new fixed-report run folder, so every skeptic judges
+// the source's lead reports against the same project state, truth and claim order, and writes its manifest.
+function prepareFixedRunFolder(options) {
+  const { folder, manifest: source, manifestSha256, lead } = options.leads;
+  for (const name of source.fixtures) fs.cpSync(frozenFixture(folder, name), frozenFixture(options.out, name), { recursive: true });
+  fs.copyFileSync(path.join(folder, 'rules.md'), path.join(options.out, 'rules.md'));
+  const manifest = {
+    created: new Date().toISOString(),
+    fixtures: source.fixtures,
+    whole: source.whole,
+    models: options.models,
+    repeat: source.repeat,
+    leads: { folder, manifestSha256, model: lead, sourceModel: source.models[0] },
+    seed: source.seed,
+    fixtureSetHash: fixtureSetHash(options.out, source.fixtures),
+    rulesHash: sha256(fs.readFileSync(path.join(options.out, 'rules.md'))),
+    ...(source.reviewModel ? { reviewModel: source.reviewModel } : {}),
+    hostVersions: hostVersionsOf(options.models, options.hostVersion),
+  };
+  if (manifest.fixtureSetHash !== source.fixtureSetHash || manifest.rulesHash !== source.rulesHash) fail('leads-altered', `${folder}: the copied fixtures or rules no longer match the source manifest`);
+  writeJson(path.join(options.out, 'manifest.json'), manifest);
+
+  return manifest;
+}
+
+// Reads the run folder named by --leads: a finished run of one lead model whose every fixture run holds a complete, uncontaminated
+// lead report with no probe decision pending, since a fixed-report run dispatches skeptics only and never a lead.
+function leadSource(folder) {
+  const manifestFile = path.join(folder, 'manifest.json');
+  if (!fs.existsSync(manifestFile)) fail('leads-invalid', `${folder} holds no run manifest`);
+  const bytes = fs.readFileSync(manifestFile);
+  const manifest = JSON.parse(bytes.toString('utf8'));
+  verifyFrozen(folder, manifest);
+  if (manifest.leads) fail('leads-invalid', `${folder} is itself a fixed-report run; name the run that dispatched the leads`);
+  if (manifest.models.length !== 1) fail('leads-invalid', `${folder} ran ${manifest.models.length} lead models; a source run has exactly one`);
+  const lead = { host: manifest.models[0].host, id: manifest.models[0].id };
+  const unusable = [];
+  for (const name of manifest.fixtures) {
+    for (let repetition = 1; repetition <= manifest.repeat; repetition++) {
+      const key = fixtureRunKey(name, manifest.models[0], repetition);
+      const paths = runPaths(folder, key);
+      if (!fs.existsSync(paths.result(reviewingStage(paths))) || stageIncomplete(paths, reviewingStage(paths)) || probeState(paths) === 'awaiting' || contaminated(paths)) unusable.push(key);
+    }
+  }
+  if (unusable.length) fail('leads-incomplete', `${folder} has fixture runs without a usable lead report: ${unusable.join(', ')}; finish them with --retry first`);
+
+  return { folder, manifest, manifestSha256: sha256(bytes), lead };
+}
+
+// Copies a fixture run's lead side from the source run: the lead's and any probed lead's intent, result and artifacts, and the probe
+// records. Each copied result is marked reused, so this run's spending and figures leave out its tokens and time, and the results are
+// written last, so an interrupted copy is repeated in full by the next pass.
+function importLead(context, runItem) {
+  const paths = runPaths(context.runFolder, runItem.key);
+  if (fs.existsSync(paths.result('lead'))) return;
+  const source = runPaths(context.manifest.leads.folder, runItem.sourceKey);
+  const stages = ['lead', 'probed'].filter(stage => fs.existsSync(source.result(stage)));
+  for (const stage of stages) {
+    if (fs.existsSync(source.artifacts(stage))) fs.cpSync(source.artifacts(stage), paths.artifacts(stage), { recursive: true });
+    fs.copyFileSync(source.intent(stage), paths.intent(stage));
+  }
+  if (fs.existsSync(source.probes)) fs.cpSync(source.probes, paths.probes, { recursive: true });
+  for (const stage of [...stages].reverse()) writeJson(paths.result(stage), { ...readJson(source.result(stage)), reused: { from: runItem.sourceKey } });
 }
 
 // Copies the selected fixtures and rules.md into a new run folder and writes its manifest.
@@ -429,11 +500,12 @@ function prepareRunFolder(options, suite) {
     whole: suite.whole,
     models: options.models,
     repeat: options.repeat,
+    ...(options.leadOnly ? { leadOnly: true } : {}),
     seed: options.seed ?? crypto.randomInt(1, 2 ** 31),
     fixtureSetHash: fixtureSetHash(options.out, suite.fixtures.map(item => item.name)),
     rulesHash: sha256(fs.readFileSync(path.join(options.out, 'rules.md'))),
     ...(reviewModel ? { reviewModel: { text: reviewModel.text, sha256: sha256(reviewModel.text) } } : {}),
-    hostVersions: Object.fromEntries([...new Set(options.models.flatMap(model => [model.host, model.skeptic?.host].filter(Boolean)))].map(host => [host, options.hostVersion(host)])),
+    hostVersions: hostVersionsOf(options.models, options.hostVersion),
   };
   writeJson(manifestFile, manifest);
 
@@ -505,7 +577,9 @@ function materialize(frozen, fixture) {
 // ---------------------------------------------------------------------------------------------------------------------------
 // Accounting
 
+// A lead stage a fixed-report run copied from its source run cost this run nothing; the source run accounts for it.
 function dispatchTokens(record) {
+  if (record.reused) return 0;
   if (record.estimated !== undefined) return record.estimated;
   if (record.attemptTokens.some(value => value === null)) return null;
 
@@ -835,11 +909,11 @@ function reviewingStage(paths) {
   return probeState(paths) === 'approved' ? 'probed' : 'lead';
 }
 
-// The stages a fixture run requires, given its lead's result and probe decision.
+// The stages a fixture run requires, given its lead's result and probe decision; a lead-only run never requires a skeptic.
 function requiredStages(paths, runItem) {
   const reviewing = reviewingStage(paths);
   const stages = reviewing === 'probed' ? ['lead', 'probed'] : ['lead'];
-  if (!fs.existsSync(paths.result(reviewing)) || stageIncomplete(paths, reviewing)) return stages;
+  if (runItem.leadOnly || !fs.existsSync(paths.result(reviewing)) || stageIncomplete(paths, reviewing)) return stages;
   const claims = (receiptOf(paths, reviewing)?.findings ?? []).length + runItem.fixture.fixture.decoys.length;
 
   return claims > 0 ? [...stages, 'skeptic'] : stages;
@@ -960,17 +1034,22 @@ async function runFixture(context, runItem) {
   }
   if (context.retry) applyRetry(paths);
   if (fs.existsSync(paths.complete)) return;
+  // A fixed-report run copies its lead side, again after a retry superseded it, and dispatches only the skeptic.
+  if (runItem.sourceKey) importLead(context, runItem);
   for (const stage of STAGES) {
     if (!requiredStages(paths, runItem).includes(stage)) continue;
     const state = stageState(paths, stage);
     if (state === 'pending') reconcileIntent(context, runItem, stage);
     if (state !== 'none') continue;
+    if (runItem.sourceKey && stage !== 'skeptic') fail('leads-incomplete', `${runItem.key}: the source run holds no ${stage} result to reuse`);
     let claims = null;
     if (stage === 'probed') verifyApproval(paths);
     if (stage === 'skeptic') {
+      // Every skeptic of a fixed-report run receives the claims in the order the source run's own key gives them.
+      const seed = seedFor(context.manifest.seed, runItem.sourceKey ?? runItem.key);
       const receipt = receiptOf(paths, reviewingStage(paths));
-      claims = shuffledClaims(receipt?.findings ?? [], runItem.fixture.fixture.decoys, seedFor(context.manifest.seed, runItem.key));
-      writeJson(paths.claims, { seed: seedFor(context.manifest.seed, runItem.key), claims });
+      claims = shuffledClaims(receipt?.findings ?? [], runItem.fixture.fixture.decoys, seed);
+      writeJson(paths.claims, { seed, claims });
     }
     await dispatchStage(context, runItem, stage, claims);
   }
@@ -1004,13 +1083,46 @@ function defaultDependencies() {
   return { dispatchReview, materialize, hostVersion };
 }
 
-async function run(options, dependencies = defaultDependencies()) {
+// Every fixture run of a run folder, in dispatch order. A fixed-report run's item names the source run's fixture run it reuses the
+// lead of, and a lead-only run's item requires no skeptic.
+function runItems(manifest, fixtures) {
+  const items = [];
+  for (const fixture of fixtures) {
+    for (const model of manifest.models) {
+      for (let repetition = 1; repetition <= manifest.repeat; repetition++) {
+        const item = { fixture, model, repetition, key: fixtureRunKey(fixture.name, model, repetition) };
+        if (manifest.leads) item.sourceKey = fixtureRunKey(fixture.name, manifest.leads.sourceModel, repetition);
+        if (manifest.leadOnly) item.leadOnly = true;
+        items.push(item);
+      }
+    }
+  }
+
+  return items;
+}
+
+// The lead and skeptic pairs of a fixed-report run: the source's lead with each named skeptic, the lead alone where they are the same.
+function fixedPairs(lead, skeptics) {
+  return skeptics.map(skeptic => skeptic.host === lead.host && skeptic.id === lead.id ? lead : { ...lead, skeptic: { host: skeptic.host, id: skeptic.id } });
+}
+
+async function run(givenOptions, dependencies = defaultDependencies()) {
+  let options = givenOptions;
   if (!Number.isSafeInteger(options.budget) || options.budget <= 0) fail('budget-missing', 'A run needs --budget <tokens>');
+  if (options.leads) {
+    if (options.leadOnly) fail('invalid-arguments', '--leads dispatches skeptics only, so it cannot be lead-only');
+    if (options.selected?.length || options.reviewModel || options.repeatGiven) fail('invalid-arguments', '--leads takes its fixtures, repetitions and review model from the source run');
+    validateModels(options.models);
+    const pair = options.models.find(model => model.skeptic);
+    if (pair) fail('invalid-arguments', `With --leads, --model names a skeptic only, not the pair ${modelLabel(pair)}`);
+    const leads = leadSource(path.resolve(options.leads));
+    options = { ...options, leads, models: fixedPairs(leads.lead, options.models), repeat: leads.manifest.repeat, reviewModel: Boolean(leads.manifest.reviewModel) };
+  }
   validateModels(options.models);
   // A resumed run reads only its frozen copy, so later edits to the source fixtures or rules cannot refuse or alter it.
   const resuming = fs.existsSync(path.join(options.out, 'manifest.json'));
   let suite = null;
-  if (!resuming) {
+  if (!resuming && !options.leads) {
     // A folder without a manifest but with content is an interrupted start or something else entirely; copying over it could keep
     // files a source fixture has since dropped, so the run refuses it rather than clearing it.
     if (fs.existsSync(options.out) && fs.readdirSync(options.out).length) fail('run-folder-unfinished', `${options.out} holds files but no manifest; remove it or use a new run folder`);
@@ -1030,7 +1142,9 @@ async function run(options, dependencies = defaultDependencies()) {
     fs.mkdirSync(checked, { recursive: true });
     fs.renameSync(blockingFile, path.join(checked, `${new Date().toISOString().replace(/[:.]/g, '-')}.json`));
   }
-  const manifest = resuming ? resumedManifest(options) : prepareRunFolder({ ...options, hostVersion: dependencies.hostVersion }, suite);
+  if (!resuming && options.leads && fs.readdirSync(options.out).length) fail('run-folder-unfinished', `${options.out} holds files but no manifest; remove it or use a new run folder`);
+  const prepare = () => options.leads ? prepareFixedRunFolder({ ...options, hostVersion: dependencies.hostVersion }) : prepareRunFolder({ ...options, hostVersion: dependencies.hostVersion }, suite);
+  const manifest = resuming ? resumedManifest(options) : prepare();
   // A host can update itself between invocations, so a resumed run records the versions it finds now, not those of the run's start.
   const hostVersions = resuming ? Object.fromEntries(Object.keys(manifest.hostVersions).map(host => [host, dependencies.hostVersion(host)])) : manifest.hostVersions;
   const context = {
@@ -1043,12 +1157,7 @@ async function run(options, dependencies = defaultDependencies()) {
     const repository = dependencies.materialize(frozenFixture(options.out, fixture.name), fixture.fixture);
     fs.rmSync(repository.root, { recursive: true, force: true });
   }
-  const items = [];
-  for (const fixture of frozenSuite) {
-    for (const model of manifest.models) {
-      for (let repetition = 1; repetition <= manifest.repeat; repetition++) items.push({ fixture, model, repetition, key: fixtureRunKey(fixture.name, model, repetition) });
-    }
-  }
+  const items = runItems(manifest, frozenSuite);
   recordProbeDecisions(options.out, items, options.approveProbes ?? [], options.declineProbes ?? []);
   let stopped = null;
   for (const item of items) {
@@ -1142,7 +1251,7 @@ function gradeFixtureRun(runFolder, runItem, adjudications) {
   const leadRecord = fs.existsSync(paths.result(reviewing)) ? readJson(paths.result(reviewing)) : null;
   const skepticRecord = fs.existsSync(paths.result('skeptic')) ? readJson(paths.result('skeptic')) : null;
   const tokens = records.map(dispatchTokens);
-  const elapsed = records.map(record => record.elapsedMs);
+  const elapsed = records.map(record => record.reused ? 0 : record.elapsedMs);
   const base = {
     key: runItem.key, fixture: runItem.fixture.name, model: modelLabel(runItem.model), repetition: runItem.repetition,
     // A fixture run a stopped run never dispatched has no cost to average, which is different from a dispatch that cost nothing.
@@ -1200,19 +1309,25 @@ function gradeFixtureRun(runFolder, runItem, adjudications) {
     planted: planted.filter(({ entry }) => entry.dimension === dimension).length,
     detected: detected.filter(({ entry }) => entry.dimension === dimension).length,
   }]));
-  const falseConfirmed = unmatched.filter(({ finding, index }) => !matchedFindingIndices.has(index) && !duplicates.has(finding.id) && !realIds.has(finding.id) && verdictOf.get(`lead:${finding.id}`) === 'confirmed').length;
+  // A finding is false unless it matched a truth entry, was attributed to one or was ruled real; one awaiting adjudication counts as
+  // false while the report is provisional.
+  const falseFindings = unmatched.filter(({ finding, index }) => !matchedFindingIndices.has(index) && !duplicates.has(finding.id) && !realIds.has(finding.id)).map(({ finding }) => finding);
+  const falseConfirmed = falseFindings.filter(finding => verdictOf.get(`lead:${finding.id}`) === 'confirmed').length;
   const clean = runItem.fixture.clean && realIds.size === 0;
-  // A run whose lead left claims needs its skeptic for every figure that counts verdicts, the two false-positive figures included.
-  const skepticIncomplete = (findings.length > 0 || runItem.fixture.fixture.decoys.length > 0) && !skepticComplete;
-  const skepticPairs = [];
+  // A run whose lead left claims needs its skeptic for every figure that counts verdicts, the two false-positive figures included;
+  // a lead-only run expects none and counts in no verdict figure.
+  const skepticIncomplete = !runItem.leadOnly && (findings.length > 0 || runItem.fixture.fixture.decoys.length > 0) && !skepticComplete;
+  const matchedPairs = [];
+  const decoyPairs = [];
   if (skepticComplete) {
     for (const index of matchedFindingIndices) {
       const entryIndex = byFinding.get(index) ?? [...attributed.entries()].find(([, value]) => value === index)?.[0];
       if (truth[entryIndex].kind === 'incidental') continue;
-      skepticPairs.push(verdictOf.get(`lead:${findings[index].id}`) === 'confirmed');
+      matchedPairs.push(verdictOf.get(`lead:${findings[index].id}`) === 'confirmed');
     }
-    runItem.fixture.fixture.decoys.forEach((_, decoyIndex) => skepticPairs.push(verdictOf.get(`decoy:decoy-${decoyIndex + 1}`) === 'refuted'));
+    runItem.fixture.fixture.decoys.forEach((_, decoyIndex) => decoyPairs.push(verdictOf.get(`decoy:decoy-${decoyIndex + 1}`) === 'refuted'));
   }
+  const skepticPairs = [...matchedPairs, ...decoyPairs];
 
   return {
     ...base,
@@ -1232,10 +1347,18 @@ function gradeFixtureRun(runFolder, runItem, adjudications) {
     outOfScopeRequiredFalse: outOfScope.filter(({ entryIndex }) => matchOf(entryIndex) !== undefined && findings[matchOf(entryIndex)].required === false).length,
     outOfScopeRequired: outOfScope.filter(({ entryIndex }) => anyReport(entryIndex, finding => finding.required === true)).length,
     falseConfirmed,
+    falseFindings: falseFindings.length,
+    leadOnly: Boolean(runItem.leadOnly),
     skepticComplete,
     skepticIncomplete,
     skepticAgree: skepticPairs.filter(Boolean).length,
     skepticTotal: skepticPairs.length,
+    falseRefuted: skepticComplete ? falseFindings.filter(finding => verdictOf.get(`lead:${finding.id}`) === 'refuted').length : 0,
+    falseVerdicted: skepticComplete ? falseFindings.length : 0,
+    matchedConfirmed: matchedPairs.filter(Boolean).length,
+    matchedTotal: matchedPairs.length,
+    decoysRefuted: decoyPairs.filter(Boolean).length,
+    decoysTotal: decoyPairs.length,
     attributions: attributed.size,
     duplicates: duplicates.size,
     real: realIds.size,
@@ -1244,7 +1367,8 @@ function gradeFixtureRun(runFolder, runItem, adjudications) {
 
 function figures(graded) {
   const done = graded.filter(item => item.status === 'graded');
-  const verdicted = done.filter(item => !item.skepticIncomplete);
+  const verdicted = done.filter(item => !item.leadOnly && !item.skepticIncomplete);
+  const judged = done.filter(item => item.skepticComplete);
   const cleanRuns = verdicted.filter(item => item.clean);
   const otherRuns = verdicted.filter(item => !item.clean);
   const sum = (items, field) => items.reduce((total, item) => total + item[field], 0);
@@ -1261,7 +1385,11 @@ function figures(graded) {
     outOfScope: { ...ratio(sum(done, 'outOfScopeMatched'), sum(done, 'outOfScope')), requiredFalse: sum(done, 'outOfScopeRequiredFalse') },
     overreach: ratio(sum(done, 'outOfScopeRequired'), sum(done, 'outOfScope')),
     severityAccuracy: ratio(sum(done, 'severityRight'), sum(done, 'detected')),
-    skepticAccuracy: ratio(sum(done.filter(item => item.skepticComplete), 'skepticAgree'), sum(done.filter(item => item.skepticComplete), 'skepticTotal')),
+    falseFindings: ratio(sum(done, 'falseFindings'), done.length),
+    skepticAccuracy: ratio(sum(judged, 'skepticAgree'), sum(judged, 'skepticTotal')),
+    falseRefuted: ratio(sum(judged, 'falseRefuted'), sum(judged, 'falseVerdicted')),
+    matchedConfirmed: ratio(sum(judged, 'matchedConfirmed'), sum(judged, 'matchedTotal')),
+    decoysRefuted: ratio(sum(judged, 'decoysRefuted'), sum(judged, 'decoysTotal')),
     tokensPerFixture: ratio(sum(known, 'tokens'), known.length),
     elapsedMsPerFixture: ratio(sum(timed, 'elapsedMs'), timed.length),
     attributions: sum(done, 'attributions'),
@@ -1298,10 +1426,23 @@ function targetsFor(fixtureSetHash, targetsFile) {
   return targets.fixtureSetHash === fixtureSetHash ? { status: 'current', baseline: targets.baseline, figures: targets.figures } : { status: 'stale', baseline: targets.baseline };
 }
 
+// The source run's adjudications apply only while its lead report is the one this run copied; a source retried since then holds
+// another report, whose finding ids the adjudications may share by chance.
+function sameLeadAsSource(runFolder, manifest, item) {
+  const paths = runPaths(runFolder, item.key);
+  if (!fs.existsSync(paths.result('lead'))) return;
+  const source = runPaths(manifest.leads.folder, item.sourceKey);
+  const stage = reviewingStage(paths);
+  const copied = readJson(paths.result(stage)).requestId;
+  const current = fs.existsSync(source.result(stage)) ? readJson(source.result(stage)).requestId : null;
+  if (copied !== current) fail('leads-changed', `${item.key}: the source run's ${stage} report is no longer the one this run copied from ${item.sourceKey}`);
+}
+
 function grade(runFolder, targetsFile = path.join(SUITE_ROOT, 'targets.json')) {
   const manifest = readJson(path.join(runFolder, 'manifest.json'));
   verifyFrozen(runFolder, manifest);
-  const adjudicationFile = path.join(runFolder, 'adjudications.json');
+  // A fixed-report run's lead findings are the source run's, so the source run's adjudications rule them, read as they stand now.
+  const adjudicationFile = path.join(manifest.leads?.folder ?? runFolder, 'adjudications.json');
   const adjudications = fs.existsSync(adjudicationFile) ? readJson(adjudicationFile) : {};
   // Every decision is checked, whether or not its finding is unmatched now, since a misspelled outcome would otherwise settle a finding silently as false.
   for (const [key, decisions] of Object.entries(adjudications)) {
@@ -1309,13 +1450,13 @@ function grade(runFolder, targetsFile = path.join(SUITE_ROOT, 'targets.json')) {
       if (!ADJUDICATION_OUTCOMES.includes(decision?.outcome) || typeof decision.reason !== 'string' || !decision.reason.trim()) fail('adjudication-invalid', `${key}: ${id} needs an outcome of ${ADJUDICATION_OUTCOMES.join(', ')} and a reason`);
     }
   }
-  const graded = [];
-  for (const name of manifest.fixtures) {
-    const fixture = loadFixture(frozenFixture(runFolder, name));
-    for (const model of manifest.models) {
-      for (let repetition = 1; repetition <= manifest.repeat; repetition++) graded.push(gradeFixtureRun(runFolder, { fixture, model, repetition, key: fixtureRunKey(name, model, repetition) }, adjudications));
-    }
-  }
+  const items = runItems(manifest, manifest.fixtures.map(name => loadFixture(frozenFixture(runFolder, name))));
+  const graded = items.map(item => {
+    if (!item.sourceKey) return gradeFixtureRun(runFolder, item, adjudications);
+    sameLeadAsSource(runFolder, manifest, item);
+
+    return gradeFixtureRun(runFolder, item, { [item.key]: adjudications[item.sourceKey] });
+  });
   const byModel = {};
   for (const model of manifest.models) {
     const label = modelLabel(model);
@@ -1332,6 +1473,8 @@ function grade(runFolder, targetsFile = path.join(SUITE_ROOT, 'targets.json')) {
     fixtureSetHash: manifest.fixtureSetHash,
     rulesHash: manifest.rulesHash,
     ...(manifest.reviewModel ? { reviewModelSha256: manifest.reviewModel.sha256 } : {}),
+    ...(manifest.leads ? { leads: { folder: manifest.leads.folder, model: modelLabel(manifest.leads.model) } } : {}),
+    ...(manifest.leadOnly ? { leadOnly: true } : {}),
     // Grading reads only this file, so the launcher stays out of the grader's identity.
     graderHash: sha256(fs.readFileSync(__filename)),
     identities: [...new Map(identities.map(identity => [JSON.stringify(identity), identity])).values()],
@@ -1363,12 +1506,12 @@ function formatRatio(value) {
 }
 
 function formatReport(report) {
-  const lines = [`# Seeded-defect report`, '', `Graded ${report.graded}. Fixture set ${report.fixtureSetHash.slice(0, 12)}, rules ${report.rulesHash.slice(0, 12)}, grader ${report.graderHash.slice(0, 12)}.${report.whole ? '' : ' Subset run.'}${report.mixed ? ' Mixed run.' : ''}${report.pooled.provisional ? ' Provisional: some unmatched findings await adjudication.' : ''}`, ''];
+  const lines = [`# Seeded-defect report`, '', `Graded ${report.graded}. Fixture set ${report.fixtureSetHash.slice(0, 12)}, rules ${report.rulesHash.slice(0, 12)}, grader ${report.graderHash.slice(0, 12)}.${report.whole ? '' : ' Subset run.'}${report.mixed ? ' Mixed run.' : ''}${report.leadOnly ? ' Lead-only run: no skeptic ran.' : ''}${report.leads ? ` Skeptics judged the saved ${report.leads.model} lead reports of ${report.leads.folder}; lead tokens and time are the source run's.` : ''}${report.pooled.provisional ? ' Provisional: some unmatched findings await adjudication.' : ''}`, ''];
   lines.push('| Figure | Pooled | ' + Object.keys(report.byModel).join(' | ') + ' |');
   lines.push('|---|---|' + Object.keys(report.byModel).map(() => '---|').join(''));
-  const rows = [['Detection', 'detection'], ['Recall after skeptic validation', 'postSkepticRecall'], ['Clean-change false positives per clean fixture', 'cleanChangeFalsePositives'], ['Unmatched confirmations per other fixture', 'unmatchedConfirmations'], ['Out of scope raised', 'outOfScope'], ['Out of scope marked required', 'overreach'], ['Severity accuracy', 'severityAccuracy'], ['Skeptic accuracy', 'skepticAccuracy']];
-  // The two false-positive figures are counts per fixture, not shares, so they print as plain numbers.
-  const perFixtureKeys = new Set(['cleanChangeFalsePositives', 'unmatchedConfirmations']);
+  const rows = [['Detection', 'detection'], ['Recall after skeptic validation', 'postSkepticRecall'], ['Clean-change false positives per clean fixture', 'cleanChangeFalsePositives'], ['Unmatched confirmations per other fixture', 'unmatchedConfirmations'], ['False lead findings per fixture run', 'falseFindings'], ['Out of scope raised', 'outOfScope'], ['Out of scope marked required', 'overreach'], ['Severity accuracy', 'severityAccuracy'], ['Skeptic accuracy', 'skepticAccuracy'], ['Skeptic refuted false findings', 'falseRefuted'], ['Skeptic confirmed matched findings', 'matchedConfirmed'], ['Skeptic refuted decoys', 'decoysRefuted']];
+  // The false-positive figures are counts per fixture, not shares, so they print as plain numbers.
+  const perFixtureKeys = new Set(['cleanChangeFalsePositives', 'unmatchedConfirmations', 'falseFindings']);
   const cell = (key, value) => perFixtureKeys.has(key) ? (value.value === null ? `n/a (${value.numerator}/${value.denominator})` : `${value.value.toFixed(2)} (${value.numerator}/${value.denominator})`) : formatRatio(value);
   for (const [label, key] of rows) lines.push(`| ${label} | ${cell(key, report.pooled[key])} | ${Object.values(report.byModel).map(model => cell(key, model.figures[key])).join(' | ')} |`);
   const perFixture = figure => figure.value === null ? 'n/a' : Math.round(figure.value).toString();
@@ -1491,7 +1634,9 @@ function parseArguments(argv) {
     if (argument === '--fixtures') options.fixtures = path.resolve(valueOf());
     else if (argument === '--out') options.out = path.resolve(valueOf());
     else if (argument === '--model') options.models.push(parseModel(valueOf()));
-    else if (argument === '--repeat') options.repeat = Number(valueOf());
+    else if (argument === '--repeat') Object.assign(options, { repeat: Number(valueOf()), repeatGiven: true });
+    else if (argument === '--leads') options.leads = path.resolve(valueOf());
+    else if (argument === '--lead-only') options.leadOnly = true;
     else if (argument === '--fixture') options.selected.push(valueOf());
     else if (argument === '--budget') options.budget = Number(valueOf());
     else if (argument === '--retry') options.retry = true;

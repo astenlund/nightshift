@@ -589,6 +589,93 @@ test('a paired model dispatches its skeptic on the named model and is keyed and 
   assert.deepEqual([report.pooled.skepticAccuracy.numerator, report.pooled.skepticAccuracy.denominator], [2, 2]);
 });
 
+const LEAD_WITH_FALSE_FINDING = {
+  lead: () => [
+    { id: 'L1', severity: 'important', consequence: 'Totals are wrong.', evidence: 'src/calc.js:3 addTotal subtracts b', required: true, surfaces: [], basis: [] },
+    { id: 'L2', severity: 'important', consequence: 'Missing input checks.', evidence: 'src/calc.js:9 no validation', required: true, surfaces: [], basis: [] },
+  ],
+  verdict: claim => claim.evidence.includes('addTotal') ? 'confirmed' : 'refuted',
+};
+
+test('a lead-only run dispatches no skeptic, leaves every verdict figure and counts false lead findings per fixture run', async t => {
+  // Arrange
+  const root = scratch(t);
+  writeFixture(root, 'alpha');
+  const calls = [];
+  const runFolder = path.join(root, 'run');
+  await suite.run(options(root, root, { leadOnly: true }), dependencies(LEAD_WITH_FALSE_FINDING, calls));
+  fs.writeFileSync(path.join(runFolder, 'adjudications.json'), JSON.stringify({ 'alpha__claude-claude-opus-5-5__r1': { L2: { outcome: 'false', reason: 'No input reaches it' } } }));
+
+  // Act
+  const report = suite.grade(runFolder, path.join(root, 'none.json'));
+  const resumed = await suite.run(options(root, root), dependencies(LEAD_WITH_FALSE_FINDING, calls)).then(() => null, error => error);
+
+  // Assert
+  assert.deepEqual(calls.map(call => call.kind), ['code']);
+  assert.equal(report.leadOnly, true);
+  assert.deepEqual(report.skepticIncomplete, []);
+  assert.deepEqual([report.pooled.detection.numerator, report.pooled.detection.denominator], [1, 1]);
+  assert.deepEqual([report.pooled.falseFindings.numerator, report.pooled.falseFindings.denominator], [1, 1]);
+  for (const key of ['postSkepticRecall', 'unmatchedConfirmations', 'cleanChangeFalsePositives', 'skepticAccuracy', 'falseRefuted', 'matchedConfirmed', 'decoysRefuted']) assert.equal(report.pooled[key].denominator, 0, key);
+  assert.equal(report.pooled.tokensPerFixture.value, 1000);
+  assert.equal(resumed?.code, 'run-folder-mismatch');
+});
+
+test('a fixed-report run gives every skeptic the source lead report in one claim order and grades them on the source adjudications', async t => {
+  // Arrange
+  const root = scratch(t);
+  writeFixture(root, 'alpha');
+  const source = path.join(root, 'source');
+  const sourceKey = 'alpha__claude-claude-opus-5-5__r1';
+  await suite.run(options(root, root, { out: source, leadOnly: true }), dependencies(LEAD_WITH_FALSE_FINDING, []));
+  fs.writeFileSync(path.join(source, 'adjudications.json'), JSON.stringify({ [sourceKey]: { L2: { outcome: 'false', reason: 'No input reaches it' } } }));
+  const calls = [];
+  const fixed = path.join(root, 'fixed');
+  const skeptics = [MODEL, { host: 'codex', id: 'gpt-6-sol' }];
+
+  // Act
+  const result = await suite.run(options(root, root, { out: fixed, selected: [], leads: source, models: skeptics }), dependencies(LEAD_WITH_FALSE_FINDING, calls));
+  const report = suite.grade(fixed, path.join(root, 'none.json'));
+
+  // Assert
+  assert.equal(result.stopped, null);
+  assert.deepEqual(calls.map(call => [call.kind, call.options.host]), [['skeptic', 'claude'], ['skeptic', 'codex']]);
+  assert.deepEqual(calls[0].request.findings, calls[1].request.findings);
+  const keys = [sourceKey, 'alpha__claude-claude-opus-5-5__s-codex-gpt-6-sol__r1'];
+  const seeds = keys.map(key => JSON.parse(fs.readFileSync(suite.runPaths(fixed, key).claims, 'utf8')).seed);
+  assert.deepEqual(seeds, [seeds[0], seeds[0]]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(suite.runPaths(fixed, keys[1]).result('lead'), 'utf8')).reused, { from: sourceKey });
+  assert.equal(suite.spending(fixed).spent, 2000);
+  assert.deepEqual(Object.keys(report.byModel), ['claude:claude-opus-5-5', 'claude:claude-opus-5-5@codex:gpt-6-sol']);
+  assert.equal(report.pooled.provisional, false);
+  for (const key of ['falseRefuted', 'matchedConfirmed', 'decoysRefuted']) assert.deepEqual([report.pooled[key].numerator, report.pooled[key].denominator], [2, 2], key);
+  assert.equal(report.pooled.tokensPerFixture.value, 1000);
+  assert.equal(report.leads.model, 'claude:claude-opus-5-5');
+  const sourceLead = suite.runPaths(source, sourceKey).result('lead');
+  fs.writeFileSync(sourceLead, JSON.stringify({ ...JSON.parse(fs.readFileSync(sourceLead, 'utf8')), requestId: 'other' }));
+  assert.throws(() => suite.grade(fixed, path.join(root, 'none.json')), /no longer the one this run copied/);
+});
+
+test('a fixed-report run refuses a source without usable lead reports, a skeptic pair and its own fixture selection', async t => {
+  // Arrange
+  const root = scratch(t);
+  writeFixture(root, 'alpha');
+  const source = path.join(root, 'source');
+  await suite.run(options(root, root, { out: source, leadOnly: true }), dependencies({ ...LEAD_WITH_FALSE_FINDING, leadStatus: () => 'incomplete' }, []));
+  const attempt = overrides => suite.run(options(root, root, { out: path.join(root, 'fixed'), selected: [], leads: source, ...overrides }), dependencies(LEAD_WITH_FALSE_FINDING, [])).then(() => null, error => error);
+
+  // Act
+  const incomplete = await attempt({});
+  const pair = await attempt({ models: [{ ...MODEL, skeptic: { host: 'codex', id: 'gpt-6-sol' } }] });
+  const selected = await attempt({ selected: ['alpha'] });
+
+  // Assert
+  assert.equal(incomplete?.code, 'leads-incomplete');
+  assert.equal(pair?.code, 'invalid-arguments');
+  assert.equal(selected?.code, 'invalid-arguments');
+  assert.deepEqual(suite.parseArguments(['run', '--out', 'x', '--budget', '1', '--model', 'codex:gpt-6-sol', '--leads', 'src', '--lead-only']).leadOnly, true);
+});
+
 test('a model pair parses to a lead and a different skeptic, and a pair naming one model twice is that model alone', () => {
   // Arrange
   const parse = value => suite.parseArguments(['run', '--out', 'x', '--budget', '1', '--model', value]).models[0];
