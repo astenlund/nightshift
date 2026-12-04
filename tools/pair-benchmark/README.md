@@ -8,7 +8,7 @@ From the Nightshift repository, prepare the FeatherPod pilot in a fresh director
 node tools/pair-benchmark/cli.js prepare tools/pair-benchmark/cases/pilot.json .tmp/pilot-prepare
 ```
 
-A run prepares its own case. Wait for authorization and confirm the draft truth list before starting a real pilot run. Every real run needs an explicit `--cap`. The pilot allocates up to 15 million tokens to each arm.
+A run prepares its own case. Start a real run only after the user has authorized it and its token budget. For a pilot case, the maintainer first confirms the truth list by setting `draft` to `false` in its truth file; the harness refuses a real pilot run until then. Every real run needs an explicit `--cap`. The pilot allocates up to 15 million tokens to each arm.
 
 ```powershell
 node tools/pair-benchmark/cli.js run tools/pair-benchmark/cases/pilot.json .tmp/pilot-arm-a A --cap 15000000
