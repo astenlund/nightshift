@@ -88,8 +88,9 @@ function tomlList(values) {
 }
 
 // The isolation settings, which Vibe 3.1.5 accepts only from its configuration file, not from an agent file. The launcher writes
-// them, with the tools table, to the attempt home's config.toml, the user layer, which nothing else reaches: the environment is allowlisted and the
-// untrusted copy's project layer is ignored. strict_config makes Vibe refuse, before any model call, a setting it does not know.
+// them, with the tools table, to the attempt home's config.toml, the user layer, which nothing else reaches: the environment is
+// allowlisted and the untrusted copy's project layer is ignored. strict_config makes Vibe refuse, before any model call, a setting
+// it does not know.
 const HOME_SETTINGS = Object.freeze({
   enable_telemetry: false,
   enable_mcp: false,
