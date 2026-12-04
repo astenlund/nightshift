@@ -1030,6 +1030,8 @@ async function runFixture(context, runItem) {
   finishInterruptedSupersessions(paths);
   // Pending intents are reconciled before --retry looks at the results, so an outcome found lost now is retried in this same pass.
   for (const stage of STAGES) {
+    // When a fixed-report run's lead copy is interrupted, importLead repeats it below.
+    if (runItem.sourceKey && stage !== 'skeptic') continue;
     if (stageState(paths, stage) === 'pending') reconcileIntent(context, runItem, stage);
   }
   if (context.retry) applyRetry(paths);
@@ -1254,8 +1256,8 @@ function gradeFixtureRun(runFolder, runItem, adjudications) {
   const elapsed = records.map(record => record.reused ? 0 : record.elapsedMs);
   const base = {
     key: runItem.key, fixture: runItem.fixture.name, model: modelLabel(runItem.model), repetition: runItem.repetition,
-    // A fixture run a stopped run never dispatched has no cost to average, which is different from a dispatch that cost nothing.
-    dispatched: records.length > 0,
+    // Cost averages count a fixture run once this run has a dispatch result, even if that dispatch cost nothing.
+    dispatched: records.some(record => !record.reused),
     tokens: tokens.some(value => value === null) ? null : tokens.reduce((sum, value) => sum + value, 0),
     tokensEstimated: records.some(record => record.estimated !== undefined),
     elapsedMs: elapsed.some(value => value === null) ? null : elapsed.reduce((sum, value) => sum + value, 0),

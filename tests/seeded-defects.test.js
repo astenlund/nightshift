@@ -656,6 +656,33 @@ test('a fixed-report run gives every skeptic the source lead report in one claim
   assert.throws(() => suite.grade(fixed, path.join(root, 'none.json')), /no longer the one this run copied/);
 });
 
+test('a fixed-report run resumes an interrupted copy and excludes an undispatched skeptic from cost averages', async t => {
+  // Arrange
+  const root = scratch(t);
+  writeFixture(root, 'alpha');
+  const source = path.join(root, 'source');
+  await suite.run(options(root, root, { out: source, leadOnly: true }), dependencies(LEAD_WITH_FALSE_FINDING, []));
+  const fixed = path.join(root, 'fixed');
+  const fixedOptions = overrides => options(root, root, { out: fixed, selected: [], leads: source, ...overrides });
+  const targets = path.join(root, 'none.json');
+  const stopped = await suite.run(fixedOptions({ budget: 1 }), dependencies(LEAD_WITH_FALSE_FINDING, []));
+  const partial = suite.grade(fixed, targets);
+  // An interruption before the result write leaves the copied intent and artifacts in place.
+  fs.rmSync(suite.runPaths(fixed, 'alpha__claude-claude-opus-5-5__r1').result('lead'));
+  const calls = [];
+
+  // Act
+  await suite.run(fixedOptions({}), dependencies(LEAD_WITH_FALSE_FINDING, calls));
+  const money = suite.spending(fixed);
+
+  // Assert
+  assert.match(stopped.stopped ?? '', /budget/);
+  assert.deepEqual(calls.map(call => call.kind), ['skeptic']);
+  assert.deepEqual([money.spent, money.estimated], [1000, false]);
+  assert.deepEqual(partial.skepticIncomplete, ['alpha__claude-claude-opus-5-5__r1']);
+  assert.deepEqual([partial.pooled.tokensPerFixture.denominator, partial.pooled.elapsedMsPerFixture.denominator], [0, 0]);
+});
+
 test('a fixed-report run refuses a source without usable lead reports, a skeptic pair and its own fixture selection', async t => {
   // Arrange
   const root = scratch(t);
