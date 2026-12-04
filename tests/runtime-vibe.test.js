@@ -100,7 +100,7 @@ test('the Vibe launcher runs headless and untrusted under its own home, agent an
   // Vibe 3.1.5 ignores these settings in an agent file, so the agent file carries none of them and the home's config.toml carries them all.
   const agentKeys = invocation.agent.split('\n').map(line => line.split(' = ')[0]);
   for (const key of [...Object.keys(vibe.HOME_SETTINGS), 'experiments', '[experiments]', 'experimental_enable_model_catalog']) assert.equal(agentKeys.includes(key), false, key);
-  assert.deepEqual(invocation.config.split('\n'), ['enable_telemetry = false', 'enable_mcp = false', 'enable_connectors = false', 'enable_subagents = false', 'enable_background_processes = false', 'include_commit_signature = false', 'include_project_context = false', 'enable_model_catalog = false', 'experimental_enable_registry_skills = false', 'strict_config = true', '', '[experiments]', 'enable = false', '', '[tools.bash]', 'sensitive_file_patterns = []', '']);
+  assert.deepEqual(invocation.config.split('\n'), ['enable_telemetry = false', 'enable_mcp = false', 'enable_connectors = false', 'enable_subagents = false', 'enable_background_processes = false', 'include_commit_signature = false', 'include_project_context = false', 'enable_model_catalog = false', 'experimental_enable_registry_skills = false', 'strict_config = true', '', '[experiments]', 'enable = false', '', '[tools.bash]', 'allowlist = ["basename", "cat", "comm", "cut", "date", "diff", "dirname", "du", "file", "find", "fmt", "fold", "grep", "head", "join", "less", "ls", "md5sum", "more", "nl", "od", "paste", "pwd", "readlink", "sha1sum", "sha256sum", "shasum", "sort", "stat", "sum", "tac", "tail", "tr", "uname", "uniq", "wc", "which"]', 'sensitive_file_patterns = []', '']);
   assert.equal(invocation.systemPrompt, 'You are an independent read-only engineering assessor.');
   assert.match(invocation.prompt, /^Fixture assessment\nReply with only one JSON object that conforms to this JSON schema/);
 });
@@ -363,7 +363,9 @@ test('Vibe configuration arrays, open-ended maps and known entry values remain w
     ['tools', config => { config.tools.read_file = { instructions: 'other' }; }],
     ['tools', config => { delete config.tools.bash; }],
     ['tools', config => { config.tools.bash.sensitive_file_patterns = ['.env']; }],
-    ['tools', config => { config.tools.bash.allowlist = ['rg']; }],
+    ['tools', config => { delete config.tools.bash.allowlist; }],
+    ['tools', config => { config.tools.bash.allowlist = [...(config.tools.bash.allowlist ?? []), 'git diff']; }],
+    ['tools', config => { config.tools.bash.allowlist = [...(config.tools.bash.allowlist ?? []), 'rg']; }],
     ['models.glm-5-3.thinking_levels', config => { config.models[GLM.model].thinking_levels.push('other'); }],
     ['providers.mistral.extra_headers', config => { config.providers[0].extra_headers = { custom: 'value' }; }],
   ];

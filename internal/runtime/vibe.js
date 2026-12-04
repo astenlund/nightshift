@@ -19,9 +19,16 @@ const AGENT = 'nightshift-reviewer';
 // Headless Vibe refuses every tool call outside this list, whatever tools it advertises. bash is open for search: Vibe's command
 // checker clears only read-only commands inside the working directory, and headless Vibe denies every command that asks for approval.
 const TOOLS = Object.freeze(['read_file', 'bash']);
+// This sorted list matches Vibe 3.1.5's POSIX read-only defaults. It replaces the full default allowlist because that list
+// includes Git readers and Vibe's checker misses outside paths in some Git comparisons. The migration preserves this list.
+const READ_ONLY_COMMANDS = Object.freeze([
+  'basename', 'cat', 'comm', 'cut', 'date', 'diff', 'dirname', 'du', 'file', 'find', 'fmt', 'fold', 'grep', 'head', 'join',
+  'less', 'ls', 'md5sum', 'more', 'nl', 'od', 'paste', 'pwd', 'readlink', 'sha1sum', 'sha256sum', 'shasum', 'sort', 'stat',
+  'sum', 'tac', 'tail', 'tr', 'uname', 'uniq', 'wc', 'which',
+]);
 // The tools table the launcher writes. Clearing the bash tool's sensitive-file patterns lets a recursive grep run without approval;
 // a Git-ignored file reaches the private copy only when the controller selects it as an artifact, which every host's reviewer reads.
-const TOOL_SETTINGS = Object.freeze({ bash: Object.freeze({ sensitive_file_patterns: Object.freeze([]) }) });
+const TOOL_SETTINGS = Object.freeze({ bash: Object.freeze({ allowlist: READ_ONLY_COMMANDS, sensitive_file_patterns: Object.freeze([]) }) });
 // Vibe's output is held whole for parsing, so a runaway stream is cut off below the Windows job's own 32 MiB output capacity.
 const OUTPUT_LIMIT = 24 * 1024 * 1024;
 // The system variables a Windows process needs; every other variable of the controller stays out of the reviewer's environment.
@@ -105,7 +112,9 @@ const HOME_SETTINGS = Object.freeze({
 });
 
 function homeConfig() {
-  return [...Object.entries(HOME_SETTINGS).map(([key, value]) => `${key} = ${value}`), '', '[experiments]', 'enable = false', '', '[tools.bash]', `sensitive_file_patterns = ${tomlList(TOOL_SETTINGS.bash.sensitive_file_patterns)}`, ''].join('\n');
+  const bash = Object.entries(TOOL_SETTINGS.bash).map(([key, values]) => `${key} = ${tomlList(values)}`);
+
+  return [...Object.entries(HOME_SETTINGS).map(([key, value]) => `${key} = ${value}`), '', '[experiments]', 'enable = false', '', '[tools.bash]', ...bash, ''].join('\n');
 }
 
 // The reviewer agent file, which outranks Vibe's user, project and environment layers for what an agent may set: its model, prompt and tools.
