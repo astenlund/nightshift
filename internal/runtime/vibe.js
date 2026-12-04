@@ -20,7 +20,9 @@ const AGENT = 'nightshift-reviewer';
 // checker clears only read-only commands inside the working directory, and headless Vibe denies every command that asks for approval.
 const TOOLS = Object.freeze(['read_file', 'bash']);
 // This sorted list matches Vibe 3.1.5's POSIX read-only defaults. It replaces the full default allowlist because that list
-// includes Git readers and Vibe's checker misses outside paths in some Git comparisons. The migration preserves this list.
+// includes Git readers and Vibe's checker misses outside paths in some Git comparisons. Vibe's bash_read_only_defaults_v1
+// migration merges its read-only defaults for the shell it detects into the list once, which preserves this list where Vibe finds
+// Git Bash; where it falls back to cmd.exe, the merge adds Windows commands and the configuration comparison refuses the candidate.
 const READ_ONLY_COMMANDS = Object.freeze([
   'basename', 'cat', 'comm', 'cut', 'date', 'diff', 'dirname', 'du', 'file', 'find', 'fmt', 'fold', 'grep', 'head', 'join',
   'less', 'ls', 'md5sum', 'more', 'nl', 'od', 'paste', 'pwd', 'readlink', 'sha1sum', 'sha256sum', 'shasum', 'sort', 'stat',
