@@ -510,8 +510,8 @@
     },
     {
       "path": "internal/runtime/vibe.js",
-      "bytes": 24334,
-      "sha256": "ddf31b2a05e21907e887553577c034c73722fdcd24737874c3a76e863098993c"
+      "bytes": 24363,
+      "sha256": "dfeac4a981785cf55719c8a7c7ff01c184f8cded18004c32662311eab330de46"
     },
     {
       "path": "internal/runtime/wait.js",
