@@ -28,7 +28,7 @@ The probes ran installed Vibe 3.1.5. The probes that launched Vibe ran in a thro
 
 - `rg`, a hook that would guard it, and any other command that Vibe's checker does not cover stay out of scope. The user may add `rg` later, behind a hook that enforces the copy boundary for it.
 - Admission, the models table, roles, resume, receipt import and the report rules do not change. A resumed attempt gets the same tools and table as a fresh one.
-- Only a host with Git Bash, which the verified Windows target has, was probed. Where Vibe finds no Git Bash, it falls back to `cmd.exe`, and its `bash_read_only_defaults_v1` migration then merges Windows commands into the launcher's allowlist, so the configuration comparison refuses the candidate as `vibe-configuration-refused` before launch, or as `unusable-review` after an attempt that ran without the pre-launch check. Vibe reviewers therefore do not run on such a host; this follows from Vibe's source and was not run.
+- Only a host with Git Bash, which the verified Windows target has, was probed. Vibe also accepts another `bash.exe` on `PATH`, such as MSYS2's, other than the WSL launcher. Where Vibe finds no bash at all, it falls back to `cmd.exe`, and its `bash_read_only_defaults_v1` migration then merges Windows commands into the launcher's allowlist, so the configuration comparison refuses the candidate as `vibe-configuration-refused` before launch, or as `unusable-review` after an attempt that ran without the pre-launch check. Vibe reviewers therefore do not run on such a host. What Vibe does on a host without Git Bash follows from Vibe's source and was not run.
 
 ## Acceptance evidence
 
