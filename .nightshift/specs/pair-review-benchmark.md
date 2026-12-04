@@ -92,7 +92,7 @@ Because this truth comes from the historical loop, which had the shape of arm A,
 
 ## Final assessment recipe
 
-The pilot showed that one final reviewer is not enough: on the same five final states, GLM, Sol and Opus each missed real defects the others found, all three agreed on a defect only once, and one GLM finding proved false. The user agreed on 2026-12-02 that each case's final assessment follows this recipe, after both arms of every repetition have run:
+The pilot showed that one final reviewer is not enough: on the same five final states, GLM, Sol and Opus each missed real defects the others found, all three agreed on a defect only once, and one GLM finding proved false. The user agreed on 2026-12-02 that each case's final states are graded by this recipe, the final assessment recipe, after both arms of every repetition have run; it goes beyond the in-run final assessment that the section above describes:
 
 1. **Three blind reviewers per final state.** GLM 5.3, Sol and Opus each review every distinct final state with the same input: the final project, the diff, the governing requirement, the case's recorded check results and the same reviewer instruction. Their input sits outside the run records. Final states with the same project tree are reviewed once.
 2. **A master list.** The controller merges every finding of every final reviewer, across the repetitions and both arms, together with any critical or important finding an arm raised during its rounds, into one list of distinct defects. Each entry states a claim about the code that a tester can check, and the concrete case it enables.
@@ -100,7 +100,7 @@ The pilot showed that one final reviewer is not enough: on the same five final s
 4. **A verdict table.** The controller maps the labels back and builds a table of entries against states. An entry present in the baseline and absent in a final state was fixed by that arm; an entry absent in the baseline and present in a final state was introduced by a repair. Where two states have the same tree, their verdicts measure the testers' consistency: in the pilot they agreed on 18 of 19 entries.
 5. **Adjudication.** The maintainer adjudicates from the table and sets each entry's severity from the testers' answers on its consequence. An entry present in the baseline becomes a known defect in the answer key; an entry absent everywhere is a false finding.
 
-In the pilot, the three-reviewer final assessment cost about 5.6M tokens beyond the GLM reviews, and the six testers 3.5M on Codex, between 0.43M and 0.71M each. The scripts that ran it in the pilot were session tools, not part of the harness.
+In the pilot, the recipe's three final reviewers cost about 5.6M tokens beyond the in-run GLM final assessments, and the six testers 3.5M on Codex, between 0.43M and 0.71M each. The scripts that ran it in the pilot were session tools, not part of the harness.
 
 ## Measures
 
@@ -110,7 +110,7 @@ Each arm runs each case twice, because repairs are model-owned and vary between 
 - Wall-clock time from the first dispatch to the clean verdict.
 - Tokens to clean, by role, read from each host's native event files.
 - Known defects still present in the final state.
-- Regressions that a repair introduced: those a later round of the arm caught, and those only the final assessment found.
+- Regressions that a repair introduced: those a later round of the arm caught, and those only the final assessment or the final assessment recipe found.
 - Fixes outside the agreed scope, and fixes of findings that were not defects.
 - Deferrals and severity changes, by arm.
 - For arm B, the attribution that tests the hypotheses: findings that only one family raised, changes that the second reviewer made to the first reviewer's proposal, and gaps that only the controller's check caught.
@@ -121,7 +121,7 @@ The round cap is six fresh rounds per arm and case. A case that reaches the cap 
 
 The criteria are fixed before any case runs. Each case's two arms are compared directly, run by run.
 
-- **Quality is a gate.** If arm B lets more known defects escape or introduces more regressions than arm A, summed over the cases and counting the regressions that only the final assessment found, arm B loses, whatever its speed.
+- **Quality is a gate.** If arm B lets more known defects escape or introduces more regressions than arm A, summed over the cases and counting the regressions that only the final assessment or the final assessment recipe found, arm B loses, whatever its speed.
 - **Arm B wins a case** when, in both repetitions, it needs fewer fresh rounds to clean and less wall-clock time than arm A's run of the same repetition. A split between the repetitions, or a repetition in which arm B wins on only one of the two measures, is no win for arm B in that case.
 - **A run stopped by the round cap or the token cap** loses on rounds and time against a run that converged, and its remaining known defects count as escaped. Two stopped runs of the same repetition tie on rounds and time. The harness's comparison command also scores a run that ended at arm B's eight-turn limit as stopped; no counted run reached that limit.
 - **Arm B wins the benchmark** when it passes the gate and wins at least five of six cases, or the same share of a larger case set.
@@ -140,7 +140,7 @@ The benchmark runs one case at a time. Through the pilot it paused after each ca
 
 ## Results
 
-The five cases after the pilot ran on 2026-12-03, two repetitions each, with a 20M-token cap per arm and run, and the user adjudicated their final assessments the same day. From `footprint-analyzer-hardening` on, the two arms of each repetition ran at the same time, and from then on the in-run GLM final assessment was skipped, because the recipe's three blind final reviewers ran afterwards outside the arms. Runs that a harness or case defect ended were rerun from scratch and are not counted; the defects are listed below.
+The five cases after the pilot ran on 2026-12-03, two repetitions each, with a 20M-token cap per arm and run, and the user adjudicated the results of their final assessment recipe the same day. From `footprint-analyzer-hardening` on, the two arms of each repetition ran at the same time, and from then on the in-run GLM final assessment was skipped, because the recipe's three blind final reviewers ran afterwards outside the arms. Runs that a harness or case defect ended were rerun from scratch and are not counted; the defects are listed below.
 
 **Rounds, time and tokens.** Each cell gives the status, the completed fresh rounds, the arm's tokens and its wall-clock minutes.
 
