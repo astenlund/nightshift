@@ -16,8 +16,12 @@ const { ALLOWLISTED_KEYS, COMPARED_DEFAULTS, FIXED_SHAPE_KEYS, MODEL_ENTRY_ALLOW
 // The only version verified against the 3.1.5 configuration contract in vibe-config.js.
 const VERSION_FLOOR = Object.freeze([3, 1, 5]);
 const AGENT = 'nightshift-reviewer';
-// Headless Vibe refuses every tool call outside this list, whatever tools it advertises.
-const TOOLS = Object.freeze(['read_file']);
+// Headless Vibe refuses every tool call outside this list, whatever tools it advertises. bash is open for search: Vibe's command
+// checker clears only read-only commands inside the working directory, and headless Vibe denies every command that asks for approval.
+const TOOLS = Object.freeze(['read_file', 'bash']);
+// The tools table the launcher writes. Clearing the bash tool's sensitive-file patterns lets a recursive grep run without approval;
+// the private copy holds no Git-ignored file, so no ignored credential file is in reach.
+const TOOL_SETTINGS = Object.freeze({ bash: Object.freeze({ sensitive_file_patterns: Object.freeze([]) }) });
 // Vibe's output is held whole for parsing, so a runaway stream is cut off below the Windows job's own 32 MiB output capacity.
 const OUTPUT_LIMIT = 24 * 1024 * 1024;
 // The system variables a Windows process needs; every other variable of the controller stays out of the reviewer's environment.
@@ -84,7 +88,7 @@ function tomlList(values) {
 }
 
 // The isolation settings, which Vibe 3.1.5 accepts only from its configuration file, not from an agent file. The launcher writes
-// them to the attempt home's config.toml, the user layer, which nothing else reaches: the environment is allowlisted and the
+// them, with the tools table, to the attempt home's config.toml, the user layer, which nothing else reaches: the environment is allowlisted and the
 // untrusted copy's project layer is ignored. strict_config makes Vibe refuse, before any model call, a setting it does not know.
 const HOME_SETTINGS = Object.freeze({
   enable_telemetry: false,
@@ -100,7 +104,7 @@ const HOME_SETTINGS = Object.freeze({
 });
 
 function homeConfig() {
-  return [...Object.entries(HOME_SETTINGS).map(([key, value]) => `${key} = ${value}`), '', '[experiments]', 'enable = false', ''].join('\n');
+  return [...Object.entries(HOME_SETTINGS).map(([key, value]) => `${key} = ${value}`), '', '[experiments]', 'enable = false', '', '[tools.bash]', `sensitive_file_patterns = ${tomlList(TOOL_SETTINGS.bash.sensitive_file_patterns)}`, ''].join('\n');
 }
 
 // The reviewer agent file, which outranks Vibe's user, project and environment layers for what an agent may set: its model, prompt and tools.
@@ -383,11 +387,12 @@ function expectedConfiguration(model) {
     system_prompt_id: AGENT,
     enabled_tools: [...TOOLS],
     experiments: { ...COMPARED_DEFAULTS.experiments, enable: false },
+    tools: { ...COMPARED_DEFAULTS.tools, ...TOOL_SETTINGS },
   };
 }
 
 module.exports = {
-  AGENT, ALIAS, HOME_SETTINGS, MODELS, OUTPUT_LIMIT, PLUGIN_STORE, SESSION_STORE, TOOLS, VERSION_FLOOR,
+  AGENT, ALIAS, HOME_SETTINGS, MODELS, OUTPUT_LIMIT, PLUGIN_STORE, SESSION_STORE, TOOL_SETTINGS, TOOLS, VERSION_FLOOR,
   agentFile, configurationDifferences, homeConfig, createIsolation, effortLevel, eligibleCandidates, environment, executable, expectedConfiguration,
   finalAssistantText, journalCalls, journalFiles, journalModel, newestGlm, readJsonIfPresent, readVersion, recordedHome, reportFromEntries, reportText, resolveAlias, versionSupported,
 };

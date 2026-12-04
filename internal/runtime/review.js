@@ -438,10 +438,11 @@ function checkBrief(request) {
 
 // Vibe gives its reviewer a TypeScript sandbox that cannot be removed. Sandbox code can load project files through read_file and run
 // them, but the runtime neither records nor checks what runs there, unlike a probe. Vibe also refuses reads outside its working
-// directory, which a reviewer guessing absolute paths meets as a tool failure.
+// directory, which a reviewer guessing absolute paths meets as a tool failure. Its bash tool runs only the read-only commands Vibe's
+// command checker clears, so a reviewer told nothing would spend turns on commands Vibe refuses.
 function vibeRules(workspace) {
   const location = workspace ? `Your working directory is ${workspace}` : 'Your files are in your current working directory';
-  return `${location}: read context/diff.patch, context/manifest.json, context/probes/ and project/ there by relative path, since Vibe refuses reads outside it. Your run_typescript sandbox can load project files through read_file, but the runtime neither records nor checks what runs there, so a sandbox run is not execution evidence of the project, even of project code it loaded: a deciding claim that needs execution goes through a probe request, as for every host.\n`;
+  return `${location}: read context/diff.patch, context/manifest.json, context/probes/ and project/ there by relative path, since Vibe refuses reads outside it. Search with your bash tool, such as grep -rn <pattern> project or find project -name <glob>, by relative path, one search per call: Vibe runs only read-only commands inside your working directory and refuses any write, redirection, command substitution or xargs, and any path outside it. Your run_typescript sandbox can load project files through read_file, but the runtime neither records nor checks what runs there, so a sandbox run is not execution evidence of the project, even of project code it loaded: a deciding claim that needs execution goes through a probe request, as for every host.\n`;
 }
 
 // workspace is the absolute directory of the dispatch's private copy, which a resumed reviewer is told by name, and sameCopy whether a

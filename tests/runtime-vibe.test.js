@@ -81,7 +81,7 @@ test('the Vibe launcher runs headless and untrusted under its own home, agent an
   const userHome = path.join(path.dirname(home), 'user');
   const flag = name => invocation.args[invocation.args.indexOf(name) + 1];
   assert.deepEqual([flag('--workdir'), flag('--agent'), flag('--output'), flag('--output-dir')], [cwd, 'nightshift-reviewer', 'json', path.join(artifacts, 'vibe')]);
-  assert.deepEqual(invocation.args.filter((arg, index) => invocation.args[index - 1] === '--enabled-tools'), ['read_file']);
+  assert.deepEqual(invocation.args.filter((arg, index) => invocation.args[index - 1] === '--enabled-tools'), ['read_file', 'bash']);
   assert.equal(invocation.args.includes('--trust') || invocation.args.includes('--add-dir') || invocation.args.includes('--resume'), false);
   const keys = Object.keys(invocation.env).map(key => key.toUpperCase());
   assert.deepEqual(keys.filter(key => key.startsWith('VIBE_')), ['VIBE_HOME']);
@@ -95,11 +95,11 @@ test('the Vibe launcher runs headless and untrusted under its own home, agent an
   assert.equal(fs.existsSync(path.join(artifacts, 'vibe-home')), false);
   assert.deepEqual(invocation.home, ['agents', 'agents/nightshift-reviewer.toml', 'config.toml', 'prompts', 'prompts/nightshift-reviewer.md', 'trusted_folders.toml']);
   assert.deepEqual([invocation.userHome, invocation.trust], [[], '']);
-  for (const line of ['active_model = "glm-5-3"', 'system_prompt_id = "nightshift-reviewer"', 'enabled_tools = ["read_file"]', '[models."glm-5-3"]', 'name = "zai-glm-5-3"', 'thinking = "high"', 'thinking_levels = ["low", "high", "max"]']) assert.ok(invocation.agent.split('\n').includes(line), line);
+  for (const line of ['active_model = "glm-5-3"', 'system_prompt_id = "nightshift-reviewer"', 'enabled_tools = ["read_file", "bash"]', '[models."glm-5-3"]', 'name = "zai-glm-5-3"', 'thinking = "high"', 'thinking_levels = ["low", "high", "max"]']) assert.ok(invocation.agent.split('\n').includes(line), line);
   // Vibe 3.1.5 ignores these settings in an agent file, so the agent file carries none of them and the home's config.toml carries them all.
   const agentKeys = invocation.agent.split('\n').map(line => line.split(' = ')[0]);
   for (const key of [...Object.keys(vibe.HOME_SETTINGS), 'experiments', '[experiments]', 'experimental_enable_model_catalog']) assert.equal(agentKeys.includes(key), false, key);
-  assert.deepEqual(invocation.config.split('\n'), ['enable_telemetry = false', 'enable_mcp = false', 'enable_connectors = false', 'enable_subagents = false', 'enable_background_processes = false', 'include_commit_signature = false', 'include_project_context = false', 'enable_model_catalog = false', 'experimental_enable_registry_skills = false', 'strict_config = true', '', '[experiments]', 'enable = false', '']);
+  assert.deepEqual(invocation.config.split('\n'), ['enable_telemetry = false', 'enable_mcp = false', 'enable_connectors = false', 'enable_subagents = false', 'enable_background_processes = false', 'include_commit_signature = false', 'include_project_context = false', 'enable_model_catalog = false', 'experimental_enable_registry_skills = false', 'strict_config = true', '', '[experiments]', 'enable = false', '', '[tools.bash]', 'sensitive_file_patterns = []', '']);
   assert.equal(invocation.systemPrompt, 'You are an independent read-only engineering assessor.');
   assert.match(invocation.prompt, /^Fixture assessment\nReply with only one JSON object that conforms to this JSON schema/);
 });
@@ -197,7 +197,7 @@ test('the Vibe launcher resumes a session from its retained stores under the ear
   assert.deepEqual(resumed.result.vibe.calls, CALL_FIGURES);
   const { args } = resumed.invocation;
   assert.equal(args[args.indexOf('--resume') + 1], 'vibe-session');
-  assert.deepEqual([args[args.indexOf('--workdir') + 1], args[args.indexOf('--agent') + 1], args.filter((arg, index) => args[index - 1] === '--enabled-tools')], [resumed.cwd, 'nightshift-reviewer', ['read_file']]);
+  assert.deepEqual([args[args.indexOf('--workdir') + 1], args[args.indexOf('--agent') + 1], args.filter((arg, index) => args[index - 1] === '--enabled-tools')], [resumed.cwd, 'nightshift-reviewer', ['read_file', 'bash']]);
   for (const entry of ['logs/session/unified/vibe-session/CURRENT', 'logs/session/unified/vibe-session/generations/0000000000000000', 'logs/session/plugins/manifests/pinned', 'agents/nightshift-reviewer.toml', 'trusted_folders.toml']) assert.ok(resumed.invocation.home.includes(entry), entry);
   assert.equal(resumed.invocation.systemPrompt, 'The reviewer prompt of the earlier attempt, carried byte for byte.');
   assert.equal(sourceless.error.code, 'resume-unsupported');
@@ -359,6 +359,9 @@ test('Vibe configuration arrays, open-ended maps and known entry values remain w
     ['enabled_tools', config => { config.enabled_tools.push('shell'); }],
     ['catalog_model_aliases', config => { config.catalog_model_aliases.other = ['model']; }],
     ['tools', config => { config.tools.read_file = { instructions: 'other' }; }],
+    ['tools', config => { delete config.tools.bash; }],
+    ['tools', config => { config.tools.bash.sensitive_file_patterns = ['.env']; }],
+    ['tools', config => { config.tools.bash.allowlist = ['rg']; }],
     ['models.glm-5-3.thinking_levels', config => { config.models[GLM.model].thinking_levels.push('other'); }],
     ['providers.mistral.extra_headers', config => { config.providers[0].extra_headers = { custom: 'value' }; }],
   ];
@@ -556,6 +559,7 @@ for (const kind of ['code', undefined]) {
     assert.equal(lead.receipt.vibeVersion, '3.1.5');
     assert.match(calls[0].prompt, /run_typescript sandbox can load project files through read_file, but the runtime neither records nor checks what runs there, so a sandbox run is not execution evidence of the project, even of project code it loaded: a deciding claim that needs execution goes through a probe request/);
     assert.ok(calls[0].prompt.includes(`Your working directory is ${calls[0].cwd}: read context/diff.patch`));
+    assert.match(calls[0].prompt, /Search with your bash tool, such as grep -rn <pattern> project or find project -name <glob>, by relative path, one search per call: Vibe runs only read-only commands inside your working directory and refuses any write, redirection, command substitution or xargs, and any path outside it\./);
     assert.equal(reviewGate(f.root, f.task(), f.store.read()), true);
   });
 }
