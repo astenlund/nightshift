@@ -1,17 +1,17 @@
 {
   "schema": 1,
   "name": "nightshift",
-  "version": "3.3.48",
+  "version": "3.3.49",
   "files": [
     {
       "path": ".claude-plugin/plugin.json",
       "bytes": 641,
-      "sha256": "ad9ffa1d7c2d796f7505900827cd4f0d507df337c053b4aac74790cd3e578d29"
+      "sha256": "1c4391397aee4407cd1897eec9374bed321192226948aa5fe0eeb68dd154c7bc"
     },
     {
       "path": ".codex-plugin/plugin.json",
       "bytes": 1161,
-      "sha256": "52dd7257d91f55ebfbbf4ce177c2b45370f540675550f1da3c473dbbe12abf38"
+      "sha256": "9001c7d4e80b476d77c5dfabd49de0bbecdacb21b0e6e6cdbd0cc592654dd3b8"
     },
     {
       "path": "LICENSE",
@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 202049,
-      "sha256": "04d9996622585983b77a6900bfc9ada05f7b4cda3147e802a14b478302272298"
+      "bytes": 202812,
+      "sha256": "c07787569caf1c14469982c7328c4d6c2d545af857a87d496f3a9506f3ab06ca"
     },
     {
       "path": "internal/runtime/actions.js",
@@ -455,8 +455,8 @@
     },
     {
       "path": "internal/runtime/review.js",
-      "bytes": 80831,
-      "sha256": "f242b9c49ec0c5c40ca7d4c1c86da29776c5c636bc5f2dbf918d942af4ecca01"
+      "bytes": 81271,
+      "sha256": "da3400f2e178775aa8ff8158f234f11d6c858fae6981d7a7a987394211163986"
     },
     {
       "path": "internal/runtime/run-overview.js",
@@ -510,8 +510,8 @@
     },
     {
       "path": "internal/runtime/vibe.js",
-      "bytes": 22135,
-      "sha256": "e53a35fbe63c726aa3b3d1d516f11a60d5c231ce747324f347807867058db199"
+      "bytes": 22855,
+      "sha256": "1395d23316ca27e4a7cfb5a0b99dacc6eae31099a0a54ca78c8cee7be2108284"
     },
     {
       "path": "internal/runtime/wait.js",
