@@ -12,7 +12,7 @@ const strings = list(text);
 
 const severity = choice('critical', 'important', 'minor');
 const surface = object({ path: text, location: text, evidence: text });
-const probe = object({ executable: text, args: strings, cwd: choice('.'), purpose: text, inputs: strings });
+const probe = object({ executable: text, args: strings, cwd: choice('.'), purpose: text, inputs: strings, files: list(object({ path: text, content: text })) });
 
 const pairLead = object({
   verdict: choice('clean', 'not clean', 'incomplete'),

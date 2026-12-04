@@ -22,6 +22,8 @@ const POLICY = [
 ].join(LF);
 
 const RUBRIC = 'Critical means the change fails its requirement or causes clear harm. Important means the change works against its requirement in a situation that occurs often or probably leads to wrong use. Minor means an improvement the change works without. Give a concrete consequence and say whether ordinary recovery limits it.';
+// Both arms may give a probe files to write into its isolated copy, such as a mutated source for a mutation test.
+const PROBE_FIELDS = 'Each probe gives executable, args, cwd (use .), purpose, inputs and files (an array of {path, content}, each written into an isolated copy of the project at its project-relative path before the command runs, replacing a file of the same path; use an empty array when the probe needs no file). The controller inspects the command and every file before the probe runs.';
 const PAIR_RULES = [
   'Work out one complete proposal that disposes of every required finding. Keep the skeptic severity, or the original severity when the skeptic gave none. The governing commitments and the recorded choices stay closed.',
   'For each edit give its path relative to the project root, without the project/ prefix of your workspace, the exact current text and the exact replacement, and name the findings it answers. Use an anchor that appears once. Use before:null to create a file and after:null only when before is the entire file and the edit deletes it.',
@@ -73,7 +75,7 @@ function pairReviewPrompt(definition, acknowledgements, evidence = []) {
     `Settled choices${LF}${json(acknowledgements)}`,
     'For each finding quote the deciding passage and give a case that ordinary work can produce. State what happens if the change stays as it is.',
     RUBRIC,
-    `If deciding evidence requires execution, set verdict to incomplete and list the probes. Each probe gives executable, args, cwd (use .), purpose and inputs. Use only these configured commands: ${json([...(definition.probes ?? []), ...definition.checks])}. Return a complete report after reading any supplied results: ${json(evidence)}.`,
+    `If deciding evidence requires execution, set verdict to incomplete and list the probes. ${PROBE_FIELDS} Use only these configured commands: ${json([...(definition.probes ?? []), ...definition.checks])}. Return a complete report after reading any supplied results: ${json(evidence)}.`,
     'Return one JSON object. Set verdict to clean or not clean for a complete assessment according to whether it has any critical or important findings, and use an empty probes array. For an incomplete assessment, use an empty findings array. List unchecked items as strings. Order findings by severity. Each finding has id, severity, required (boolean for an agreed commitment), consequence, evidence, and surfaces (an array of {path, location, evidence}). Use a function, section or line as the location, or an empty string for a whole file.',
   ].join(DELIMITER);
 }
@@ -84,7 +86,7 @@ function pairSkepticPrompt(brief, report, checks, evidence = []) {
     'Attempt to refute each finding using concrete counterevidence. Decide separately whether the observation is true, the concrete case is reachable under the commitments, and the change is worth making.',
     RUBRIC,
     'Refuted findings do not trigger a repair. Unverified findings survive. Change the original severity only when the evidence supports it. A surviving critical or important finding starts a proposal. Report unassigned observations separately, without testing them or proposing fixes.',
-    `If you need a decisive execution check that you cannot run, use one of these configured commands: ${json(checks)}. Give executable, args, cwd ("."), purpose and inputs in requestedCheck, and wait for its result. Returned evidence files: ${json(evidence)}.`,
+    `If you need a decisive execution check that you cannot run, use one of these configured commands: ${json(checks)}. Give the probe in requestedCheck and wait for its result. ${PROBE_FIELDS} Returned evidence files: ${json(evidence)}.`,
     'Return one JSON object. In a completed assessment set requestedCheck to null. Give findings in original order, each with id, verdict, severity, evidence, and a severityChange explanation. Use null severity for a refutation and critical, important or minor for a confirmed or unverified finding. Include counts keyed by criticalOrImportant, minor and refuted, plus unchecked and unassignedObservations lists. While waiting for a requestedCheck, use null counts and empty findings, unchecked and unassignedObservations lists.',
   ].join(DELIMITER);
 }
@@ -126,7 +128,8 @@ function pairLeadReply(reply) {
 
 function validProbe(probe) {
   return typeof probe?.executable === 'string' && Array.isArray(probe.args) && probe.args.every(arg => typeof arg === 'string')
-    && probe.cwd === '.' && typeof probe.purpose === 'string' && Array.isArray(probe.inputs) && probe.inputs.every(input => typeof input === 'string');
+    && probe.cwd === '.' && typeof probe.purpose === 'string' && Array.isArray(probe.inputs) && probe.inputs.every(input => typeof input === 'string')
+    && (probe.files === undefined || (Array.isArray(probe.files) && probe.files.every(file => typeof file?.path === 'string' && typeof file.content === 'string')));
 }
 
 function pairSkepticReply(reply, findings) {

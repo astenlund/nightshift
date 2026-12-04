@@ -338,6 +338,21 @@ test('an arm B lead whose probe is declined gets one turn to finish its review',
   assert.match(prompts.at(-2), /Complete your assessment now/);
 });
 
+test('arm B reviewers can request a probe that writes files under their strict schemas, and are told how', async t => {
+  const withFiles = { ...pairProbe, files: [{ path: 'probe-note.txt', content: 'x' + LF }] };
+  const prompts = [];
+  const { summary } = await run(t, 'B', [
+    step('pair-lead-codex', { verdict: 'incomplete', findings: [], unchecked: [], probes: [withFiles] }, 'codex'), bLead('claude'),
+    step('probe-review', { approve: true, reason: 'The file only adds a note; the command is the configured test.' }, 'claude'),
+    step('pair-lead-probe-resume-codex', pairReport(), 'codex'),
+  ], { enforceSchema: true, checkRunner: async () => ({ code: 0 }), inspect: task => prompts.push(task.prompt) });
+  assert.equal(summary.status, 'clean', summary.reason);
+  assert.equal(summary.rounds[0].probes.filter(item => item.allowed && item.request.files.length).length, 1);
+  assert.match(prompts[0], /files \(an array of \{path, content\}/);
+  const waiting = { requestedCheck: withFiles, findings: [], unchecked: [], unassignedObservations: [], counts: null };
+  checkStubReply(waiting, replySchemas.pairSkeptic);
+});
+
 test('arm B applies edits whose paths a reviewer wrote relative to its own workspace', async t => {
   const prefixed = { ...proposal(), changes: proposal().changes.map(change => ({ ...change, path: 'project/' + change.path })) };
   const { summary, project } = await run(t, 'B', [
@@ -498,7 +513,7 @@ test('a clean verdict is judged by the latest check pass, not by a pass that a l
 
 const probe = { ...check, id: 'check-value', purpose: 'Verify the deciding behavior.', paths: [SOURCE] };
 const probeA = task => ({ ...aReport()(task), status: 'incomplete', probes: [probe] });
-const pairProbe = { executable: check.executable, args: check.args, cwd: '.', purpose: probe.purpose, inputs: [SOURCE] };
+const pairProbe = { executable: check.executable, args: check.args, cwd: '.', purpose: probe.purpose, inputs: [SOURCE], files: [] };
 const probeB = { verdict: 'incomplete', findings: [], unchecked: [], probes: [pairProbe] };
 
 test('arm A passes strict schemas for assessment, repair, closure and every probe resume', async t => {
