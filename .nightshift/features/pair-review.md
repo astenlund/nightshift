@@ -34,7 +34,7 @@ For unattended runs the user decided on 2026-11-27: "for unattended, skip the pr
 
 ## Decisions
 
-The user decided these at the triage of 2026-11-28 to 29. The quoted option texts are the ones the user chose.
+The user decided the first six at the triage of 2026-11-28 to 29, and their quoted option texts are the ones the user chose. The seventh is a later decision from chat, dated in its entry.
 
 1. **No severity levels in pair mode.** The user chose "Drop, judge fix/defer": "Reviewers judge fix now or defer, with a reason. The skeptic can overturn it. A round is clean when no fix-now finding survives. Deferred findings become follow-ups. Required obligations still can't be deferred." So each finding carries the reviewer's judgment, fix now or defer, with its reason, and the skeptic's judgment counts where the two differ. A finding that an agreed commitment requires is never deferred, whatever the reviewer judges, as the runtime's controller-owned obligation classification already enforces. The controller treats confirmed observations outside the agreed scope or excluded by the effective review model as advisory, as the [project review model](../specs/review-model.md#effective-model-for-a-review) requires. The single-lead loop keeps its severities.
 2. **One entry owns review by two reviewers.** The user chose "Supersede and absorb": "New feature record for pair review. Dual strong review moves to superseded, with its settled answers and 2026-10-03 evidence carried into the new record. The Exploring draft folds into it. One entry owns two-reviewer review."
