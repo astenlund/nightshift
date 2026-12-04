@@ -447,8 +447,7 @@ function vibeRules(workspace) {
 
 // workspace is the absolute directory of the dispatch's private copy, which a resumed reviewer is told by name, and sameCopy whether a
 // resumed reviewer's copy was refreshed at the path it already knows; host is the attempt's host, whose own tools may need a rule of
-// their own; probeFiles names each returned probe result in the copy, since a reviewer that can only read named files cannot list a
-// folder.
+// their own; probeFiles names each returned probe result in the copy.
 function buildPrompt(request, { workspace, host, probeFiles = request.probeFiles ?? [], sameCopy = false, rules = null } = {}) {
   const relevance = Boolean(request.relevance);
   const skeptic = request.kind === 'skeptic';
