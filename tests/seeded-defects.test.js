@@ -703,7 +703,7 @@ test('a fixed-report run refuses a source whose lead result was written before i
   assert.deepEqual(calls, []);
 });
 
-test('a fixed-report run refuses a source without usable lead reports, a skeptic pair and its own fixture selection', async t => {
+test('a fixed-report run refuses a source without usable lead reports, a skeptic pair, lead-only and the options its source fixes', async t => {
   // Arrange
   const root = scratch(t);
   writeFixture(root, 'alpha');
@@ -715,11 +715,17 @@ test('a fixed-report run refuses a source without usable lead reports, a skeptic
   const incomplete = await attempt({});
   const pair = await attempt({ models: [{ ...MODEL, skeptic: { host: 'codex', id: 'gpt-6-sol' } }] });
   const selected = await attempt({ selected: ['alpha'] });
+  const { repeatGiven } = suite.parseArguments(['run', '--out', 'x', '--budget', '1', '--model', 'codex:gpt-6-sol', '--leads', 'src', '--repeat', '1']);
+  const repeat = await attempt({ repeatGiven });
+  const reviewModel = await attempt({ reviewModel: true });
+  const leadOnly = await attempt({ leadOnly: true });
 
   // Assert
+  const taken = '--leads takes its fixtures, repetitions and review model from the source run';
   assert.equal(incomplete?.code, 'leads-incomplete');
-  assert.equal(pair?.code, 'invalid-arguments');
-  assert.equal(selected?.code, 'invalid-arguments');
+  assert.match(pair?.message ?? '', /--model names a skeptic only/);
+  assert.deepEqual([selected?.message, repeat?.message, reviewModel?.message], [taken, taken, taken]);
+  assert.equal(leadOnly?.message, '--leads dispatches skeptics only, so it cannot be lead-only');
   assert.deepEqual(suite.parseArguments(['run', '--out', 'x', '--budget', '1', '--model', 'codex:gpt-6-sol', '--leads', 'src', '--lead-only']).leadOnly, true);
 });
 
