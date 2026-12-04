@@ -20,7 +20,7 @@ const AGENT = 'nightshift-reviewer';
 // checker clears only read-only commands inside the working directory, and headless Vibe denies every command that asks for approval.
 const TOOLS = Object.freeze(['read_file', 'bash']);
 // The tools table the launcher writes. Clearing the bash tool's sensitive-file patterns lets a recursive grep run without approval;
-// the private copy holds no Git-ignored file, so no ignored credential file is in reach.
+// a Git-ignored file reaches the private copy only when the controller selects it as an artifact, which every host's reviewer reads.
 const TOOL_SETTINGS = Object.freeze({ bash: Object.freeze({ sensitive_file_patterns: Object.freeze([]) }) });
 // Vibe's output is held whole for parsing, so a runaway stream is cut off below the Windows job's own 32 MiB output capacity.
 const OUTPUT_LIMIT = 24 * 1024 * 1024;

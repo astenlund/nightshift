@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 202812,
-      "sha256": "c07787569caf1c14469982c7328c4d6c2d545af857a87d496f3a9506f3ab06ca"
+      "bytes": 202926,
+      "sha256": "17faaaa554d1d3c947ebb991d9487b6b5e4ce286f36e959f501417c762e46514"
     },
     {
       "path": "internal/runtime/actions.js",
@@ -510,8 +510,8 @@
     },
     {
       "path": "internal/runtime/vibe.js",
-      "bytes": 22855,
-      "sha256": "1395d23316ca27e4a7cfb5a0b99dacc6eae31099a0a54ca78c8cee7be2108284"
+      "bytes": 22899,
+      "sha256": "7086ef6a7bc4b203e8420b2edcc490bf5f3a85ad676b4f00c34edb1f282a601d"
     },
     {
       "path": "internal/runtime/wait.js",
