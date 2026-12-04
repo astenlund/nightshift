@@ -43,7 +43,7 @@ const SYSTEM_VARIABLES = Object.freeze(['PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC
 // from its own table of known models, and Vibe records the entry's other compared fields at their defaults: no top_p, output or
 // context limit and no requirement. Holding an entry does not admit a model; mistral-large-4 and deepseek-4-1 are in no
 // admitted family and are run only by the seeded-defect suite's evaluation launcher. Vibe's model catalog lists no prices for
-// deepseek-4-1, so its entry records 0, which only Vibe's own cost display reads.
+// deepseek-4-1, so its entry records 0. Vibe uses model prices for its cost display and its --max-price limit.
 const MODELS = Object.freeze({
   'glm-5-3': Object.freeze({ name: 'zai-glm-5-3', provider: 'mistral', levels: Object.freeze(['low', 'high', 'max']), low: 'low', temperature: 1.0, input_price: 1.4, output_price: 4.4, auto_compact_threshold: 800000 }),
   'mistral-large-4': Object.freeze({ name: 'mistral-large-4', provider: 'mistral', levels: Object.freeze(['off', 'high']), low: 'off', temperature: 1.0, input_price: 1.36, output_price: 4.18, auto_compact_threshold: 800000 }),
