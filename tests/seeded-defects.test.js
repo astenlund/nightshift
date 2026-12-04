@@ -683,6 +683,26 @@ test('a fixed-report run resumes an interrupted copy and excludes an undispatche
   assert.deepEqual([partial.pooled.tokensPerFixture.denominator, partial.pooled.elapsedMsPerFixture.denominator], [0, 0]);
 });
 
+test('a fixed-report run refuses a source whose lead result was written before its intent settled', async t => {
+  // Arrange
+  const root = scratch(t);
+  writeFixture(root, 'alpha');
+  const source = path.join(root, 'source');
+  await suite.run(options(root, root, { out: source, leadOnly: true }), dependencies(LEAD_WITH_FALSE_FINDING, []));
+  const sourcePaths = suite.runPaths(source, 'alpha__claude-claude-opus-5-5__r1');
+  fs.writeFileSync(sourcePaths.intent('lead'), JSON.stringify({ ...JSON.parse(fs.readFileSync(sourcePaths.intent('lead'), 'utf8')), done: false }));
+  fs.rmSync(sourcePaths.complete);
+  const calls = [];
+
+  // Act
+  const error = await suite.run(options(root, root, { out: path.join(root, 'fixed'), selected: [], leads: source }), dependencies(LEAD_WITH_FALSE_FINDING, calls)).then(() => null, caught => caught);
+
+  // Assert
+  assert.equal(error?.code, 'leads-incomplete');
+  assert.match(error.message, /unfinished fixture runs.*alpha__claude-claude-opus-5-5__r1/);
+  assert.deepEqual(calls, []);
+});
+
 test('a fixed-report run refuses a source without usable lead reports, a skeptic pair and its own fixture selection', async t => {
   // Arrange
   const root = scratch(t);

@@ -448,8 +448,7 @@ function prepareFixedRunFolder(options) {
   return manifest;
 }
 
-// Reads the run folder named by --leads: a finished run of one lead model whose every fixture run holds a complete, uncontaminated
-// lead report with no probe decision pending, since a fixed-report run dispatches skeptics only and never a lead.
+// Reads the source for --leads. Every fixture run must have settled, produced a complete lead report and avoided contamination.
 function leadSource(folder) {
   const manifestFile = path.join(folder, 'manifest.json');
   if (!fs.existsSync(manifestFile)) fail('leads-invalid', `${folder} holds no run manifest`);
@@ -464,10 +463,11 @@ function leadSource(folder) {
     for (let repetition = 1; repetition <= manifest.repeat; repetition++) {
       const key = fixtureRunKey(name, manifest.models[0], repetition);
       const paths = runPaths(folder, key);
-      if (!fs.existsSync(paths.result(reviewingStage(paths))) || stageIncomplete(paths, reviewingStage(paths)) || probeState(paths) === 'awaiting' || contaminated(paths)) unusable.push(key);
+      const stage = reviewingStage(paths);
+      if (!fs.existsSync(paths.complete) || !fs.existsSync(paths.result(stage)) || stageIncomplete(paths, stage) || contaminated(paths)) unusable.push(key);
     }
   }
-  if (unusable.length) fail('leads-incomplete', `${folder} has fixture runs without a usable lead report: ${unusable.join(', ')}; finish them with --retry first`);
+  if (unusable.length) fail('leads-incomplete', `${folder} has unfinished fixture runs, incomplete lead reports or contamination: ${unusable.join(', ')}; finish the source run first and use --retry for incomplete leads or contamination`);
 
   return { folder, manifest, manifestSha256: sha256(bytes), lead };
 }
