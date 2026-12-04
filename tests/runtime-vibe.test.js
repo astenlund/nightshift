@@ -199,6 +199,7 @@ test('the Vibe launcher resumes a session from its retained stores under the ear
   const { args } = resumed.invocation;
   assert.equal(args[args.indexOf('--resume') + 1], 'vibe-session');
   assert.deepEqual([args[args.indexOf('--workdir') + 1], args[args.indexOf('--agent') + 1], args.filter((arg, index) => args[index - 1] === '--enabled-tools')], [resumed.cwd, 'nightshift-reviewer', ['read_file', 'bash']]);
+  assert.ok(resumed.invocation.agent.split('\n').includes('enabled_tools = ["read_file", "bash"]'));
   for (const entry of ['logs/session/unified/vibe-session/CURRENT', 'logs/session/unified/vibe-session/generations/0000000000000000', 'logs/session/plugins/manifests/pinned', 'agents/nightshift-reviewer.toml', 'trusted_folders.toml']) assert.ok(resumed.invocation.home.includes(entry), entry);
   assert.equal(resumed.invocation.systemPrompt, 'The reviewer prompt of the earlier attempt, carried byte for byte.');
   assert.equal(sourceless.error.code, 'resume-unsupported');
