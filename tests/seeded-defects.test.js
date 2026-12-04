@@ -651,6 +651,8 @@ test('a fixed-report run gives every skeptic the source lead report in one claim
   for (const key of ['falseRefuted', 'matchedConfirmed', 'decoysRefuted']) assert.deepEqual([report.pooled[key].numerator, report.pooled[key].denominator], [2, 2], key);
   assert.equal(report.pooled.tokensPerFixture.value, 1000);
   assert.equal(report.leads.model, 'claude:claude-opus-5-5');
+  assert.match(report.leads.manifestSha256 ?? '', /^[a-f0-9]{64}$/);
+  assert.equal(report.leads.manifestSha256, JSON.parse(fs.readFileSync(path.join(fixed, 'manifest.json'), 'utf8')).leads.manifestSha256);
   const sourceLead = suite.runPaths(source, sourceKey).result('lead');
   fs.writeFileSync(sourceLead, JSON.stringify({ ...JSON.parse(fs.readFileSync(sourceLead, 'utf8')), requestId: 'other' }));
   assert.throws(() => suite.grade(fixed, path.join(root, 'none.json')), /no longer the one this run copied/);
@@ -886,6 +888,39 @@ test('comparisons flag confounding, informational differences and stale targets'
   assert.equal(both.confounded.length, 1);
   assert.match(both.confounded[0], /more than one varied input/);
   assert.deepEqual(probed.confounded, ['fixture runs graded with executed probes (baseline 0, later 1)']);
+});
+
+test('comparisons distinguish run modes and identify fixed-report sources by manifest hash', t => {
+  // Arrange
+  const root = scratch(t);
+  const report = {
+    fixtureSetHash: 'f1', graderHash: 'g1', rulesHash: 'r1', identities: [],
+    byModel: { 'codex:gpt-6-sol': {} }, pooled: { provisional: false },
+  };
+  const fixed = (folder, manifestSha256) => ({ leads: { folder, model: 'codex:gpt-6-sol', manifestSha256 } });
+  const reports = {
+    ordinary: {},
+    leadOnly: { leadOnly: true },
+    first: fixed('source', 'hash1'),
+    replacement: fixed('source', 'hash2'),
+    moved: fixed('archive', 'hash1'),
+    legacy: fixed('source'),
+  };
+  for (const [name, fields] of Object.entries(reports)) {
+    const folder = path.join(root, name);
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, 'report.json'), JSON.stringify({ ...report, ...fields }));
+  }
+
+  // Act
+  const confounds = (baseline, later) => suite.compare(path.join(root, baseline), path.join(root, later), path.join(root, 'none.json')).confounded;
+
+  // Assert
+  assert.deepEqual(confounds('ordinary', 'leadOnly'), ['run mode (baseline ordinary, later lead-only)']);
+  assert.deepEqual(confounds('ordinary', 'first'), ['run mode (baseline ordinary, later fixed-report)']);
+  assert.deepEqual(confounds('first', 'replacement'), ['different or unidentified fixed-report sources']);
+  assert.deepEqual(confounds('first', 'legacy'), ['different or unidentified fixed-report sources']);
+  assert.deepEqual(confounds('first', 'moved'), []);
 });
 
 test('a comparison counts a changed dispatching harness as a confound and gives each change beside the spread and the targets', t => {

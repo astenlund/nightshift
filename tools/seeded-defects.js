@@ -1475,7 +1475,7 @@ function grade(runFolder, targetsFile = path.join(SUITE_ROOT, 'targets.json')) {
     fixtureSetHash: manifest.fixtureSetHash,
     rulesHash: manifest.rulesHash,
     ...(manifest.reviewModel ? { reviewModelSha256: manifest.reviewModel.sha256 } : {}),
-    ...(manifest.leads ? { leads: { folder: manifest.leads.folder, model: modelLabel(manifest.leads.model) } } : {}),
+    ...(manifest.leads ? { leads: { folder: manifest.leads.folder, model: modelLabel(manifest.leads.model), manifestSha256: manifest.leads.manifestSha256 } } : {}),
     ...(manifest.leadOnly ? { leadOnly: true } : {}),
     // Grading reads only this file, so the launcher stays out of the grader's identity.
     graderHash: sha256(fs.readFileSync(__filename)),
@@ -1561,6 +1561,10 @@ function compare(baselineFolder, laterFolder, targetsFile = path.join(SUITE_ROOT
   // have none.
   const probed = report => report.probed?.length ?? 0;
   if (probed(baseline) !== probed(later)) confounds.push(`fixture runs graded with executed probes (baseline ${probed(baseline)}, later ${probed(later)})`);
+  const modeOf = report => report.leadOnly ? 'lead-only' : report.leads ? 'fixed-report' : 'ordinary';
+  if (modeOf(baseline) !== modeOf(later)) confounds.push(`run mode (baseline ${modeOf(baseline)}, later ${modeOf(later)})`);
+  const baselineSource = baseline.leads?.manifestSha256;
+  if (baseline.leads && later.leads && (!baselineSource || baselineSource !== later.leads.manifestSha256)) confounds.push('different or unidentified fixed-report sources');
   const hashesOf = (report, field) => [...new Set(report.identities.map(identity => identity[field]))].sort().join();
   // The dispatching harness is held equal in every comparison, so a change to it confounds whatever else varied.
   if (hashesOf(baseline, 'harness') !== hashesOf(later, 'harness')) confounds.push('dispatching harness');
