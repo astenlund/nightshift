@@ -38,7 +38,7 @@ In a real run, the user makes some decisions that a benchmark cannot wait for. B
 
 The cases are review cycles that took several rounds in real deliveries. They are mined from the run stores and Git history of projects that use Nightshift. The mining is read-only and spends no model tokens. A case qualifies when:
 
-- its change is in the code category, preferably software source code, which no pair review run has tested;
+- its change is in the code category, preferably software source code, which no pair review run had tested before this benchmark;
 - the historical loop took between three and eight completed fresh assessments of that kind, an incomplete assessment counting only once its resumed turn completed it;
 - the state that the first fresh assessment reviewed can be rebuilt, either because it matches a commit or because the runtime's input cache still holds it; and
 - its change is small among the qualifying cases, since fixture size dominates cost.
