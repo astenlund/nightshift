@@ -272,6 +272,20 @@ test('a Vibe model no family admits passes the gate as its gate candidate in bot
   assert.deepEqual(Object.keys(report.byModel), ['vibe:mistral-large-4']);
 });
 
+test('the evaluation launcher creates the attempt folder the Vibe launcher writes its prompt into, as the runtime does', async t => {
+  // Arrange
+  const root = scratch(t);
+  const artifacts = path.join(root, 'reviews', 'request', 'attempt-1');
+  const { runVibe } = require('../tools/seeded-defects/vibe-launcher');
+
+  // Act
+  const error = await runVibe({ host: 'codex', model: 'deepseek-4-1', cwd: path.join(root, 'project'), protectedRoot: root, artifacts, executable: process.execPath, readVibeVersion: () => '2.0.0' }).then(() => null, caught => caught);
+
+  // Assert
+  assert.equal(error?.code, 'vibe-version-unsupported');
+  assert.equal(fs.existsSync(artifacts), true);
+});
+
 test('an evaluated stage whose saved request does not rebuild the runtime prompt fails before its host starts', async t => {
   // Arrange
   const root = scratch(t);
