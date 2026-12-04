@@ -136,7 +136,7 @@ On 2026-12-03 the user set the aggregate budget for the cases after the pilot at
 
 The benchmark runs one case at a time. Through the pilot it paused after each case until the user gave the go-ahead for the next, because the user's usage budget reset daily; on 2026-12-03 the user lifted that pause, so later cases run back to back within the aggregate budget.
 
-**What a cap guarantees.** No harness can stop a model session partway through a turn without losing that turn, so a cap bounds spending to the cap plus at most one step. Before each step, the harness reserves the largest cost seen so far for a step of the same kind in the case, or a configured default when there is none, and starts the step only when that reservation fits in what remains. Steps that run in parallel reserve together. Where a host offers a hard limit for one session, the harness also sets it. A run that stops on the cap is recorded as stopped, with its measures at that point, and the report states any overrun.
+**What a cap guarantees.** No harness can stop a model session partway through a turn without losing that turn, so a cap bounds spending to the cap plus the overruns of the steps that started together in the last batch, such as arm B's two leads. Before each step, the harness reserves the largest cost seen so far for a step of the same kind in the case, or a configured default when there is none, and starts the step only when that reservation fits in what remains. Steps that run in parallel reserve together. Where a host offers a hard limit for one session, the harness also sets it. A run that stops on the cap is recorded as stopped, with its measures at that point, and the report states any overrun.
 
 ## Results
 
