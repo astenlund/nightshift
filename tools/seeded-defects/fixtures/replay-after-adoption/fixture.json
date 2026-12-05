@@ -7,8 +7,8 @@
       "dimension": "security-data-safety",
       "file": "src/runs.js",
       "lines": [
-        19,
-        22
+        28,
+        31
       ],
       "severity": "critical",
       "consequence": "Replaying a recorded request after adoption reinstalls the former owner and rewrites the run's state without checking who owns it now.",
@@ -23,7 +23,7 @@
       "file": "src/runs.js",
       "lines": [
         11,
-        12
+        17
       ],
       "severity": "minor",
       "consequence": "adopt and update use the result of runs.get without checking it, so an unknown run id fails with an internal TypeError that does not name the run.",

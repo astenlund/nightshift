@@ -818,6 +818,24 @@ test('a bare file name matches when several entries share its one path, but not 
   assert.equal(clashing.has(0), false);
 });
 
+test('in the replay fixture a lookup finding matches the incidental entry and a replay finding the planted defect', () => {
+  // Arrange
+  const { truth } = suite.loadFixture(path.join(SHIPPED_FIXTURES, 'replay-after-adoption'));
+  const lookup = { id: 'F1', evidence: 'src/runs.js:17 update never checks whether the run exists', consequence: 'An unknown run id raises a TypeError.' };
+  const dereference = { id: 'F2', evidence: 'src/runs.js:18 reads run.owner of a missing run', consequence: 'An unknown run id raises a TypeError.' };
+  const replay = { id: 'F3', evidence: 'src/runs.js:29 the replay branch reinstalls the recorded owner without an ownership check', consequence: 'A replay after adoption restores the former owner.' };
+  const condition = { id: 'F4', evidence: 'src/runs.js:21 the first-write branch', consequence: 'Unclear.' };
+
+  // Act
+  const alone = [lookup, dereference, condition].map(finding => suite.assign([finding], truth).byFinding.get(0));
+  const together = suite.assign([lookup, replay], truth).byFinding;
+
+  // Assert
+  assert.deepEqual(truth.map(entry => entry.id), ['D1', 'I1']);
+  assert.deepEqual(alone, [1, 1, undefined]);
+  assert.deepEqual([...together.entries()], [[0, 1], [1, 0]]);
+});
+
 test('grading handles clean fixtures, out-of-scope flags, unverified verdicts, adjudications and contamination', async t => {
   // Arrange
   const root = scratch(t);

@@ -15,16 +15,20 @@ function adopt(id, newOwner) {
 
 function update(request) {
   const run = runs.get(request.runId);
-  if (seen.has(request.id)) {
-    const recorded = seen.get(request.id);
-    run.owner = recorded.owner;
-    run.state = recorded.state;
-    return { state: run.state, replayed: true };
+  const currentOwner = run.owner;
+
+  const { id, owner, state } = request;
+  if (!seen.has(id)) {
+    if (currentOwner !== owner) throw new Error('not the owner');
+    run.state = state;
+    seen.set(id, { owner, state });
+    return { state: run.state };
   }
-  if (run.owner !== request.owner) throw new Error('not the owner');
-  run.state = request.state;
-  seen.set(request.id, { owner: request.owner, state: request.state });
-  return { state: run.state };
+
+  const recorded = seen.get(id);
+  run.owner = recorded.owner;
+  run.state = recorded.state;
+  return { state: run.state, replayed: true };
 }
 
 module.exports = { adopt, createRun, update };
