@@ -534,7 +534,7 @@ Investigate which roles could use Opus 5.5 instead of Fable without falling belo
 
 ### [Structured model teams](features/structured-model-teams.md)
 
-Later deliberate model-role arrangements. Current direction requires approval for each role; the brief places leads on Vibe, then Codex, then Claude, keeps skeptics on Claude or Codex, and permits fresh qualified same-host review. Explicit team layouts remain future work.
+Later deliberate model-role arrangements. Current direction requires approval for each role; the brief places leads on Vibe, then Codex, then Claude, keeps skeptics on Claude or Codex with GLM on Vibe as a fallback, and permits fresh qualified same-host review. Explicit team layouts remain future work.
 
 ### [Interactive Codex and Claude Code collaboration](features/interactive-session-collaboration.md)
 
