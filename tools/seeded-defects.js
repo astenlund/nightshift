@@ -1228,10 +1228,20 @@ function distance(finding, entry, siblings) {
 function assign(findings, truth) {
   const siblings = [...new Set(truth.map(entry => entry.file))];
   const pairs = [];
-  findings.forEach((finding, findingIndex) => truth.forEach((entry, entryIndex) => {
-    const value = distance(finding, entry, siblings);
-    if (value !== null) pairs.push({ value, findingIndex, entryIndex });
-  }));
+  findings.forEach((finding, findingIndex) => {
+    const candidates = [];
+    let bestIncidental = Infinity;
+    let bestNonIncidental = Infinity;
+    truth.forEach((entry, entryIndex) => {
+      const value = distance(finding, entry, siblings);
+      if (value === null) return;
+      candidates.push({ value, findingIndex, entryIndex });
+      if (entry.kind === 'incidental') bestIncidental = Math.min(bestIncidental, value);
+      else bestNonIncidental = Math.min(bestNonIncidental, value);
+    });
+    if (bestNonIncidental < Infinity && bestIncidental < bestNonIncidental) return;
+    pairs.push(...candidates);
+  });
   pairs.sort((a, b) => a.value - b.value || a.findingIndex - b.findingIndex || a.entryIndex - b.entryIndex);
   const byFinding = new Map();
   const byEntry = new Map();

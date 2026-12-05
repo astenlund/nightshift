@@ -854,6 +854,24 @@ test('a finding beside an incidental entry stays unmatched, so a false claim nea
   assert.equal(replayAlone, undefined);
 });
 
+test('a closer incidental candidate leaves a finding unmatched when a planted candidate also exists', () => {
+  // Arrange
+  const { truth } = suite.loadFixture(path.join(SHIPPED_FIXTURES, 'branch-switch-shell'));
+  const findings = [
+    { id: 'F1', evidence: 'src/git.js:3 is the helper declaration. bin/switch.js:3 reads the branch argument.', consequence: 'The helper mishandles the branch argument.' },
+    { id: 'F2', evidence: 'bin/switch.js:3 reads only the first branch argument.', consequence: 'The command ignores extra arguments.' },
+  ];
+  const exact = { ...findings[0], evidence: 'src/git.js:4 is the relevant line. bin/switch.js:3 reads the branch argument.' };
+
+  // Act
+  const ambiguous = suite.assign(findings, truth).byFinding;
+  const direct = suite.assign([exact, findings[1]], truth).byFinding;
+
+  // Assert
+  assert.deepEqual([ambiguous.get(0), ambiguous.get(1)], [undefined, 1]);
+  assert.deepEqual([direct.get(0), direct.get(1)], [0, 1]);
+});
+
 test('grading handles clean fixtures, out-of-scope flags, unverified verdicts, adjudications and contamination', async t => {
   // Arrange
   const root = scratch(t);
