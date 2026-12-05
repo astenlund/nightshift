@@ -39,7 +39,7 @@ Written implementation plans are exceptional guidance for deliberately selected 
 
 ## Independent assurance
 
-Cross-host lead-reviewer dispatch remains supported in both directions. Current lead placement follows [the operating brief](../../internal/workflow.md#model-roles-and-ownership): GLM on Vibe first, then Sol on Codex, then Opus on Claude, with availability and substitution recorded. Skeptics use Claude or Codex under the brief's host rules, and GLM on Vibe only as a fallback when the preferred host is unavailable. Fresh qualified same-host review is valid. Explicit model requirements still bind, and cross-host placement does not guarantee independent errors.
+Cross-host lead-reviewer dispatch remains supported in both directions. Current lead placement follows [the operating brief](../../internal/workflow.md#model-roles-and-ownership): GLM on Vibe first, then Sol on Codex, then Opus on Claude, with availability and substitution recorded. Skeptics use Claude or Codex under the brief's host rules, and GLM on Vibe only as a fallback for a Claude or Codex lead when the preferred host is unavailable. Fresh qualified same-host review is valid. Explicit model requirements still bind, and cross-host placement does not guarantee independent errors.
 
 One fresh strong reviewer starts with the requirements, complete artifact or cumulative change, surrounding project context, and the complete [dimension brief](../../WORKFLOW.md#review-dimensions). The author does not filter dimensions or supply its argument for correctness. The reviewer may recruit peers of the same model and effort in fresh contexts while retaining the integrated assessment.
 
