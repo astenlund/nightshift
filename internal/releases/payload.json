@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 203113,
-      "sha256": "992f399d0ac6c23d9322a61004f2dce5e80b3b889b44c9911ed9d3bb39f7ea12"
+      "bytes": 203154,
+      "sha256": "1a7ea0f07f1c3fa19fdd0fdc5c5bba8fe732e439931785700d8b748871569ae5"
     },
     {
       "path": "internal/runtime/actions.js",
@@ -355,8 +355,8 @@
     },
     {
       "path": "internal/runtime/models.js",
-      "bytes": 4100,
-      "sha256": "06bdf3db5d160742cd9f08fed17c329fbf13cd0905232bfe311538461953c2ee"
+      "bytes": 3973,
+      "sha256": "120a7e39585660a2288150d4f5428d8fef3a1ed2c4b75c4c6fe233ef7d53375e"
     },
     {
       "path": "internal/runtime/native-history.js",
@@ -595,8 +595,8 @@
     },
     {
       "path": "internal/workflow.md",
-      "bytes": 47916,
-      "sha256": "2ac1ec62ee51b1ade2d82f6f9646d057ba6e21ab4aacbf0f46b31dcc96a49566"
+      "bytes": 48294,
+      "sha256": "b2db43b67af3c73d1650e25a9290fcd4ca09e80baf35956fdd3dcf42d35cdc23"
     },
     {
       "path": "skills/exploring/SKILL.md",

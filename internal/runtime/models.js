@@ -7,11 +7,11 @@ const family = (floor, roles = BOTH_ROLES) => Object.freeze({ floor: Object.free
 
 // The strong reviewer models a gated assessment admits: the minimum version of each family per host and the roles it is admitted
 // for. Any later version of a listed family qualifies; another family, a lower version or an identifier outside its family's plain
-// form does not. GLM on Vibe leads assessments but never validates findings as a skeptic, the role that filters noise.
+// form does not.
 const ADMITTED_FAMILIES = Object.freeze({
   claude: Object.freeze({ opus: family([5, 5]), fable: family([5, 1]) }),
   codex: Object.freeze({ sol: family([6]), astra: family([6]) }),
-  vibe: Object.freeze({ glm: family([5, 3], Object.freeze(['lead'])) }),
+  vibe: Object.freeze({ glm: family([5, 3]) }),
 });
 
 // Each host's plain identifier form. A version part has at most three digits and no leading zero, so a dated snapshot such as

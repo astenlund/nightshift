@@ -620,24 +620,20 @@ test('a clean fresh Vibe docs lead makes the task\'s docs review current', async
   assert.equal(f.brief().docsReviewCurrent, true);
 });
 
-test('a Vibe skeptic is refused at dispatch and at import for its role', async t => {
+test('a GLM skeptic on Vibe is admitted at dispatch and its receipt imports', async t => {
   // Arrange
   const f = fixture(t);
   const lead = await f.dispatch({ kind: 'code', candidates: [OPUS] }, { findings: [finding('boundary')] });
   await f.act({ action: 'review', receipt: f.receipt(lead) });
   const findings = f.task().findings;
-  const skeptic = await f.dispatch({ kind: 'skeptic', candidates: [SOL], findings }, { findings: findings.map(item => verdict(item.id)) });
-  const saved = JSON.parse(fs.readFileSync(skeptic.receiptFile, 'utf8'));
-  fs.writeFileSync(skeptic.receiptFile, JSON.stringify({ ...saved, host: 'vibe', model: 'glm-5-3' }));
 
   // Act
-  const refused = await f.dispatch({ kind: 'skeptic', candidates: [GLM], findings }).then(() => null, error => error);
-  const imported = () => readReceipt(f.root, f.receipt(skeptic), f.store.read(), 'task');
+  const skeptic = await f.dispatch({ kind: 'skeptic', candidates: [GLM], findings }, { findings: findings.map(item => verdict(item.id)) });
+  const imported = readReceipt(f.root, f.receipt(skeptic), f.store.read(), 'task');
 
   // Assert
-  assert.equal(refused.code, 'review-strength');
-  assert.match(refused.message, /skeptic role/);
-  assert.throws(imported, { code: 'invalid-receipt', message: /skeptic role/ });
+  assert.deepEqual([skeptic.receipt.host, skeptic.receipt.model], ['vibe', 'glm-5-3']);
+  assert.deepEqual([imported.host, imported.model], ['vibe', 'glm-5-3']);
 });
 
 test('the glm alias resolves to the newest launcher entry for a candidate and a required model, and the receipt records it', async t => {

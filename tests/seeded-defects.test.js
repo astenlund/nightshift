@@ -215,7 +215,7 @@ test('a run dispatches a lead and a skeptic in separate repositories, shuffles c
   assert.equal(report.whole, false);
 });
 
-test('a Vibe lead runs as an admitted candidate while a Vibe skeptic passes the gate as its gate candidate, and the records name both', async t => {
+test('an admitted Vibe model runs as an admitted candidate in both stages, and the records name it', async t => {
   // Arrange
   const root = scratch(t);
   writeFixture(root, 'alpha');
@@ -232,10 +232,9 @@ test('a Vibe lead runs as an admitted candidate while a Vibe skeptic passes the 
   // Assert
   assert.equal(result.stopped, null);
   assert.deepEqual(calls.map(call => [call.kind, call.options.host, call.options.model]), [['code', 'vibe', 'glm-5-3'], ['skeptic', 'vibe', 'glm-5-3']]);
-  assert.equal(lead.evaluation, undefined);
-  assert.deepEqual(skeptic.evaluation, { host: 'vibe', model: 'glm-5-3', gateCandidate: { host: 'codex', model: 'gpt-6-sol' } });
+  assert.deepEqual([lead.evaluation, skeptic.evaluation], [undefined, undefined]);
   assert.deepEqual([leadReceipt.host, leadReceipt.model, leadReceipt.attempts[0].host], ['vibe', 'glm-5-3', 'vibe']);
-  assert.deepEqual([skepticReceipt.host, skepticReceipt.model, skepticReceipt.attempts[0].host, skepticReceipt.attempts[0].model], ['vibe', 'glm-5-3', 'codex', 'gpt-6-sol']);
+  assert.deepEqual([skepticReceipt.host, skepticReceipt.model, skepticReceipt.attempts[0].host, skepticReceipt.attempts[0].model], ['vibe', 'glm-5-3', 'vibe', 'glm-5-3']);
   assertVibePrompts(calls);
   assert.deepEqual(Object.keys(report.byModel), ['vibe:glm-5-3']);
 });
@@ -1686,7 +1685,7 @@ test('a reconciled evaluated-host dispatch keeps its evaluation attribution', as
   const root = scratch(t);
   writeFixture(root, 'alpha');
   const calls = [];
-  const evaluated = { host: 'vibe', id: 'glm-5-3' };
+  const evaluated = { host: 'vibe', id: 'mistral-large-4' };
   await suite.run(options(root, root, { models: [evaluated] }), dependencies(LEAD_FINDS_DEFECT, calls));
   const paths = suite.runPaths(path.join(root, 'run'), suite.fixtureRunKey('alpha', evaluated, 1));
   const intent = JSON.parse(fs.readFileSync(paths.intent('skeptic'), 'utf8'));
@@ -1700,7 +1699,7 @@ test('a reconciled evaluated-host dispatch keeps its evaluation attribution', as
   await suite.run(options(root, root, { models: [evaluated] }), dependencies(LEAD_FINDS_DEFECT, calls));
 
   // Assert
-  assert.deepEqual(JSON.parse(fs.readFileSync(paths.result('skeptic'), 'utf8')).evaluation, { host: 'vibe', model: 'glm-5-3', gateCandidate: { host: 'codex', model: 'gpt-6-sol' } });
+  assert.deepEqual(JSON.parse(fs.readFileSync(paths.result('skeptic'), 'utf8')).evaluation, { host: 'vibe', model: 'mistral-large-4', gateCandidate: { host: 'codex', model: 'gpt-6-sol' } });
   assert.equal(calls.length, 2);
 });
 

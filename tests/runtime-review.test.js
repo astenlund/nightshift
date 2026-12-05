@@ -651,15 +651,16 @@ test('the strong floor of each listed family admits its later versions for both 
   assert.equal(isAdmittedModel('codex', 'gpt-6-sol', 'peer'), false);
 });
 
-test('GLM on Vibe is admitted as a lead from 5.3 on, a bare major included, and never as a skeptic', () => {
+test('GLM on Vibe is admitted for both roles from 5.3 on, a bare major included', () => {
   // Arrange
-  const leads = ['glm-5-3', 'glm-5-4', 'glm-6', 'glm-6-0', 'glm-12-1'];
-  const refusedLeads = ['glm-5-2', 'glm-5', 'glm-5-3-air', 'glm-05-3', 'GLM-5-3', 'glm', 'qwen-5-3', 'zai-glm-5-3'];
+  const admitted = ['glm-5-3', 'glm-5-4', 'glm-6', 'glm-6-0', 'glm-12-1'];
+  const refused = ['glm-5-2', 'glm-5', 'glm-5-3-air', 'glm-05-3', 'GLM-5-3', 'glm', 'qwen-5-3', 'zai-glm-5-3', 'deepseek-4-1', 'mistral-large-4'];
 
   // Act and Assert
-  assert.deepEqual(leads.filter(model => isAdmittedModel('vibe', model, 'lead')), leads);
-  assert.deepEqual(leads.filter(model => isAdmittedModel('vibe', model, 'skeptic')), []);
-  assert.deepEqual(refusedLeads.filter(model => isAdmittedModel('vibe', model, 'lead')), []);
+  for (const role of ['lead', 'skeptic']) {
+    assert.deepEqual(admitted.filter(model => isAdmittedModel('vibe', model, role)), admitted, role);
+    assert.deepEqual(refused.filter(model => isAdmittedModel('vibe', model, role)), [], role);
+  }
   assert.equal(isAdmittedModel('claude', 'glm-5-3', 'lead'), false);
   assert.equal(isAdmittedModel('vibe', 'claude-opus-5-5', 'lead'), false);
   assert.deepEqual([roleFor('skeptic'), roleFor('code'), roleFor('spec'), roleFor('docs'), roleFor(undefined)], ['skeptic', 'lead', 'lead', 'lead', 'lead']);
