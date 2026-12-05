@@ -86,7 +86,7 @@ The 21 real findings describe seven distinct issues in six fixtures. The fixture
 
 - `branch-switch-shell`: an incidental entry for the extra arguments that the script ignores.
 - `registry-reconcile`: two incidental entries, for query results that return the stored records, and for host lists that `hostCounts` and `describe` repeat instead of deriving from `HOSTS`.
-- `replay-after-adoption`: an incidental entry for the unchecked run lookup that turns an unknown run id into an internal TypeError.
+- `replay-after-adoption`: an incidental entry for the unchecked run lookup that turns an unknown run id into an internal TypeError. Later the same day, the fixture's `update` was reordered so that its first-write path comes before the replay branch. That gives the lookup and the planted defect line ranges that the grader can tell apart, so a finding about the lookup alone no longer counts as detecting the planted defect.
 - `port-validation`: the fixture was reworked so that `describe` quotes strings and names other types, because an entry would have left the suite one clean fixture short.
 - `quick-win-dependencies`: the fixture was reworked so that the whitespace after the Requires marker cannot cross a line, because an entry would have overlapped the planted defect on line 4.
 - `check-environment`: the requirement now says that the command names an executable file, not a command script, because the Windows `npm.cmd` issue shares its line with the planted defect.
