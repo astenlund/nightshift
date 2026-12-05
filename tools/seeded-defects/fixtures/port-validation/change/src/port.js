@@ -1,6 +1,6 @@
 function describe(value) {
   try {
-    return String(value);
+    return typeof value === 'string' ? JSON.stringify(value) : `a value of type ${typeof value} (${String(value)})`;
   } catch {
     return `a value of type ${typeof value}`;
   }
