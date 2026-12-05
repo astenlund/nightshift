@@ -1,4 +1,4 @@
-const REQUIRES = /\*\*Requires:\*\*\s*([^\n]*?)\.?\s*$/m;
+const REQUIRES = /\*\*Requires:\*\* *([^\n]*?)\.?\s*$/m;
 
 function requiresOf(entry) {
   const match = REQUIRES.exec(entry.body ?? '');
