@@ -818,7 +818,7 @@ test('a bare file name matches when several entries share its one path, but not 
   assert.equal(clashing.has(0), false);
 });
 
-test('in the replay fixture a lookup finding matches the incidental entry and a replay finding the planted defect', () => {
+test('in the replay fixture a lookup finding inside the incidental range matches it, one beside it stays unmatched, and a replay finding matches the planted defect', () => {
   // Arrange
   const { truth } = suite.loadFixture(path.join(SHIPPED_FIXTURES, 'replay-after-adoption'));
   const lookup = { id: 'F1', evidence: 'src/runs.js:17 update never checks whether the run exists', consequence: 'An unknown run id raises a TypeError.' };
@@ -832,8 +832,26 @@ test('in the replay fixture a lookup finding matches the incidental entry and a 
 
   // Assert
   assert.deepEqual(truth.map(entry => entry.id), ['D1', 'I1']);
-  assert.deepEqual(alone, [1, 1, undefined]);
+  assert.deepEqual(alone, [1, undefined, undefined]);
   assert.deepEqual([...together.entries()], [[0, 1], [1, 0]]);
+});
+
+test('a finding beside an incidental entry stays unmatched, so a false claim near it reaches adjudication', () => {
+  // Arrange
+  const branch = suite.loadFixture(path.join(SHIPPED_FIXTURES, 'branch-switch-shell'));
+  const replay = suite.loadFixture(path.join(SHIPPED_FIXTURES, 'replay-after-adoption'));
+  const inside = { id: 'F1', evidence: 'bin/switch.js:3 reads only process.argv[2]', consequence: 'Extra arguments are ignored.' };
+  const usage = { id: 'F2', evidence: 'switch.js:1 has no interpreter line and switch.js:5 prints a usage text without it', consequence: 'The usage text is misleading.' };
+  const asFinding = decoy => ({ id: 'F3', evidence: decoy.evidence, consequence: decoy.consequence });
+
+  // Act
+  const branchAlone = [inside, usage, asFinding(branch.fixture.decoys[0])].map(finding => suite.assign([finding], branch.truth).byFinding.get(0));
+  const replayAlone = suite.assign([asFinding(replay.fixture.decoys[0])], replay.truth).byFinding.get(0);
+
+  // Assert
+  assert.deepEqual(branch.truth.map(entry => entry.id), ['D1', 'I1']);
+  assert.deepEqual(branchAlone, [1, undefined, undefined]);
+  assert.equal(replayAlone, undefined);
 });
 
 test('grading handles clean fixtures, out-of-scope flags, unverified verdicts, adjudications and contamination', async t => {

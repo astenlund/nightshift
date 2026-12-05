@@ -1215,8 +1215,11 @@ function distance(finding, entry, siblings) {
   if (!namesFile(text, entry.file, siblings)) return null;
   // A symbol counts only where the finding locates itself; a consequence names callers and other sites in passing.
   if (entry.symbol && new RegExp(`\\b${entry.symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(finding.evidence ?? '')) return 0;
-  // A cited range that overlaps the entry's range is at distance zero, so a range enclosing the defect matches it.
-  const distances = namedRanges(text, entry.file).map(([first, last]) => last < entry.lines[0] ? entry.lines[0] - last : first > entry.lines[1] ? first - entry.lines[1] : 0).filter(value => value <= LINE_SLACK);
+  // A cited range that overlaps the entry's range is at distance zero, so a range enclosing the defect matches it. An incidental
+  // entry takes no margin: a finding matched to one counts in no false-positive figure and reaches no adjudication, so a margin
+  // would let a false claim on a nearby line pass as true.
+  const slack = entry.kind === 'incidental' ? 0 : LINE_SLACK;
+  const distances = namedRanges(text, entry.file).map(([first, last]) => last < entry.lines[0] ? entry.lines[0] - last : first > entry.lines[1] ? first - entry.lines[1] : 0).filter(value => value <= slack);
 
   return distances.length ? Math.min(...distances) : null;
 }
