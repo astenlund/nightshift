@@ -365,7 +365,7 @@ function vibeHostFailure(summary, stderr) {
   return stderr.trim() ? boundedHostText(stderr.trim().slice(-HOST_FAILURE_LIMIT)) : null;
 }
 
-// Runs one lead assessment on Mistral Vibe, headless in the dispatch's private copy, under the isolation in vibe.js. Vibe has no
+// Runs one assessment on Mistral Vibe, headless in the dispatch's private copy, under the isolation in vibe.js. Vibe has no
 // structured-output option, so the report schema is stated in the prompt. A resumed session keeps the directory it started in, so a
 // resume runs in the lineage's refreshed copy from a new home seeded with the retained session and plugin stores (vibeResume), under the
 // predecessor's reviewer prompt byte for byte, since Vibe replaces a session's stored system instructions with changed ones. Its JSON

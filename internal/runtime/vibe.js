@@ -1,7 +1,7 @@
 'use strict';
 
-// Mistral Vibe as a reviewer host for leads and skeptics: the launcher's table of model entries, eligibility before reservation, the isolation every
-// attempt runs under, the effective-configuration check, and the report and attribution rules that dispatch and import share.
+// Mistral Vibe's reviewer integration covers model entries, eligibility before reservation, isolation for each attempt,
+// the effective configuration check, and the report and attribution rules that dispatch and import share.
 
 const fs = require('node:fs');
 const path = require('node:path');

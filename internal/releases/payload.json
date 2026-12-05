@@ -295,8 +295,8 @@
     },
     {
       "path": "internal/runtime/hosts.js",
-      "bytes": 28435,
-      "sha256": "52b238b11d4f8422bf8f347870980d85e15016cb457bd28be1f694dcbaf0a2df"
+      "bytes": 28430,
+      "sha256": "61e7c108a5affc751dd9f13e14def71d13a33cd165f292f518b8981a69faf4c5"
     },
     {
       "path": "internal/runtime/legacy-approval-v1.js",
@@ -510,8 +510,8 @@
     },
     {
       "path": "internal/runtime/vibe.js",
-      "bytes": 24381,
-      "sha256": "920c959e03811914a8e5788cc5316da50f9b29efae64df72ac40a69ec8ee905e"
+      "bytes": 24332,
+      "sha256": "11706f931489e08452c7f3caa5da073f5ac8ad3e27910a06cb108d8ab7958e80"
     },
     {
       "path": "internal/runtime/wait.js",
