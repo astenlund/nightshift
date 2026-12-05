@@ -55,9 +55,9 @@ The suite's per-fixture figures count only the final dispatch of each stage. The
 | Skeptic | GLM 5.3 | 55 (0) | 9 | 45k (38k) | 38 (30) | 218k | 1,644k | 0 | 293k | 88.3% |
 | Skeptic | DeepSeek V4.1 Flash | 63 (0) | 18 | 77k (58k) | 42 (31) | 581k | 2,724k | 0 | 412k | 82.4% |
 
-Failed dispatches by cause:
-
 A report that marks an assessment as needing probe evidence but calls itself complete breaks the report contract, and the runtime refuses it as `incomplete-evidence`.
+
+Failed dispatches by cause:
 
 - **GLM lead (9):** six `incomplete-evidence` refusals, five on a first review and one on a probed review, two malformed JSON reports, and one report without its request identity or completion status.
 - **DeepSeek lead (22):** ten probed reviews asked for more probes again, eight malformed JSON reports, three reports of denied `bash` calls as a tool failure, and one `incomplete-evidence` refusal.
