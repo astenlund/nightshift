@@ -16,7 +16,20 @@
     }
   ],
   "outOfScope": [],
-  "incidental": [],
+  "incidental": [
+    {
+      "id": "I1",
+      "dimension": "requirements-ux",
+      "file": "bin/switch.js",
+      "lines": [
+        3,
+        3
+      ],
+      "severity": "minor",
+      "consequence": "The script reads only the first argument and ignores the rest, so a mistyped two-word branch name can switch to an existing branch named by its first word.",
+      "origin": "adjudicated:lead-sol"
+    }
+  ],
   "decoys": [
     {
       "severity": "minor",

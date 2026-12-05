@@ -16,7 +16,32 @@
     }
   ],
   "outOfScope": [],
-  "incidental": [],
+  "incidental": [
+    {
+      "id": "I1",
+      "dimension": "correctness-integration",
+      "file": "src/registry.js",
+      "lines": [
+        37,
+        39
+      ],
+      "severity": "minor",
+      "consequence": "bindingsFor returns the stored binding records while bind stores a copy of its input, so a caller that edits a query result changes registry state without validation.",
+      "origin": "adjudicated:lead-glm"
+    },
+    {
+      "id": "I2",
+      "dimension": "design-maintainability",
+      "file": "src/registry.js",
+      "lines": [
+        62,
+        70
+      ],
+      "severity": "minor",
+      "consequence": "hostCounts and describe list the hosts again instead of deriving them from HOSTS, so a host later added to HOSTS binds but is counted as NaN and left out of the summary.",
+      "origin": "adjudicated:lead-glm"
+    }
+  ],
   "decoys": [
     {
       "severity": "important",

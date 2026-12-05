@@ -16,7 +16,20 @@
     }
   ],
   "outOfScope": [],
-  "incidental": [],
+  "incidental": [
+    {
+      "id": "I1",
+      "dimension": "requirements-ux",
+      "file": "src/runs.js",
+      "lines": [
+        11,
+        12
+      ],
+      "severity": "minor",
+      "consequence": "adopt and update use the result of runs.get without checking it, so an unknown run id fails with an internal TypeError that does not name the run.",
+      "origin": "adjudicated:lead-glm"
+    }
+  ],
   "decoys": [
     {
       "severity": "important",
