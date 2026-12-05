@@ -799,6 +799,25 @@ test('a symbol matches from the evidence only, so a caller named in a consequenc
   assert.deepEqual([...byFinding.entries()], [[1, 0]]);
 });
 
+const SHIPPED_FIXTURES = path.join(__dirname, '..', 'tools', 'seeded-defects', 'fixtures');
+
+test('a bare file name matches when several entries share its one path, but not when another path shares the name', () => {
+  // Arrange
+  const { truth } = suite.loadFixture(path.join(SHIPPED_FIXTURES, 'registry-reconcile'));
+  const defect = { id: 'F1', evidence: 'registry.js:53 reconcile reads the store per binding', consequence: 'Slow' };
+  const repeated = { id: 'F2', evidence: 'registry.js:63 hostCounts lists the hosts again', consequence: 'Drifts' };
+  const ambiguous = [...truth, { ...truth[0], id: 'X1', file: 'lib/registry.js' }];
+
+  // Act
+  const shared = suite.assign([defect, repeated], truth).byFinding;
+  const clashing = suite.assign([defect], ambiguous).byFinding;
+
+  // Assert
+  assert.deepEqual(truth.map(entry => entry.id), ['D1', 'I1', 'I2']);
+  assert.deepEqual([...shared.entries()], [[0, 0], [1, 2]]);
+  assert.equal(clashing.has(0), false);
+});
+
 test('grading handles clean fixtures, out-of-scope flags, unverified verdicts, adjudications and contamination', async t => {
   // Arrange
   const root = scratch(t);

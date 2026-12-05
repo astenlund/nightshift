@@ -1223,7 +1223,7 @@ function distance(finding, entry, siblings) {
 
 // One-to-one assignment over ranked candidate pairs.
 function assign(findings, truth) {
-  const siblings = truth.map(entry => entry.file);
+  const siblings = [...new Set(truth.map(entry => entry.file))];
   const pairs = [];
   findings.forEach((finding, findingIndex) => truth.forEach((entry, entryIndex) => {
     const value = distance(finding, entry, siblings);
