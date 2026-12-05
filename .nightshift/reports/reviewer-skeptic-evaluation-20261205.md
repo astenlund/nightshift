@@ -25,7 +25,7 @@ The whole evaluation spent 38,813,218 tokens of the user's 100,000,000 budget: 1
 | GLM 5.3 | 100% (44/44) | 0.19 (9/48) | 3/8 (0) | 88.6% (39/44) | 5 |
 | DeepSeek V4.1 Flash | 100% (43/43) | 0.43 (20/47) | 4/8 (2) | 88.4% (38/43) | 3 |
 
-Every lead found every planted defect. The models differ in false findings, overreach and cost. DeepSeek raised the most false findings, about ten times Sol's rate, and it was the only lead that marked out-of-scope issues as required. Location matching missed eight correct GLM and DeepSeek findings, for example where a finding cited no line number. The adjudicators attributed those to their planted entries, and the detection figures count them. One DeepSeek fixture run, `journal-append-race` in its first repetition, kept asking for probes through three rounds and never completed, so DeepSeek's figures cover 47 fixture runs.
+Every lead found every planted defect in the fixture runs it completed. The models differ in false findings, overreach and cost. DeepSeek raised the most false findings, about ten times Sol's rate, and it was the only lead that marked out-of-scope issues as required. Location matching missed eight correct GLM and DeepSeek findings, for example where a finding cited no line number. The adjudicators attributed those to their planted entries, and the detection figures count them. One DeepSeek fixture run, `journal-append-race` in its first repetition, kept asking for probes through three rounds and never completed, so DeepSeek's figures cover 47 fixture runs.
 
 ## Skeptic results on Sol's reports
 
@@ -38,7 +38,7 @@ Each skeptic judged the claims of the same 48 Sol reports: Sol's findings and th
 | GLM 5.3 | 100% (90/90) | 42/42 | 48/48 | 0/2 | 2 |
 | DeepSeek V4.1 Flash | 100% (88/88) | 41/41 | 47/47 | 0/2 | 3 |
 
-Every skeptic ruled every claim it completed in agreement with the answer key. The fixtures cannot tell these skeptics apart on the harder judgment, which is whether an accurate but debatable finding is worth raising. Only two of Sol's 48 reports held a finding that the adjudication ruled false, and every skeptic confirmed both. The user decided both of those findings after the adjudicators could not agree, which shows how close those calls were. A skeptic's accuracy here therefore measures whether it can refute an outright false claim and confirm an outright true one, and all four can. The models differ in reliability and cost, as the next section shows. [Harder fixtures for lead review and skeptic evaluation](../features/harder-review-fixtures.md) tracks fixtures that would give skeptics more hard calls.
+Every skeptic confirmed every matched finding and refuted every decoy in the fixture runs it completed. The skeptic accuracy figure counts those two kinds of verdict. The grader separately counts how often a skeptic refuted a lead finding that adjudication ruled false. Only two of Sol's 48 reports held such a finding, and every skeptic confirmed both. The user ruled both findings false after the adjudicators could not agree. Two cases give little evidence for choosing among skeptics on whether a plausible finding is worth raising. The models differ in reliability and cost, as the next section shows. [Harder fixtures for lead review and skeptic evaluation](../features/harder-review-fixtures.md) tracks fixtures that would give skeptics more hard calls.
 
 ## Cost, time and reliability
 
@@ -67,7 +67,7 @@ A report that marks an assessment as needing probe evidence but calls itself com
 
 No host recorded a failed model call: Claude Code's streams hold no retry events, Codex's event streams hold no `error` events, and the Vibe journals hold no failed completions. Vibe journals do record tool failures, mostly denied `bash` commands: 37 for the GLM lead, 122 for the DeepSeek lead, 25 for the GLM skeptic and 82 for the DeepSeek skeptic. Opus recorded one, and the Codex events do not report them.
 
-At list prices, Claude Code reported $6.60 for the 48 Opus lead dispatches and $8.33 for the 50 Opus skeptic dispatches. Codex and Vibe report no cost, and the Vibe launcher records prices of 0 for both Vibe models, so this report gives no money figure for Sol, GLM or DeepSeek; the token split above lets a reader apply current prices. The wall times depend on each provider's latency during the runs, which ran at different times on 2026-12-04 and 2026-12-05, so differences of a few seconds carry little weight.
+At list prices, Claude Code reported $6.60 for the 48 Opus lead dispatches and $8.33 for the 50 Opus skeptic dispatches. The saved Codex events report token usage. Vibe estimates cost from the prices the launcher configures. The saved GLM export applies the full input price to cached input, and the launcher sets both prices to zero for DeepSeek. The table gives the token counts readers need to estimate costs for Sol, GLM and DeepSeek at the prices they pay. The wall times depend on each provider's latency during the runs, which ran at different times on 2026-12-04 and 2026-12-05, so differences of a few seconds carry little weight.
 
 ## Adjudication
 
@@ -82,7 +82,7 @@ By the session totals of each host, the adjudication used about 2.76M cache-read
 
 ## Answer-key changes
 
-The 21 real findings describe seven distinct issues in six fixtures. The fixture loader refuses truth entries that lie within three lines of each other, and the suite needs at least three clean fixtures, so the user decided how to record each:
+The 21 real findings describe seven distinct issues in six fixtures. The fixture loader widens both line ranges by three lines when it checks truth entries in the same file for overlap. The suite also needs at least three clean fixtures. The user made the following decisions under those constraints.
 
 - `branch-switch-shell`: an incidental entry for the extra arguments that the script ignores.
 - `registry-reconcile`: two incidental entries, for query results that return the stored records, and for host lists that `hostCounts` and `describe` repeat instead of deriving from `HOSTS`.
@@ -91,11 +91,11 @@ The 21 real findings describe seven distinct issues in six fixtures. The fixture
 - `quick-win-dependencies`: the fixture was reworked so that the whitespace after the Requires marker cannot cross a line, because an entry would have overlapped the planted defect on line 4.
 - `check-environment`: the requirement now says that the command names an executable file, not a command script, because the Windows `npm.cmd` issue shares its line with the planted defect.
 
-The user chose minor severity for the entries in `port-validation` and for the query results in `registry-reconcile`, where the adjudicators' drafts differed; grading reads no incidental entry's severity. These edits change the fixture set hash, so they apply to later runs, and this evaluation's figures stay as graded.
+The adjudicators' drafts differed on severity for the `port-validation` issue and the query results in `registry-reconcile`. The user rated both issues minor. The grader ignores severity on incidental entries such as the one for the query results. These edits change the fixture set hash, so they apply to later runs, and this evaluation's figures stay as graded.
 
 ## Limits
 
 - Each lead and skeptic ran two repetitions per fixture, so the figures carry no estimate of their own spread beyond what the two repetitions show in `report.json`.
 - The skeptic comparison rests on one lead's reports. Sol's reports hold few false findings, so the figure for refuting false findings has a denominator of two per skeptic.
-- Retries were capped at the passes listed under Method. A model that fails more often reaches its final figures with more retries, so its final-dispatch figures overstate its reliability; the all-in figures and failure counts show the difference.
+- The controller retried the lead runs until every fixture run but one completed, and it stopped the skeptic run after two retry passes. A model that fails more often reaches its final figures with more retries, so its final-dispatch figures overstate its reliability; the all-in figures and failure counts show the difference.
 - The probe scripts ran with the full environment of the controller's process, after the controller read each one, as the suite's verification environment allows.
