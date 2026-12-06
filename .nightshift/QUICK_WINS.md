@@ -791,7 +791,7 @@ State in [the operating brief](../internal/workflow.md) that a recorded check ca
 
 Recorded at the user's inbox triage of 2026-12-06 from the maintainer inbox report `2026-12-04-check-and-probe-operating-lessons.md`. In disco-elysium-companion delivery `86b60dec` on 3.3.48, a GLM docs lead requested a read-only search probe whose `paths` named `core/tests/Test-Section11Probes.ps1`, a file that does not exist. The runtime ran the probe. Because a declared path did not resolve, the stored result fell back to the whole-inventory digest comparison, so the next documentation edit withheld it (`withheldProbes` with `comparison: "digest"`). The resumed lead then reported incomplete again and requested the same probe, which ran a second time before its result was attached. The runtime followed [the finding-scoped evidence spec](specs/finding-scoped-evidence.md). When a declared path does not resolve in the requesting receipt's context snapshot, the spec calls for a whole-inventory comparison before launch and a digest comparison at handoff.
 
-Have the runtime refuse a probe whose declared paths do not resolve in its copy, or return it to the reviewer and name the unresolved paths. Update the spec to match. Runtime changes ship with a version increase. Tracking does not authorize implementation.
+Have the runtime refuse a probe whose declared paths do not resolve in the requesting receipt's context snapshot, or return it to the reviewer and name the unresolved paths. Update the spec to match. Runtime changes ship with a version increase. Tracking does not authorize implementation.
 
 ### Attach a check's earliest failing series beside its latest
 
