@@ -48,12 +48,27 @@ function continuedDispatch(root, state, target, requestId) {
   const receipt = dispatchReceipt(root, worker);
   requireCondition(receipt, 'incomplete-dispatch', 'Only a dispatch that produced a receipt can be continued');
   requireCondition(typeof receipt.session === 'string' && receipt.session.trim(), 'sessionless-dispatch', 'The named dispatch recorded no native session');
-  // A worker's host is recorded only when its dispatch completes or resumes, so session identity decides membership.
-  const sameSession = state.workers.filter(candidate => candidate === worker || candidate.session === receipt.session && (candidate.host ?? receipt.host) === receipt.host);
+  const sameSession = sessionWorkers(state, worker, receipt);
   requireCondition(!sameSession.some(workerIsActive), 'session-held', 'An active or unverified worker holds this native session; reconcile it before continuing the session');
   const latest = sameSession.filter(candidate => dispatchReceipt(root, candidate)).at(-1);
   requireCondition(latest.id === worker.id, 'superseded-dispatch', `A later dispatch continued this session; name ${latest.id} instead`);
   return { worker, receipt };
+}
+
+// The workers of a dispatch's native session: the dispatch itself and every worker on the same session and host. A worker's host is
+// recorded only when its dispatch completes or resumes, so session identity decides membership.
+function sessionWorkers(state, worker, receipt) {
+  return state.workers.filter(candidate => candidate === worker || candidate.session === receipt.session && (candidate.host ?? receipt.host) === receipt.host);
+}
+
+// The active or unverified worker holding the native session of a dispatch, which continuing that session would refuse with
+// session-held, or null.
+function sessionHolder(root, state, requestId) {
+  const worker = state.workers.find(candidate => candidate.id === requestId);
+  const receipt = worker && dispatchReceipt(root, worker);
+  if (!receipt?.session) return null;
+
+  return sessionWorkers(state, worker, receipt).find(workerIsActive) ?? null;
 }
 
 // The latest dispatch of a reviewer lineage on an owner that produced a receipt, which a resume or replacement names, or null.
@@ -198,4 +213,4 @@ function resolveContinuation(root, state, target, review) {
   };
 }
 
-module.exports = { closureRoute, continuesRecord, latestDispatchOf, lineageOf, resolveContinuation, vibeResumeSource };
+module.exports = { closureRoute, continuesRecord, latestDispatchOf, lineageOf, resolveContinuation, sessionHolder, vibeResumeSource };

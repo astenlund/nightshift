@@ -8,7 +8,7 @@ const { CLOSING_TARGET } = require('./actions');
 const { closureRoute, latestDispatchOf, lineageOf } = require('./continuation');
 const { isReviewContext } = require('./records');
 const { isClosed } = require('./statuses');
-const { applicability } = require('./applicability');
+const { applicability, missingInputs } = require('./applicability');
 const { governingArtifacts, isDocumentationPath, onlyGoverningArtifacts } = require('./documentation-paths');
 const { originalInputsRetained } = require('./relevance');
 
@@ -73,19 +73,25 @@ function assessmentSawPath(root, review, file) {
   return compareOnce(JSON.stringify(['inventory-visible', root, file]), () => inventoryVisible(root, file)) === true;
 }
 
-// Whether a settling assessment exists for the outside-documentation set: a complete, fresh code assessment of any task that can carry
-// one, covering its dimensions, whose inventory scope positively held every path of the set, and whose applicability on current inputs
-// reads applicable. In a run without such a task, a spec task's complete, fresh whole-spec assessment reading applicable settles it when
-// every path of the set is that task's governing spec or a governing artifact named in the assessment's recorded commitments. A relevance
-// decision never settles it, and neither does a docs review.
+// Whether one assessment of a task settles the outside-documentation set: a complete, fresh code assessment covering its dimensions, whose
+// inventory scope positively held every path of the set, and whose applicability on current inputs reads applicable. In a run without a
+// task that can carry a code assessment, a complete, fresh whole-spec assessment reading applicable settles it when every path of the set
+// is that task's governing spec or a governing artifact named in the assessment's recorded commitments. A relevance decision never settles
+// it, and neither does a docs review. The gate applies this rule to imported assessments and the hold's ways to finished receipts not yet
+// imported, so a recommended import is one the gate will accept.
+function settlesHold(root, state, task, review, paths) {
+  if (!Array.isArray(paths)) return false;
+  const applicable = kind => !review.relevance && reviewKind(review, task) === kind && completeAssessment(review) && coversDimensions(review, kind) && applicability(root, review, task, task, state).status === 'applicable';
+  if (codeCarriers(state).length > 0) return review.snapshot?.inventory === true && paths.every(file => assessmentSawPath(root, review, file)) && applicable('code');
+
+  return applicable('spec') && onlyGoverningArtifacts(root, paths, governingArtifacts([task], [review]));
+}
+
+// Whether a settling assessment exists for the outside-documentation set on any task that can carry one, or on any task when none can.
 function settlesOutsideDocumentation(root, state, paths) {
-  const applicable = (task, review, kind) => !review.relevance && reviewKind(review, task) === kind && completeAssessment(review) && coversDimensions(review, kind) && applicability(root, review, task, task, state).status === 'applicable';
   const carriers = codeCarriers(state);
-  if (carriers.length > 0) {
-    const sawEvery = review => review.snapshot?.inventory === true && paths.every(file => assessmentSawPath(root, review, file));
-    return carriers.some(task => task.reviews.some(review => sawEvery(review) && applicable(task, review, 'code')));
-  }
-  return state.tasks.some(task => task.reviews.some(review => applicable(task, review, 'spec') && onlyGoverningArtifacts(root, paths, governingArtifacts([task], [review]))));
+
+  return (carriers.length > 0 ? carriers : state.tasks).some(task => task.reviews.some(review => settlesHold(root, state, task, review, paths)));
 }
 
 // The kind of condition a recorded decision settles; the closing hold no task assessment can settle is the only one.
@@ -234,13 +240,13 @@ function settlingCandidates(root, state) {
   return codeCarriers(state).map((task, index) => ({ task, index, reach: reach(task) })).sort((left, right) => right.reach - left.reach || left.index - right.index).map(entry => entry.task.id);
 }
 
-// The kind of fresh assessment that settles the hold: code when the run has a task that can carry one, otherwise spec, on the first spec
-// task whose governing artifacts include every path of the set, otherwise none, which leaves the user's decision. A set that cannot be
-// computed names no spec task.
+// The kind of fresh assessment that settles the hold and the tasks that can carry it, in the order they are preferred: code on the
+// settling candidates when the run has a task that can carry one, otherwise spec on every spec task whose governing artifacts include
+// every path of the set, in queue order, otherwise none, which leaves the user's decision. A set that cannot be computed names no spec task.
 function holdSettlement(root, state, hold) {
-  if (codeCarriers(state).length > 0) return { kind: 'code' };
-  const spec = hold.changedPaths === null ? undefined : state.tasks.find(task => onlyGoverningArtifacts(root, hold.changedPaths, governingArtifacts([task], [leadEntry(task, state)?.review].filter(Boolean))));
-  return spec ? { kind: 'spec', task: spec } : { kind: 'none' };
+  if (codeCarriers(state).length > 0) return { kind: 'code', candidates: settlingCandidates(root, state) };
+  const specs = hold.changedPaths === null ? [] : state.tasks.filter(task => onlyGoverningArtifacts(root, hold.changedPaths, governingArtifacts([task], [leadEntry(task, state)?.review].filter(Boolean))));
+  return specs.length > 0 ? { kind: 'spec', candidates: specs.map(task => task.id) } : { kind: 'none' };
 }
 
 // The way forward from the hold, naming the settling step first and then the closing docs review the docs side requires.
@@ -249,8 +255,11 @@ function outsideDocumentationNext(root, state, hold, route = holdRoute(root, sta
   const closingReview = `then a complete closing docs review (task ${CLOSING_TARGET}) covering every task and current on the final inputs`;
   const revert = 'Reverting these paths also settles the hold.';
   // A dispatch need not select an ignored changed path on its own, and only an assessment whose scope held every path settles the hold.
-  if (route.kind === 'assessment' && route.settlement.kind === 'code') return `Obtain a fresh code assessment on one of the tasks ${settlingCandidates(root, state).join(', ')}, passing the changed paths as artifactPaths, ${closingReview}. ${revert}`;
-  if (route.kind === 'assessment') return `Obtain a fresh whole-spec assessment on spec task ${route.settlement.task.id}, which settles the hold, ${closingReview}. ${revert}`;
+  if (route.kind === 'assessment' && route.settlement.kind === 'code') return `Obtain a fresh code assessment on one of the tasks ${route.settlement.candidates.join(', ')}, passing the changed paths as artifactPaths, ${closingReview}. ${revert}`;
+  if (route.kind === 'assessment') {
+    const specs = route.settlement.candidates;
+    return `Obtain a fresh whole-spec assessment on ${specs.length === 1 ? 'spec task' : 'one of the spec tasks'} ${specs.join(', ')}, which settles the hold, ${closingReview}. ${revert}`;
+  }
   if (route.kind === 'unreadable') return `No task assessment can settle the hold, and its paths cannot be read as regular files, so no recorded decision can bind them: replace them with regular files, after which the user's decision can be recorded, or the user may choose hold, stop or the administrative close. ${revert}`;
   return `No task assessment can settle the hold, so it needs the user's decision. Once the user decides, record it with record-decision on condition kind ${DECISION_KIND} and the identity status reports for the hold, ${closingReview}; the user may instead choose hold, stop or the administrative close. ${revert}`;
 }
@@ -303,7 +312,8 @@ function heldBy(root, state, hold, changed, kind) {
 // The applicability call that can settle a stale assessment for the given tasks: the owner holding it, on which the call is dispatched,
 // the assessment it judges, the tasks within that assessment's coverage it judges, the latest dispatch of its lineage that produced a
 // receipt, and whether to resume or replace that dispatch. Null when no call is available: an unestablished comparison, a reassess or
-// unresolved answer already given on the current inputs and commitments, an assessment that is continued, incomplete or narrow, changed
+// unresolved answer already given on the current inputs and commitments, a missing declared deciding input, a gate that checks a finding repaired after the assessment
+// examined its inputs, which only a fresh assessment passes, an assessment that is continued, incomplete or narrow, changed
 // paths the unsettled outside-documentation hold holds (always for a code or docs assessment, and for a spec assessment only in a run
 // whose hold a whole-spec assessment settles, as heldBy decides), original inputs that are not retained, or no request id or receipted
 // dispatch.
@@ -316,8 +326,11 @@ function applicabilityCall(root, state, owner, review, taskIds, hold) {
     if (!task || !review.coveredTaskIds?.includes(id)) continue;
     const condition = applicability(root, review, task, owner, state);
     const cause = staleCause(condition);
-    if (cause.kind === 'unestablished' || heldBy(root, state, hold, cause.changedPaths, reviewKind(review, owner))) return null;
+    // A missing deciding input refuses a relevance dispatch before it starts, so no call is offered until it is restored.
+    if (cause.kind === 'unestablished' || missingInputs(condition) || heldBy(root, state, hold, cause.changedPaths, reviewKind(review, owner))) return null;
     if (['reassess', 'unresolved'].includes(condition.status) && condition.decisionCurrent !== false) continue;
+    // A gate that checks a finding repaired after the assessment passes only on a fresh assessment, so a call cannot settle it.
+    if (lifecycle().repairUnseen(state, task, { review, owner })) continue;
     judged.add(id);
   }
   if (judged.size === 0 || !originalInputsRetained(root, state, review)) return null;
@@ -329,12 +342,31 @@ function applicabilityCall(root, state, owner, review, taskIds, hold) {
 // The way forward for a stale assessment of a task, naming the applicability call first exactly when one is available, otherwise the
 // fresh cumulative assessment, or reconciliation for a comparison that could not be established.
 function staleWayForward(root, state, task, entry, hold = outsideDocumentationHold(root, state)) {
-  const cause = staleCause(applicability(root, entry.review, task, entry.owner, state));
+  const condition = applicability(root, entry.review, task, entry.owner, state);
+  const cause = staleCause(condition);
+  if (missingInputs(condition)) return `restore the missing declared inputs ${condition.missingPaths.join(', ')}, or reconcile the governing agreement, then obtain a fresh assessment with the revised deciding scope`;
   if (cause.kind === 'unestablished') return 'reconcile the comparison that could not be established, then obtain a fresh cumulative assessment';
-  if (heldBy(root, state, hold, cause.changedPaths, reviewKind(entry.review, entry.owner))) return `obtain a fresh cumulative assessment, since an applicability call cannot settle the outside-documentation hold these changes fall under: ${outsideDocumentationNext(root, state, hold)}`;
+  // The fresh assessment's route, as the condition's ways name it: the one already in flight, a finished one awaiting import, or a new one.
+  const kind = reviewKind(entry.review, entry.owner);
+  const { assessmentRoute, freshAssessmentTask } = require('./lifecycle');
+  const route = assessmentRoute(state, freshAssessmentTask(state, task, kind, task).id, kind);
+  const routed = Boolean(route.inFlight ?? route.receipt);
+  const assessment = route.inFlight ? `observe worker ${route.inFlight.id}, the fresh assessment already in flight, with wait, or reconcile it if its termination is unverified, then import its result`
+    : route.receipt ? `import the finished assessment ${route.receipt} with review, with a fresh cumulative assessment as the fallback` : 'obtain a fresh cumulative assessment';
+  if (heldBy(root, state, hold, cause.changedPaths, kind)) return `${assessment}, since an applicability call cannot settle the outside-documentation hold these changes fall under: ${outsideDocumentationNext(root, state, hold)}`;
   const call = applicabilityCall(root, state, entry.owner, entry.review, [task.id], hold);
-  if (!call) return 'obtain a fresh cumulative assessment covering the changes, since no applicability call is available';
+  if (!call) return `${assessment}${routed ? '' : ' covering the changes'}, since no applicability call is available`;
+  // A worker already holding the session of the dispatch to continue is observed, or reconciled when its termination is unverified,
+  // before the call, as the condition's ways name it.
+  const holder = require('./continuation').sessionHolder(root, state, call.resume);
+  if (holder) return `observe worker ${holder.id}, which holds the native session of ${call.resume}, with wait, or reconcile it if its termination is unverified, before an applicability call on ${call.requestId} for ${call.taskIds.join(', ')}, with a fresh cumulative assessment as the fallback`;
+  // An assessment already in flight on the call's task stands in place of the call, as the ways name it.
+  const assessing = assessmentRoute(state, call.taskId, kind).inFlight;
+  if (assessing) return `observe worker ${assessing.id}, the assessment already in flight on ${call.taskId}, with wait, or reconcile it if its termination is unverified, then import its result before an applicability call on ${call.requestId} for ${call.taskIds.join(', ')}`;
   const dispatch = call.continue === 'replace' ? `dispatch the independent replacement of ${call.resume}` : `resume ${call.resume}, or dispatch its independent replacement if it cannot be resumed,`;
+  // A finished applicability call whose receipt no review has imported is imported first, as the ways name it, before another one.
+  const [imported] = require('./lifecycle').continuedImport(state, { taskId: call.taskId, review: { kind, resume: call.resume, relevance: { requestId: call.requestId, taskIds: call.taskIds } } });
+  if (imported) return `import the finished applicability call ${imported.fields.receipt} with review, or else ${dispatch} on ${call.taskId} for an applicability call on ${call.requestId} for ${call.taskIds.join(', ')}, with a fresh cumulative assessment as the fallback`;
 
   return `${dispatch} on ${call.taskId} for an applicability call on ${call.requestId} for ${call.taskIds.join(', ')}, with a fresh cumulative assessment as the fallback`;
 }
@@ -346,4 +378,4 @@ function staleWayForwardSentence(root, state, task, entry, hold) {
   return phrase.charAt(0).toUpperCase() + phrase.slice(1);
 }
 
-module.exports = { DECISION_KIND, applicabilityCall, codeCarriers, decidedCoveragePaths, decidedSnapshotPaths, decisionHoldsBaseline, decisionList, decisionStatus, heldBy, holdIdentity, holdRoute, holdSettlement, outsideDocumentationBaseline, outsideDocumentationBrief, outsideDocumentationHold, outsideDocumentationNext, outsideDocumentationRefusal, outsideDocumentationStatus, listedPaths, recordedDecisions, settlesOutsideDocumentation, staleWayForward, staleWayForwardSentence };
+module.exports = { DECISION_KIND, settlesHold, settlingCandidates, applicabilityCall, codeCarriers, decidedCoveragePaths, decidedSnapshotPaths, decisionHoldsBaseline, decisionList, decisionStatus, heldBy, holdIdentity, holdRoute, holdSettlement, outsideDocumentationBaseline, outsideDocumentationBrief, outsideDocumentationHold, outsideDocumentationNext, outsideDocumentationRefusal, outsideDocumentationStatus, listedPaths, recordedDecisions, settlesOutsideDocumentation, staleWayForward, staleWayForwardSentence };

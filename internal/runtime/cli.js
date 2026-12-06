@@ -9,7 +9,7 @@ const { RunStore, requireCondition } = require('./store');
 const { ReviewStore } = require('./review-store');
 const { isReviewContext } = require('./records');
 const { REVIEW_TARGET, reviewInput, openReview, assertRepairScope } = require('./review-context');
-const { assertAction, commitmentBindingFor, commitmentsFor, findingKind, obligationBrief, sameClosingRecord, sharesCumulativeAssessment, targetById, transition } = require('./lifecycle');
+const { admitReviewReceipt, assertAction, prepareImport, commitmentBindingFor, commitmentsFor, dispatchCoverage, findingKind, obligationBrief, targetById, transition } = require('./lifecycle');
 const { DEFAULT_REVIEW_TIMEOUT_MS, dispatchReview, readReceipt, selectionMetadata, validateBase, validateRequest } = require('./review');
 const { exhaustedLimit, remainingTime, requireDispatchFits } = require('./limits');
 const { eligibleCandidates } = require('./vibe');
@@ -30,14 +30,6 @@ const { governedBy, resolveGovernance } = require('./spec-readiness');
 
 function requireRuntimeAction(request) {
   requireCondition(isRuntimeAction(request?.action), 'invalid-request', unknownActionMessage(request?.action));
-}
-
-// Lead assessments a target accepts: a spec task its spec review, a lore task its code review, code and docs tasks either
-// lens, and the closing record docs reviews only.
-function leadKindsFor(target) {
-  if (target.kind === 'closing') return ['docs'];
-  if (target.kind === 'spec') return ['spec'];
-  return target.kind === 'lore' ? ['code'] : ['code', 'docs'];
 }
 
 // The most revisions whose full state one history response returns.
@@ -143,7 +135,8 @@ async function execute(root, request, dependencies = {}) {
       const { state, judged } = statusRead(store, request.runId);
       requireCondition(state, 'missing-state', 'No saved Nightshift run');
       const legacyFollowups = legacyFollowupBrief(store);
-      return { ...obligationBrief(state, state.root, { handoverOutcome: handoverOutcome(state, judged, dependencies) }), ...(legacyFollowups ? { legacyFollowups } : {}) };
+      // The judgment beside its brief gives each cause's needs, from which the conditions name the owner's ways for that cause.
+      return { ...obligationBrief(state, state.root, { handoverOutcome: handoverOutcome(state, judged, dependencies), handoverJudgment: judged?.judgment }), ...(legacyFollowups ? { legacyFollowups } : {}) };
     }
     if (request.action === 'history') return history(store, request);
     if (request.action === 'inspect') return store.read(request.runId);
@@ -225,10 +218,9 @@ async function execute(root, request, dependencies = {}) {
       const attemptTimeoutMs = request.review.timeoutMs ?? DEFAULT_REVIEW_TIMEOUT_MS;
       requireDispatchFits(state, dependencies.resourceContext, candidates.length, attemptTimeoutMs);
       const id = randomUUID();
-      // The closing review covers every task whose assessment tracking edits can stale; a task review covers its cumulative siblings.
-      const coveredTasks = relevance ? state.tasks.filter(candidate => relevance.taskIds.includes(candidate.id)) : closing
-        ? state.tasks.filter(candidate => ['code', 'docs', 'lore'].includes(candidate.kind))
-        : state.tasks.filter(candidate => candidate.id === task.id || sharesCumulativeAssessment(task) && sharesCumulativeAssessment(candidate) && candidate.status === 'complete');
+      // The closing review covers every task whose assessment tracking edits can stale; a task review covers its cumulative siblings. Status
+      // orders the same records' stale checks before the dispatch, through the same selector.
+      const coveredTasks = dispatchCoverage(state, task, relevance);
       if (!relevance) {
         const governing = (closing ? state.tasks : coveredTasks).map(candidate => candidate.agreement?.spec).filter(file => typeof file === 'string');
         if (governing.length) artifactPaths = [...new Set([...(artifactPaths ?? []), ...governing])];
@@ -321,24 +313,18 @@ async function execute(root, request, dependencies = {}) {
     }
     let prepared = request;
     if (request.action === 'review') {
-      const review = readReceipt(store.root, request.receipt, state, request.taskId);
-      const task = targetById(state, request.taskId);
-      requireCondition(leadKindsFor(task).includes(review.kind), 'wrong-review-kind', 'Receipt kind does not match the lead-assessment boundary');
-      requireCondition(!review.dialogue, 'dialogue-receipt', 'A dialogue reply is evidence, not an assessment: import a reviewer reply with dialogue and a skeptic reply with validate');
-      if (task.kind === 'closing' && !isReviewContext(state)) {
-        const worker = state.workers.find(candidate => candidate.id === review.requestId);
-        // Only a record without an occurrence identity needs the accounting origin, and unreadable accounting establishes none.
-        let origin = null;
-        if (!task.occurrence) {
-          try {
-            const accounting = new (require('./progress-store').ProgressStore)(store);
-            origin = new (require('./provenance-store').ProvenanceStore)(accounting).read(store.read(undefined, { hydrate: false }))?.bindings?.record ?? null;
-          } catch (error) {
-            if (!(error instanceof require('./errors').RunError)) throw error;
-          }
+      // Only a closing record without an occurrence identity needs the accounting origin, and unreadable accounting establishes none.
+      const originOf = () => {
+        try {
+          const accounting = new (require('./progress-store').ProgressStore)(store);
+          return new (require('./provenance-store').ProvenanceStore)(accounting).read(store.read(undefined, { hydrate: false }))?.bindings?.record ?? null;
+        } catch (error) {
+          if (!(error instanceof require('./errors').RunError)) throw error;
+          return null;
         }
-        requireCondition(worker && isDeepStrictEqual(worker.progressBinding, task.progressBinding) && sameClosingRecord(task, worker, origin), 'closing-origin-changed', 'Assessment belongs to a replaced closing record');
-      }
+      };
+      const review = admitReviewReceipt(store.root, state, request.taskId, request.receipt, originOf);
+      const task = targetById(state, request.taskId);
       const existing = task.reviews.find(candidate => candidate.requestId === review.requestId);
       if (existing) {
         const accepted = { ...existing };
@@ -350,13 +336,7 @@ async function execute(root, request, dependencies = {}) {
       prepared = { ...request, review };
     }
     if (request.action === 'validate') {
-      const validated = targetById(state, request.taskId).findings.find(finding => finding.id === request.findingId);
-      const receipt = readReceipt(store.root, request.receipt, state, request.taskId, { scopesFor: () => [validated ? scopeOf(validated) : null] });
-      requireCondition(receipt.kind === 'skeptic', 'skeptic-required', 'Validation needs a skeptic assignment');
-      const verdict = receipt.findings.find(finding => finding.id === request.findingId);
-      requireCondition(verdict, 'missing-validation', 'Skeptic report did not validate this finding');
-      // The validate transition refuses a confirmed verdict whose proposal is missing or blank.
-      prepared = { ...request, validation: { ...verdict, repairProposal: verdict.repairProposal?.trim() ? verdict.repairProposal : null, session: receipt.session, requestId: receipt.requestId, lineage: lineageOf(receipt), dialogue: receipt.dialogue?.message ?? null, attributionVerified: true, snapshot: receipt.snapshot, commitmentBinding: commitmentBindingFor(receipt.commitments) } };
+      prepared = prepareImport(store.root, state, request);
     }
     if (request.action === 'dialogue') {
       const discussed = targetById(state, request.taskId).findings;
@@ -381,7 +361,7 @@ async function main() {
 
 if (require.main === module) {
   main().catch(error => {
-    process.stderr.write(JSON.stringify({ error: error.code ?? 'operation-failed', message: error.message }) + '\n');
+    process.stderr.write(JSON.stringify({ error: error.code ?? 'operation-failed', message: error.message, ...(error.conditions ? { conditions: error.conditions } : {}) }) + '\n');
     process.exitCode = 1;
   });
 }

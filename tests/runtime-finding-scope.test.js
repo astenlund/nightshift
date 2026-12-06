@@ -279,6 +279,9 @@ test('an edit outside a finding\'s files leaves validate and dispose working, an
   assert.deepEqual([one.scope, two.scope], [['a.txt'], ['b.txt']]);
   const skeptic = await f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: f.store.read().tasks[0].findings });
   fs.writeFileSync(path.join(f.root, 'unrelated.txt'), 'elsewhere\n');
+  // Status names both verdicts for import, reading the receipt for each finding's own scope as validate does.
+  const ways = require('../internal/runtime/lifecycle').obligationBrief(f.store.read()).conditions.flatMap(entry => entry.ways);
+  for (const id of [one.id, two.id]) assert.ok(ways.some(way => way.operation === 'validate' && way.fields.receipt === f.receiptPath(skeptic) && way.fields.findingId === id), JSON.stringify(ways));
   await f.act({ action: 'validate', receipt: f.receiptPath(skeptic), findingId: one.id });
   await f.act({ action: 'validate', receipt: f.receiptPath(skeptic), findingId: two.id });
   await dispose(f.act, one.id);
@@ -317,6 +320,9 @@ test('a skeptic dispatched before its finding was imported cannot supply a verdi
   const id = `${reviewed.receipt.requestId}:claim`;
   const early = await f.dispatch('skeptic', assigned => assigned.findings.map(claim => ({ id: claim.id, verdict: 'refuted', evidence: 'Checked', value: 'None', repairProposal: '', surfaces: [] })), 'skeptic', { findings: [{ id, evidence: 'x', consequence: 'y', surfaces: [], basis: [] }] });
   await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  // Status never offers the receipt the validate command refuses.
+  const ways = require('../internal/runtime/lifecycle').obligationBrief(f.store.read()).conditions.flatMap(entry => entry.ways);
+  assert.ok(!ways.some(way => way.operation === 'validate' && way.fields.receipt === f.receiptPath(early)), JSON.stringify(ways));
   await assert.rejects(f.act({ action: 'validate', receipt: f.receiptPath(early), findingId: id }), { code: 'missing-validation' });
 });
 
@@ -386,6 +392,28 @@ test('a review context refusing on a check names the check', async t => {
   await act({ action: 'check', check: { name: 'Docs fixture check', executable: process.execPath, args: ['--version'], paths: ['a.txt'] } });
   fs.writeFileSync(path.join(root, 'a.txt'), 'changed\n');
   await assert.rejects(act({ action: 'advance', docsExemption: 'A mechanical rename', evidence: 'Done' }), { code: 'verification-required', message: /Docs fixture check" inputs-changed/ });
+});
+
+test('a complete review context lists no conditions after a later edit to its assessed inputs', async t => {
+  // Arrange: a mechanical standalone docs revision completes, and a later revision edits a file its check read.
+  const { root, closing } = project(t);
+  const actor = { host: 'claude', session: 'controller' };
+  const context = await executeWithFixtureController(root, { action: 'open-review', reviewContextId: randomUUID(), controller: actor, authority: 'Fixture', objective: 'Assess', kind: 'docs', agreement: { source: 'User', outcome: 'Mechanical' } });
+  const { ReviewStore } = require('../internal/runtime/review-store');
+  const store = new ReviewStore(root, { contextId: context.id });
+  closing.push(() => store.close());
+  const act = body => executeWithFixtureController(root, { actor, reviewContextId: context.id, taskId: '#review', revision: store.read().revision, ...body });
+  await act({ action: 'check', check: { name: 'Docs fixture check', executable: process.execPath, args: ['--version'], paths: ['a.txt'] } });
+  await act({ action: 'advance', docsExemption: 'A mechanical rename', evidence: 'Done' });
+  await act({ action: 'complete' });
+  assert.equal(store.read().status, 'complete');
+  fs.writeFileSync(path.join(root, 'a.txt'), 'changed\n');
+
+  // Act
+  const status = await act({ action: 'status' });
+
+  // Assert
+  assert.deepEqual(status.conditions, []);
 });
 
 test('a repair keeps stored probe evidence, and closure context names confirmed and refuted surfaces', async t => {

@@ -133,4 +133,10 @@ function scratchFailure(root, baseSha = null) {
   return state.split.added.length === 0 ? null : `The index holds .tmp paths this run added: ${listed(state.split.added)}; remove them from the index (git rm --cached) and commit, keeping the files in the ignored .tmp`;
 }
 
-module.exports = { scratchFailure, scratchStatus };
+// The step that settles a scratch failure: restoring Git's ability to answer when it could not, or the removal the failure itself names
+// for paths Git listed.
+function scratchRemedy(failure) {
+  return [UNLISTED, UNREAD_HISTORY].includes(failure) ? 'Restore Git\'s ability to read the index and the run\'s commits after its review base, then request completion again' : failure;
+}
+
+module.exports = { scratchFailure, scratchRemedy, scratchStatus };

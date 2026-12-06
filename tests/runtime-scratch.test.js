@@ -71,7 +71,7 @@ function closedRun(p, baseSha = p.baseSha) {
   if (baseSha) store.update(actor, store.read().revision, 'fixture-review-base', state => { state.baseSha = baseSha; });
   act({ action: 'advance', taskId: 'lessons', evidence: 'Retrospective completed; no instruction proposal' });
   act({ action: 'triage', evidence: 'No follow-ups' });
-  return { act, scratch: () => obligationBrief(store.read()).scratch };
+  return { act, scratch: () => obligationBrief(store.read()).scratch, conditions: () => obligationBrief(store.read()).conditions };
 }
 
 test('the scratch status warns when .tmp is not ignored, and a shared rule or a private exclusion quiets it', t => {
@@ -134,7 +134,13 @@ test('completion refuses .tmp paths the run added to the index until they leave 
   // Act
   git(p.root, ['add', '--force', '.tmp/scratch.txt']);
   const staged = () => run.act({ action: 'complete' });
+  const listed = run.conditions().find(entry => entry.code === 'committed-scratch');
   assert.throws(staged, { code: 'committed-scratch', message: /\.tmp\/scratch\.txt.*git rm --cached/ });
+  // The refusal carries the condition status listed before it, with the step outside the runtime's operations as its way.
+  assert.throws(staged, error => assert.deepEqual(error.conditions[0], listed) ?? true);
+  assert.equal(listed.ways[0].outside, true);
+  // A staged-only addition is removed from the index as the cause names; no commit added it, so nothing is squashed.
+  assert.equal(listed.ways[0].step, listed.cause);
   git(p.root, ['commit', '--quiet', '-m', 'chore(fixture): commit scratch by mistake']);
   const adding = git(p.root, ['rev-parse', 'HEAD']);
   assert.throws(staged, { code: 'committed-scratch' });
@@ -222,6 +228,8 @@ test('completion refuses when Git cannot read the run\'s history, as the status 
   try {
     scratch = run.scratch();
     assert.throws(() => run.act({ action: 'complete' }), { code: 'committed-scratch', message: /could not read the run's commits after its review base/ });
+    // Git could not answer, so the way restores its ability to, rather than removing paths it never listed.
+    assert.match(run.conditions().find(entry => entry.code === 'committed-scratch').ways[0].step, /^Restore Git's ability to read/);
   } finally {
     fs.renameSync(hidden, object);
   }

@@ -28,8 +28,11 @@ function withReportNotice(context, notice) {
   return notice ? `${context}\nNightshift morning report. ${reportInstruction(notice)}\n${JSON.stringify(notice)}` : context;
 }
 
+// The brief carries the conditions and their ways forward; these two rules have no condition of their own, so the text keeps them.
+const CONTINUATION_RULES = 'Preserve writer ownership: change only the paths this run owns and leave other writers\' work as it is. Publication requires recorded authority.';
+
 function continuationContext(brief) {
-  return 'Nightshift continuation. Reconcile the saved state and actual files before dependent actions.\n' + JSON.stringify(brief);
+  return `Nightshift continuation. Reconcile the saved state and actual files before dependent actions. ${CONTINUATION_RULES}\n` + JSON.stringify(brief);
 }
 
 function sessionStartContext(context) {
@@ -62,7 +65,8 @@ function yieldMessage(brief) {
 
 function reminderEligible(state, root) {
   if (state.status !== 'running' || !state.handover || exhaustedLimit(state)) return false;
-  return yieldMessage(obligationBrief(state, root, { verifyFreshness: false })) === null;
+  // The recheck runs inside the reminder transaction and reads no conditions, so it derives none.
+  return yieldMessage(obligationBrief(state, root, { verifyFreshness: false, conditions: false })) === null;
 }
 
 function handleHook(input) {
@@ -96,11 +100,12 @@ function handleHook(input) {
       store.update(state.controller, state.revision, 'user-interrupt', current => transition(current, { action: 'stop', kind: 'user-stop', reason: 'The host reported an explicit user interruption' }));
       return {};
     }
-    const brief = obligationBrief(state, root, { verifyFreshness: false });
+    const brief = conditions => obligationBrief(state, root, { verifyFreshness: false, conditions });
     if (input.hook_event_name === 'Stop') {
       const protectedRun = Boolean(state.handover);
       if (!protectedRun) return {};
-      const message = yieldMessage(brief);
+      // Whether the turn may end reads no conditions; only the continuation the reminder returns carries them.
+      const message = yieldMessage(brief(false));
       if (message !== null) return { systemMessage: message };
       const result = store.remind(state.controller, state.revision, current => reminderEligible(current, root));
       if (!result.issued) {
@@ -112,7 +117,7 @@ function handleHook(input) {
       // The reminder write advances the revision, so the resumed controller's brief is built from the state it wrote.
       return { decision: 'block', reason: continuationContext(obligationBrief(reminded, root, { verifyFreshness: false })) };
     }
-    if (starting) return sessionStartContext(withReportNotice(continuationContext(brief), reportNotice(state, root)));
+    if (starting) return sessionStartContext(withReportNotice(continuationContext(brief(true)), reportNotice(state, root)));
     if (input.hook_event_name === 'PreCompact') return { systemMessage: 'Nightshift saved state is authoritative for outstanding commitments, findings, evidence and ownership. Reconcile it after compaction.' };
     return {};
   } catch (error) {

@@ -33,6 +33,25 @@ function runEnded(state, worker) {
   return state.status === 'stopped' || state.status === 'closed' || state.status === 'complete' && worker.taskId !== CLOSING_TARGET;
 }
 
+// Whether the process that currently owns a polling worker may still live: its recorded runner, or before one is recorded, the
+// reservation's helper, matched on its saved identity so that a reused process ID does not count. Only positive evidence that the owner
+// is gone returns false; a failed inspection keeps the worker observable.
+function ownerMayLive(worker, root, dependencies = {}, budgetMs = undefined) {
+  if (Number.isSafeInteger(worker.runnerPid)) return (dependencies.processExists ?? processExists)(worker.runnerPid);
+  if (worker.helperProcess) return (dependencies.ownerAlive ?? require('../releases/processes').ownerAlive)(worker.helperProcess, root, budgetMs === undefined ? undefined : { budgetMs }) !== false;
+
+  return true;
+}
+
+// Whether waiting can observe a worker reach its result: it is starting or running on a run whose work has not ended and whose deadline
+// has not passed, and its owning process may still live. Status conditions name waiting only for such a worker; a missing owner
+// proves nothing about the worker's own descendants, so their termination is established separately.
+function pollable(state, worker, now = Date.now(), dependencies = {}) {
+  if (!worker || !POLLING_STATUSES.includes(worker.status) || runEnded(state, worker) || deadlineReached(state, now)) return false;
+
+  return ownerMayLive(worker, state.root, dependencies);
+}
+
 // Read-only: observes the saved worker until it leaves its polling statuses, its runner process is gone,
 // the run stops, the run deadline passes or the requested time elapses. It never changes ownership.
 async function awaitWorker(store, request, dependencies = {}) {
@@ -56,10 +75,15 @@ async function awaitWorker(store, request, dependencies = {}) {
   while (true) {
     let { state, worker } = observe();
     let runnerAlive = null;
-    if (POLLING_STATUSES.includes(worker.status) && Number.isSafeInteger(worker.runnerPid)) {
-      runnerAlive = exists(worker.runnerPid);
+    // A helper's identity inspection can take seconds, so it runs only before the run has ended and within the time both the caller and
+    // the run deadline leave, bounded by the smaller.
+    const deadlineMs = state.limits?.deadlineUtc ? Date.parse(state.limits.deadlineUtc) - now() : Infinity;
+    const remainingMs = Math.min(timeoutMs - (now() - startedAt), deadlineMs);
+    const probe = Number.isSafeInteger(worker.runnerPid) || worker.helperProcess && remainingMs > 0 && !runEnded(state, worker);
+    if (POLLING_STATUSES.includes(worker.status) && probe) {
+      runnerAlive = ownerMayLive(worker, store.root, { processExists: exists, ownerAlive: dependencies.ownerAlive }, Number.isSafeInteger(worker.runnerPid) ? undefined : remainingMs);
       // Completion may have committed between the read and the probe; re-read before reporting a missing runner.
-      if (!runnerAlive) ({ state, worker } = observe());
+      if (runnerAlive === false) ({ state, worker } = observe());
     }
     const polling = POLLING_STATUSES.includes(worker.status);
     const elapsedMs = now() - startedAt;
@@ -81,4 +105,4 @@ async function awaitWorker(store, request, dependencies = {}) {
   }
 }
 
-module.exports = { awaitWorker, processExists };
+module.exports = { awaitWorker, pollable, processExists };

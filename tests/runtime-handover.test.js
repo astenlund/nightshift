@@ -247,6 +247,22 @@ test('delivery is recorded on running, stopped and complete runs, is idempotent,
   }
 });
 
+test('the continuation text keeps the writer-ownership and publication rules once the brief carries conditions in place of rules', t => {
+  // Arrange
+  const f = fixture(t);
+  f.act({ action: 'handover', authority: 'User handover' });
+
+  // Act
+  const context = f.hook('SessionStart').hookSpecificOutput.additionalContext;
+  const brief = JSON.parse(context.slice(context.indexOf('\n') + 1));
+
+  // Assert
+  assert.match(context, /^Nightshift continuation\. Reconcile the saved state and actual files before dependent actions\. Preserve writer ownership: .* Publication requires recorded authority\.\n/);
+  assert.equal(brief.rules, undefined);
+  assert.ok(Array.isArray(brief.conditions));
+  assert.equal(brief.conditionsUnevaluated, 'reconcile at acceptance');
+});
+
 test('SessionStart carries the morning-report notice for a closed handed-over run until the hand-off is finished', t => {
   const f = fixture(t);
   f.act({ action: 'handover', authority: 'User handover' });

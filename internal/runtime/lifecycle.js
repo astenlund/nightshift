@@ -6,21 +6,22 @@ const { randomUUID } = require('node:crypto');
 const { workerIsActive } = require('./workers');
 const { isDeepStrictEqual } = require('node:util');
 
-const { requireCondition, text } = require('./errors');
-const { withEvidenceComparisons, changedPaths, fileSha256, fresh, freshAll, hash, inventorySnapshot, outsideGitWorktree, projectFile, projectInventory, snapshot } = require('./evidence');
+const { RunError, requireCondition, text } = require('./errors');
+const { withEvidenceComparisons, changedPaths, fileSha256, fresh, freshAll, hash, inventorySnapshot, outsideGitWorktree, projectFile, projectInventory, snapshot, snapshotAdmits } = require('./evidence');
 const { exhaustedLimit } = require('./limits');
 const { CLOSING_TARGET, unknownActionMessage } = require('./actions');
 const { closureRoute, latestDispatchOf, lineageOf } = require('./continuation');
 const { scratchFailure, scratchStatus } = require('./scratch');
 const { isReviewContext, requireDelivery, recordKind } = require('./records');
 const { isClosed } = require('./statuses');
-const { latestDecision, relevanceCoversTask, applicability, assessedChanges, inputChanges, latestEntry: latestReview } = require('./applicability');
+const { latestDecision, missingInputs, relevanceCoversTask, applicability, assessedChanges, inputChanges, latestEntry: latestReview } = require('./applicability');
 const { BACKLOG_FILES, DOCUMENTATION_DIRECTORIES, governingArtifacts, ignoresDocumentationPaths, isDocumentationPath, isRootDocumentation, partitionDocumentationChanges } = require('./documentation-paths');
 const { validReportDelivery } = require('./report-delivery');
 const { invalidateContinuation, continuationForRequest } = require('./continuation-health');
 const { currencyRefusal, receiptCurrency, recordedSurfaces, savedSurfaces, scopeOf, surfaceVerdicts, validateSurfaceAnswers } = require('./finding-scope');
-const { linkValues, requireSpecReadiness, resolveGovernance, specLink, specReadinessStatus, usableSpec } = require('./spec-readiness');
-const { DECISION_KIND, applicabilityCall, codeCarriers, decidedCoveragePaths, decidedSnapshotPaths, decisionHoldsBaseline, decisionList, decisionStatus, holdRoute, listedPaths, outsideDocumentationBrief, outsideDocumentationHold, outsideDocumentationNext, outsideDocumentationRefusal, staleWayForward, staleWayForwardSentence } = require('./closing-hold');
+const { linkValues, resolveGovernance, specLink, specReadiness, specReadinessRefusal, specReadinessStatus, usableSpec } = require('./spec-readiness');
+const { CONDITION_ACTIONS, CONDITION_CODES, RUN, UNEVALUATED, collect, condition, deduplicated, operation, outside, refusal, refusalConditions, runWide, throwFirst } = require('./conditions');
+const { DECISION_KIND, applicabilityCall, codeCarriers, settlesHold, decidedCoveragePaths, decidedSnapshotPaths, decisionHoldsBaseline, decisionList, decisionStatus, holdRoute, listedPaths, outsideDocumentationBrief, outsideDocumentationHold, outsideDocumentationNext, outsideDocumentationRefusal, staleWayForward } = require('./closing-hold');
 
 const DIMENSIONS = Object.freeze({
   spec: ['intent-scope-acceptance', 'soundness-integration', 'failure-safety-recovery', 'clarity-consistency-proportionality'],
@@ -57,6 +58,83 @@ function closingRecord(baseline, progressBinding) {
 // fenced by it; an earlier record without one can only be identified through the accounting origin the work captured.
 function sameClosingRecord(record, pinned, origin) {
   return record.occurrence ? pinned.closingOccurrence === record.occurrence : Boolean(pinned.progressOrigin) && pinned.progressOrigin === origin;
+}
+
+// Lead assessments a target accepts: a spec task its spec review, a lore task its code review, code and docs tasks either lens, and the
+// closing record docs reviews only.
+function leadKindsFor(target) {
+  if (target.kind === 'closing') return ['docs'];
+  if (target.kind === 'spec') return ['spec'];
+  return target.kind === 'lore' ? ['code'] : ['code', 'docs'];
+}
+
+// The checks review import applies to a saved receipt before its transition, shared by the command and by status, which offers a
+// finished receipt for import only when they admit it: the receipt reads back intact, its kind is one the target's lead gate takes, it
+// is not a dialogue reply, and on a delivery's closing record its worker belongs to the current record. originOf supplies the
+// accounting origin that only a record without an occurrence identity needs; status, which reads none, gets the default null.
+function admitReviewReceipt(root, state, taskId, receipt, originOf = () => null) {
+  const review = require('./review').readReceipt(root, receipt, state, taskId);
+  const task = targetById(state, taskId);
+  requireCondition(leadKindsFor(task).includes(review.kind), 'wrong-review-kind', 'Receipt kind does not match the lead-assessment boundary');
+  requireCondition(!review.dialogue, 'dialogue-receipt', 'A dialogue reply is evidence, not an assessment: import a reviewer reply with dialogue and a skeptic reply with validate');
+  if (task.kind === 'closing' && !isReviewContext(state)) {
+    const worker = state.workers.find(candidate => candidate.id === review.requestId);
+    requireCondition(worker && closingWorkerBelongs(task, worker, task.occurrence ? null : originOf()), 'closing-origin-changed', 'Assessment belongs to a replaced closing record');
+  }
+
+  return review;
+}
+
+// The checks validation import applies to a saved skeptic receipt for one finding before its transition, shared by the command and by
+// status: the receipt reads back current for that finding's own scope, it is a skeptic's, and it gives that finding a verdict, which
+// it returns with the receipt.
+function admitValidationReceipt(root, state, taskId, receipt, findingId) {
+  const validated = targetById(state, taskId).findings.find(finding => finding.id === findingId);
+  const read = require('./review').readReceipt(root, receipt, state, taskId, { scopesFor: () => [validated ? require('./finding-scope').scopeOf(validated) : null] });
+  requireCondition(read.kind === 'skeptic', 'skeptic-required', 'Validation needs a skeptic assignment');
+  const verdict = read.findings.find(finding => finding.id === findingId);
+  requireCondition(verdict, 'missing-validation', 'Skeptic report did not validate this finding');
+
+  return { receipt: read, verdict };
+}
+
+// Whether a review import is historical, its inputs no longer matching as its gate compares them, or on a task its commitments changed:
+// the transition records it without letting it count, and status never offers it as the assessment a gate needs.
+function historicalImport(state, task, review) {
+  const closing = task.kind === 'closing';
+
+  return assessedChanges(state.root, review, reviewKind(review, task), state, governingArtifacts([task], [review])).changedPaths?.length !== 0 || (!closing && !isDeepStrictEqual(review.commitments?.[task.id], commitmentsFor([task])[task.id]));
+}
+
+// A review or validate request as the command prepares it from its saved receipt for the transition: the admitted assessment for review,
+// and for validate the verdict with its provenance; the validate transition refuses a confirmed verdict whose proposal is missing or blank.
+function prepareImport(root, state, request, originOf = () => null) {
+  if (request.action === 'review') return { ...request, review: admitReviewReceipt(root, state, request.taskId, request.receipt, originOf) };
+  const { receipt, verdict } = admitValidationReceipt(root, state, request.taskId, request.receipt, request.findingId);
+
+  return { ...request, validation: { ...verdict, repairProposal: verdict.repairProposal?.trim() ? verdict.repairProposal : null, session: receipt.session, requestId: receipt.requestId, lineage: lineageOf(receipt), dialogue: receipt.dialogue?.message ?? null, attributionVerified: true, snapshot: receipt.snapshot, commitmentBinding: commitmentBindingFor(receipt.commitments) } };
+}
+
+// Whether the runtime would admit an import way: the request prepared as the command prepares it, then its transition run on a copy of
+// the state, so every check the command applies decides it. Status offers an import only when this holds.
+function importAdmitted(state, request) {
+  return importedState(state, request) !== null;
+}
+
+// The state an import request would leave, applied to a copy as the command applies it, or null when the import refuses it.
+function importedState(state, request) {
+  return admitted(() => {
+    const copy = Object.assign(structuredClone(state), { root: state.root });
+    transition(copy, prepareImport(state.root, state, request));
+    return copy;
+  });
+}
+
+// Whether a dispatch's worker belongs to the closing record its assessment would be imported into: the same closing cycle and the same
+// record, as review import requires. Status, which reads no accounting origin, passes none, so a legacy record without an occurrence
+// never admits one there, and the dispatch way stands instead.
+function closingWorkerBelongs(record, worker, origin = null) {
+  return isDeepStrictEqual(worker.progressBinding, record.progressBinding) && sameClosingRecord(record, worker, origin);
 }
 
 // The project inventory at triage, against which the changes since triage are judged: documentation changes need a closing review, and
@@ -260,6 +338,12 @@ function verificationRefusal(root, targets, message) {
 // own scope, the rule dispose applies.
 function dispositionCurrencyOf(root, finding) {
   return receiptCurrency(root, { kind: 'skeptic', snapshot: finding.validation.snapshot, contextSnapshot: finding.validation.snapshot }, [scopeOf(finding)]);
+}
+
+// Whether a finding's validation still admits a disposition: its inputs within the finding's scope and the accepted commitments it bound
+// are unchanged, as dispose requires.
+function admitsDisposition(state, target, finding) {
+  return dispositionCurrencyOf(state.root, finding).current && evidenceCommitmentsCurrent(state, target, finding.validation);
 }
 
 function historicalDischarge(state, snapshotValid) {
@@ -472,11 +556,13 @@ function reportIsCurrent(root, evidence) {
   }
 }
 
-function reportStatus(state, root = state.root) {
+// A brief that verifies no freshness, as the hook's, leaves the comparison of the saved report to acceptance; the morning report notice
+// reads its own full status.
+function reportStatus(state, root = state.root, options = {}) {
   if (!state.handover) return null;
   const evidence = state.closing?.reportEvidence ?? null;
   if (!evidence) return { recorded: false, delivered: false, path: null, current: null };
-  return { recorded: true, delivered: validReportDelivery(state, evidence.sha256), path: evidence.path, current: reportIsCurrent(root, evidence) };
+  return { recorded: true, delivered: validReportDelivery(state, evidence.sha256), path: evidence.path, current: options.verifyFreshness === false ? UNEVALUATED : reportIsCurrent(root, evidence) };
 }
 
 // The report and the follow-up triage are one hand-off, so the notice outlives delivery while a decision is pending.
@@ -544,13 +630,23 @@ function reviewGateFailure(root, task, state, { ignoreChecks = false } = {}) {
   if (!condition.current && !(condition.status === 'pending' && acceptableAssessment(review, task) && documentationRelief(root, task, state, review))) return 'stale';
   if (!coversDimensions(review, lead)) return 'unmet';
   if (!ignoreChecks && !verificationGate(root, task)) return 'unmet';
-  const findings = task.findings.filter(finding => findingKind(finding, task) === lead);
-  if (!findings.every(settled) || findings.some(finding => finding.pendingClosure)) return 'unmet';
-  if (state && state.tasks.flatMap(owner => owner.findings).some(finding => {
+
+  return leadGateFindings(state, task, entry).length > 0 ? 'unmet' : null;
+}
+
+// The findings that hold a task's lead gate, which its cause names: the task's own of the lead kind that are unsettled, pending closure or
+// repaired after the latest assessment, and those the assessment or a relevance decision covering the task raised elsewhere.
+function leadGateFindings(state, task, entry) {
+  const review = entry.review;
+  const lead = leadKind(task);
+  const open = finding => !settled(finding) || finding.pendingClosure;
+  const own = task.findings.filter(finding => findingKind(finding, task) === lead && (open(finding) || repairedAfter(state, finding, review)));
+  const raised = state ? state.tasks.flatMap(owner => owner.findings).filter(finding => {
     const decision = entry.owner.reviews.find(candidate => candidate.relevance && candidate.relevance.requestId === review.requestId && relevanceCoversTask(candidate, task.id) && candidate.revision === finding.reviewRevision);
-    return (finding.reviewRevision === review.revision || decision) && (!settled(finding) || finding.pendingClosure);
-  })) return 'unmet';
-  return findings.some(finding => repairedAfter(state, finding, review)) ? 'unmet' : null;
+    return (finding.reviewRevision === review.revision || decision) && open(finding);
+  }) : [];
+
+  return [...new Set([...own, ...raised])];
 }
 
 function reviewGate(root, task, state) {
@@ -570,14 +666,14 @@ function reviewGateCause(root, task, state) {
   const failure = reviewGateFailure(root, task, state);
   if (failure === null) return null;
   const checks = checkFailures(root, task);
-  if (failure === 'stale') {
-    const entry = leadEntry(task, state);
-
-    return { ...staleCause(applicability(root, entry.review, task, entry.owner, state)), checks };
-  }
+  const entry = leadEntry(task, state);
+  // An unsettled finding holds the gate whether or not the assessment is still current, so every cause names it.
+  const ids = entry && completeAssessment(entry.review) ? leadGateFindings(state, task, entry).map(finding => finding.id) : [];
+  const findings = ids.length > 0 ? { findings: ids } : {};
+  if (failure === 'stale') return { ...staleCause(applicability(root, entry.review, task, entry.owner, state)), checks, ...findings };
   if (reviewGateFailure(root, task, state, { ignoreChecks: true }) === null) return { kind: 'check', checks };
 
-  return { kind: 'unmet', changedPaths: null, checks };
+  return { kind: 'unmet', changedPaths: null, checks, ...findings };
 }
 
 function causeText(target, cause) {
@@ -589,9 +685,10 @@ function causeText(target, cause) {
     unmet: () => 'unmet assurance',
   };
 
+  const findings = cause.findings?.length ? `, with unsettled findings ${cause.findings.join(', ')}` : '';
   const checks = cause.kind !== 'check' && cause.checks?.length ? `, and ${namedChecks(cause.checks)}` : '';
 
-  return `${target.id}: ${reasons[cause.kind]()}${checks}`;
+  return `${target.id}: ${reasons[cause.kind]()}${findings}${checks}`;
 }
 
 // On a review context or a run without the docs gate, a code assessment stale only because documentation paths changed counts as
@@ -622,9 +719,7 @@ function docsReviewFailure(root, task, state, { closingOnly = false } = {}) {
   const { review, owner } = entry;
   if (!applicability(root, review, task, owner, state).current) return 'stale';
   if (!coversDimensions(review, 'docs')) return 'unmet';
-  // The task's own docs findings, and those of the owning record: every one the closing record holds, or those this review raised on another task.
-  const others = owner === task ? [] : owner.kind === 'closing' ? owner.findings : owner.findings.filter(finding => finding.reviewRevision === review.revision || owner.reviews.some(candidate => candidate.relevance && candidate.relevance.requestId === review.requestId && relevanceCoversTask(candidate, task.id) && candidate.revision === finding.reviewRevision));
-  const findings = [...task.findings.filter(finding => findingKind(finding, task) === 'docs'), ...others];
+  const findings = docsGateFindings(task, entry);
   if (!findings.every(settled) || findings.some(finding => finding.pendingClosure || repairedAfter(state, finding, review))) return 'unmet';
   if (owner.kind === 'closing' && !verificationGate(root, owner)) return 'unmet';
   return null;
@@ -642,11 +737,29 @@ function docsGateFailure(root, task, state) {
 function closingRecordFailure(root, state, { ignoreChecks = false } = {}) {
   const record = state.closing?.docs;
   if (!record) return null;
-  const latest = latestClosingReview(record, state);
-  if (latest && (!completeAssessment(latest) || !coversDimensions(latest, 'docs'))) return 'unmet';
-  if (!record.findings.every(settled) || record.findings.some(finding => finding.pendingClosure)) return 'unmet';
-  if (record.findings.some(finding => awaitsClosingReview(state, finding, completeClosingReviews(record)))) return 'unmet';
+  if (closingRecordReasons(state).length > 0) return 'unmet';
   return ignoreChecks || verificationGate(root, record) ? null : 'unmet';
+}
+
+// Why the closing record's own review gate refuses, apart from its checks, each reason naming the findings it concerns, so the refusal
+// states the actual cause: an incomplete latest review, unsettled findings, findings awaiting closure, or repairs its latest complete
+// review did not see.
+function closingRecordReasons(state) {
+  const record = state.closing?.docs;
+  if (!record) return [];
+  const latest = latestClosingReview(record, state);
+  const named = predicate => record.findings.filter(predicate).map(finding => finding.id);
+  const reasons = [];
+  if (latest && (!completeAssessment(latest) || !coversDimensions(latest, 'docs'))) reasons.push('its latest review is not a complete strong docs assessment covering all five dimensions');
+  const unsettled = named(finding => !settled(finding));
+  if (unsettled.length > 0) reasons.push(`findings ${unsettled.join(', ')} are not settled`);
+  const closing = named(finding => finding.pendingClosure);
+  if (closing.length > 0) reasons.push(`findings ${closing.join(', ')} await the closure of their repair`);
+  const reviews = completeClosingReviews(record);
+  const unseen = named(finding => awaitsClosingReview(state, finding, reviews));
+  if (unseen.length > 0) reasons.push(`the repairs of ${unseen.join(', ')} postdate its latest complete review`);
+
+  return reasons;
 }
 
 const CLOSING_COVERAGE = Object.freeze({
@@ -671,7 +784,12 @@ function closingCoverageText(state, key, baseline) {
 }
 
 function latestClosingReview(record, state) {
-  return latestReview(record.reviews.filter(review => !review.relevance).map(review => ({ review })), state)?.review;
+  return latestReview(closingEntries(record), state)?.review;
+}
+
+// The closing record's assessments its gate ranks: its own reviews, relevance decisions aside.
+function closingEntries(record) {
+  return record.reviews.filter(review => !review.relevance).map(review => ({ review }));
 }
 
 // Why completion lacks closing coverage, as a CLOSING_COVERAGE key, or null when it holds. Anything changed since triage needs a
@@ -728,8 +846,6 @@ function nextTriageBaseline(root, state) {
   return closingReviewed || taskReviewed() ? triageBaseline(root, state) : earlier;
 }
 
-// The repair step of the operating brief, carried by both kinds of status rules.
-const REPAIR_RULE = 'Repair the property a finding keys on with the smallest change; before repairing a finding that reports misbehavior, run a failing check that reproduces it and rerun the same command under the same name on the same task after the repair, and again before a review once its inputs change, since only a current passing check carries its reproduction to reviewers, or, when no practical automated reproduction exists, record a reason and stand-in evidence; when a repair changes which record, status or case a decision or obligation reads, trace that state\'s readers and writers; and after a second missed case of the same kind after a repair, a repair undoing an earlier one or a repeated invariant violation, counting misses across repair attempts rather than findings one review reports together, fix the shared cause.';
 // Each stale refusal names its way forward after these, by the applicability-call predicate.
 const STALE_REVIEW = 'The latest assessment is stale on current inputs';
 const STALE_DOCS_REVIEW = 'The latest docs review is stale on current inputs';
@@ -816,7 +932,9 @@ function reviewProgress(root, state, target, options = {}) {
   const resumeTargets = owing.map(lineage => {
     const requestId = latestDispatchOf(root, state, target, lineage);
 
-    return { requestId, taskId: target.id, lineage, reason: 'pending-closure', continue: requestId ? closureRoute(root, state, requestId) : 'resume' };
+    // Whether a Vibe dispatch's retained source still serves its resume is a comparison of files, which a hook brief leaves to acceptance.
+    const route = () => (options.verifyFreshness === false ? UNEVALUATED : closureRoute(root, state, requestId));
+    return { requestId, taskId: target.id, lineage, reason: 'pending-closure', continue: requestId ? route() : 'resume' };
   });
   const repair = target.kind === 'closing' ? null : latestRepair(target);
   const evaluateStale = repair !== null && repair.revision >= 0;
@@ -863,46 +981,1065 @@ function reviewProgress(root, state, target, options = {}) {
   return { next, resumeTargets, freshDue, freshTargets };
 }
 
-function requireReviewGate(root, task, state, message) {
+// The ways to a dispatch: the dispatch, carrying the base the run recorded at its first dispatch, which every later dispatch must repeat,
+// or while an assessment of the same task and role is in flight, that worker's ways in its place, so that another dispatch does not
+// duplicate it; the next status read after it ends shows what is still due. A finished assessment of the same task and role whose saved
+// receipt no record has imported, as after an interruption between dispatch and import, is offered for import first, with the dispatch
+// after it in case the import's own checks refuse it. A caller whose condition only some receipts settle, as the outside-documentation
+// hold, supplies `accepts` so that only such a receipt is offered.
+function dispatchWays(state, fields, about, accepts = undefined) {
+  const continuing = fields.review.resume !== undefined || fields.review.replaces !== undefined;
+  const route = assessmentRoute(state, fields.taskId, fields.review.kind, accepts);
+  if (route.inFlight) return workerWays(state, route.inFlight.id);
+  const dispatch = operation('dispatch', { ...fields, review: { ...fields.review, ...(state.baseSha ? { baseSha: state.baseSha } : {}) } }, about);
+  // A continuation names a dispatch that may itself have finished without its receipt being imported, as a closure resume interrupted
+  // before its import; that import comes first when the runtime admits it.
+  const imports = continuing ? continuedImport(state, fields)
+    : fields.review.kind === 'skeptic' ? skepticImports(state, fields.taskId, about ?? []) : route.receipt ? [operation('review', { taskId: fields.taskId, receipt: route.receipt })] : [];
+  // A fresh assessment follows the probes its predecessor requested, whose results it then receives; a skeptic follows those the latest
+  // skeptic answering its findings requested.
+  const probes = continuing ? continuationProbes(state, fields) : outstandingProbes(state, fields.taskId, fields.review.kind, about ?? []);
+
+  return [...imports, ...probes, dispatch];
+}
+
+// The review a receipt would import when that import counts: the runtime admits it, and it is current rather than historical, since a
+// historical import is recorded without counting toward a gate or recording a closure. Null otherwise; status offers only these.
+function countingImport(state, taskId, receipt) {
+  const review = admitted(() => admitReviewReceipt(state.root, state, taskId, receipt));
+  if (!review || admitted(() => historicalImport(state, targetById(state, taskId), review)) !== false) return null;
+
+  return importAdmitted(state, { action: 'review', taskId, receipt }) ? review : null;
+}
+
+// The applicability answer a receipt holds for the tasks its call asks about, when it names every one of them and importing it would decide
+// each one's applicability. The gate's own reading decides: the import is applied to a copy of the state, as its admission already does,
+// and the original assessment's applicability reading for each asked task must then take this receipt as its current decision, so an
+// answer whose inputs changed since, or one about another task, is not offered.
+function relevanceImport(state, taskId, receipt, taskIds) {
+  const review = admitted(() => admitReviewReceipt(state.root, state, taskId, receipt));
+  if (!review?.relevance || !taskIds.every(id => review.relevance.taskIds?.includes(id))) return null;
+  const after = importedState(state, { action: 'review', taskId, receipt });
+  const owner = after && (taskId === CLOSING_TARGET ? after.closing?.docs : after.tasks.find(task => task.id === taskId));
+  const original = owner?.reviews.find(candidate => candidate.requestId === review.relevance.requestId);
+  if (!original) return null;
+  // The gate must select this receipt as the current decision for the task, whatever the outcome: not an earlier gap on later inputs,
+  // and not a failed comparison that merely names it.
+  const decided = id => {
+    const reading = admitted(() => applicability(state.root, original, targetById(after, id), owner, after));
+    return reading?.decision === review.requestId && reading.decisionCurrent !== false && ['applicable-by-decision', 'reassess', 'unresolved'].includes(reading.status);
+  };
+
+  return taskIds.every(decided) ? review : null;
+}
+
+// The review import of the finished dispatch a continuation names, when no review has imported its receipt and the import counts.
+function continuedImport(state, fields) {
+  const named = fields.review.resume ?? fields.review.replaces;
+  const owner = fields.taskId === CLOSING_TARGET ? state.closing?.docs : state.tasks.find(task => task.id === fields.taskId);
+  if (!owner || owner.reviews.some(review => review.requestId === named)) return [];
+  const entry = finishedAssessments(state, fields.taskId, 'reviewer').find(candidate => candidate.worker.id === named);
+  const asked = fields.review.relevance;
+  // A receipt is offered only for the obligation the continuation serves: an applicability call takes the relevance answer to the same
+  // request for the tasks it asks about, and a closure only a complete continued report, the one kind that records closures.
+  const review = entry && (asked ? relevanceImport(state, fields.taskId, entry.receipt, asked.taskIds ?? []) : countingImport(state, fields.taskId, entry.receipt));
+  const answers = asked
+    ? review?.relevance?.requestId === asked.requestId
+    : Boolean(review) && Boolean(review.continues) && !review.relevance && !review.dialogue && review.status === 'complete';
+
+  return answers ? [operation('review', { taskId: fields.taskId, receipt: entry.receipt })] : [];
+}
+
+// The ended workers of a task and role whose receipt exists, latest first, each with its project-relative receipt path. The receipt is
+// found in the worker's registered artifact directory, as the continuation reader finds it, so one whose terminal bookkeeping an
+// interruption skipped, reconciled since with worker-finished, still counts; admission decides whether it is offered.
+function finishedAssessments(state, taskId, role) {
+  const receiptOf = worker => worker.receipt ?? (worker.artifactDirectory ? `${worker.artifactDirectory}/receipt.json` : null);
+
+  return state.workers.filter(worker => worker.taskId === taskId && worker.role === role && !workerIsActive(worker) && receiptOf(worker) && fs.existsSync(path.resolve(state.root, receiptOf(worker))))
+    .map(worker => ({ worker, receipt: path.relative(state.root, path.resolve(state.root, receiptOf(worker))).split(path.sep).join('/') })).reverse();
+}
+
+// The steps that answer what an assessor asked for: an assessment that returned incomplete with requested probes needs their results
+// before it is assessed again, since every later dispatch of the task carries them. For a fresh assessment, the newest finished one of the
+// kind counts; for a skeptic, the newest finished skeptic receipt answering each finding `about` names, so a receipt for another finding
+// hides none. Each receipt whose requested probes no recorded result answers is named in one step; the controller inspects each probe's
+// command and effects and runs it with `probe`, whose own refusals judge whether it can run.
+function outstandingProbes(state, taskId, kind, about = []) {
+  // A run an earlier release completed may have no closing record, which then holds no probe either.
+  const owner = taskId === CLOSING_TARGET ? state.closing?.docs : state.tasks.find(task => task.id === taskId);
+  if (!owner) return [];
+  const reads = finishedAssessments(state, taskId, kind === 'skeptic' ? 'skeptic' : 'reviewer')
+    .map(({ receipt }) => ({ receipt, read: admitted(() => require('./review').readReceipt(state.root, receipt, state, taskId, { scopesFor: null })) }))
+    .filter(({ read }) => read && read.kind === kind && !read.continues);
+  const newest = kind === 'skeptic'
+    ? about.map(findingId => reads.find(({ read }) => (read.findings ?? []).some(entry => entry.id === findingId))).filter(Boolean)
+    : reads.slice(0, 1);
+
+  return [...new Map(newest.map(entry => [entry.receipt, entry])).values()].flatMap(({ receipt, read }) => probeStep(state, owner, receipt, read));
+}
+
+// The probes a continued dispatch requested when it returned incomplete, named before that dispatch is continued again, since a
+// continuation sees the results only once they exist.
+function continuationProbes(state, fields) {
+  const named = fields.review.resume ?? fields.review.replaces;
+  const owner = fields.taskId === CLOSING_TARGET ? state.closing?.docs : state.tasks.find(task => task.id === fields.taskId);
+  const entry = owner && finishedAssessments(state, fields.taskId, 'reviewer').find(candidate => candidate.worker.id === named);
+  const read = entry && admitted(() => require('./review').readReceipt(state.root, entry.receipt, state, fields.taskId, { scopesFor: null }));
+
+  return read ? probeStep(state, owner, entry.receipt, read) : [];
+}
+
+// The one step naming the probes an incomplete receipt requested that no recorded result answers yet, or nothing.
+function probeStep(state, owner, receipt, read) {
+  if (read.status !== 'incomplete' || !Array.isArray(read.probes)) return [];
+  const ran = new Set((owner.probeEvidence ?? []).map(entry => probeIdOf(state.root, entry, read.requestId)).filter(Boolean));
+  const needed = read.probes.map(probe => probe.id).filter(id => !ran.has(id));
+  if (needed.length === 0) return [];
+  const step = outside(`Inspect the probes ${needed.join(', ')} that ${receipt} requested, and run with probe each one still needed whose command and effects you authorize; a probe that probe refuses needs a corrected request`);
+  probeSteps.add(step);
+
+  return [step];
+}
+
+// The probe steps named before an assessment, which the gate counts as part of the fresh assessment they precede rather than as settling
+// work.
+const probeSteps = new WeakSet();
+
+// The probe a recorded result answers for a receipt, or null when the result belongs to another receipt or cannot be read.
+function probeIdOf(root, evidence, requestId) {
+  if (typeof evidence?.path !== 'string' || !evidence.path.startsWith(`.nightshift/runs/reviews/${requestId}/probes/`)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(path.resolve(root, evidence.path), 'utf8')).probeId ?? null;
+  } catch {
+    // An unreadable result answers nothing, so its probe stays outstanding.
+    return null;
+  }
+}
+
+// The receipt a request would import, or null when the import's own reading refuses it or cannot read its artifacts, so that status
+// never offers one it refuses and never fails on one it only considers; the dispatch way after it still stands.
+function admitted(read) {
+  try {
+    return read();
+  } catch {
+    // A refused or unreadable receipt is not offered for import.
+    return null;
+  }
+}
+
+// What the next assessment of a kind on a task is, which the ways and the stale messages both name: the worker already assessing it,
+// or for a lead, docs or spec kind the latest finished, unimported fresh assessment of that kind whose receipt review import admits, or
+// else a new dispatch.
+// Whether a review imported now would be superseded: another assessment its gate ranks already ranks later, by when each was dispatched,
+// so the import neither becomes the latest assessment the gate reads nor advances that gate. A task's gate ranks its lead or docs
+// candidates, the closing record's gate its own reviews. The review transition and the route share it.
+function supersededOnImport(state, owner, review) {
+  if (review.relevance) return false;
+  const siblings = owner.kind === 'closing' ? closingEntries(owner) : reviewKind(review, owner) === 'docs' ? docsCandidates(owner, state, false) : leadEntries(owner, state);
+
+  return latestReview([...siblings, { review, owner }], state).review !== review;
+}
+
+// A finished receipt is offered only when it advances the condition the route serves. By default that is the task's or closing record's
+// own gate: a spec receipt must declare every deciding input the fresh spec dispatch would carry, a receipt dispatched before a repair of
+// its kind that still awaits a fresh assessment cannot settle the gate, and an import the gate's ranking would supersede advances
+// nothing. A condition with its own rule, such as the outside-documentation hold, which any qualifying imported assessment settles,
+// supplies `accepts` in place of that default. Either rule is applied to each candidate newest first, so rejecting one receipt never
+// hides an earlier one that qualifies.
+function assessmentRoute(state, taskId, kind, accepts = undefined) {
+  const inFlight = require('./workers').inFlightAssessment(state, taskId, kind);
+  if (inFlight) return { inFlight };
+  if (kind === 'skeptic') return {};
+  const owner = taskId === CLOSING_TARGET ? state.closing?.docs : state.tasks.find(task => task.id === taskId);
+  const imported = new Set((owner?.reviews ?? []).map(review => review.requestId));
+  const advances = accepts ?? gateAdvance(state, owner, kind);
+  const fresh = entry => {
+    const review = countingImport(state, taskId, entry.receipt);
+    // Only a complete assessment can settle a gate; an incomplete one that asks for evidence is answered by its probes instead.
+    return Boolean(review) && review.kind === kind && completeAssessment(review) && advances(review);
+  };
+  const finished = finishedAssessments(state, taskId, 'reviewer').find(entry => !imported.has(entry.worker.id) && fresh(entry));
+
+  return finished ? { receipt: finished.receipt } : {};
+}
+
+// The default rule of assessmentRoute: whether importing a finished assessment of a kind would advance its owner's own gate.
+function gateAdvance(state, owner, kind) {
+  if (!owner) return () => false;
+  const declared = kind === 'spec' && owner.kind !== 'closing' ? freshReview(state, owner, kind).artifactPaths ?? [] : [];
+  const bindsDeclared = review => declared.every(file => (review.snapshot?.files ?? []).some(entry => entry.path === file));
+  const awaiting = owner.findings.filter(finding => repairRecorded(finding) && !finding.pendingClosure && findingKind(finding, owner) === kind);
+  const seesRepairs = review => !awaiting.some(finding => repairedAfter(state, finding, review));
+
+  return review => bindsDeclared(review) && seesRepairs(review) && !supersededOnImport(state, owner, { ...review, revision: state.revision + 1 });
+}
+
+// The validation imports a skeptic dispatch's findings can take from saved receipts: for each finding, the latest finished skeptic
+// receipt that validation import admits for it, current for that finding's own scope, and that has not already supplied its validation.
+function skepticImports(state, taskId, findingIds) {
+  const owner = taskId === CLOSING_TARGET ? state.closing?.docs : state.tasks.find(task => task.id === taskId);
+  const receipts = finishedAssessments(state, taskId, 'skeptic');
+
+  // Only a verdict that can settle validation is worth importing: exchanging one unverified verdict for another leaves the finding where
+  // it was, so the probes the skeptic requested come first instead.
+  const settles = (entry, findingId) => {
+    const read = admitted(() => require('./review').readReceipt(state.root, entry.receipt, state, taskId, { scopesFor: null }));
+    return (read?.findings ?? []).some(item => item.id === findingId && item.verdict !== 'unverified');
+  };
+
+  return findingIds.flatMap(findingId => {
+    const finding = owner?.findings.find(item => item.id === findingId);
+    const source = receipts.find(entry => finding?.validation?.requestId !== entry.worker.id && settles(entry, findingId) && importAdmitted(state, { action: 'validate', taskId, receipt: entry.receipt, findingId }));
+    return source ? [operation('validate', { taskId, receipt: source.receipt, findingId })] : [];
+  });
+}
+
+// The ways forward from a target's own review routing, in the order the routing demands: validation and disposition, then repairs,
+// then closures by resuming or replacing the raising reviewers, then the fresh assessments a repair left due.
+function routingWays(root, state, target, progress = reviewProgress(root, state, target)) {
+  const taskId = target.id;
+  if (progress.next === 'validate-and-dispose') {
+    // A finding whose verdict no longer admits a disposition needs fresh skeptic evidence first, as one with none does.
+    const unvalidated = target.findings.filter(finding => !finding.validation || finding.validation.verdict === 'unverified'
+      || !finding.disposition && !admitsDisposition(state, target, finding)
+      || finding.disposition === 'implement' && !finding.repaired && !evidenceCommitmentsCurrent(state, target, finding.validation));
+    const undisposed = target.findings.filter(finding => finding.validation && finding.validation.verdict !== 'unverified' && !finding.disposition);
+    return [
+      ...(unvalidated.length > 0 ? dispatchWays(state, { taskId, review: { kind: 'skeptic' } }, unvalidated.map(finding => finding.id)) : []),
+      ...undisposed.filter(finding => !unvalidated.includes(finding)).map(finding => operation('dispose', { taskId, findingId: finding.id })),
+    ];
+  }
+  if (progress.next === 'repair') return [operation('repair', { taskId, findingIds: target.findings.filter(finding => finding.disposition === 'implement' && !finding.repaired).map(finding => finding.id) })];
+  const fresh = progress.freshDue.flatMap(kind => {
+    const assessed = freshAssessmentTask(state, target, kind, target);
+    return dispatchWays(state, { taskId: assessed.id, review: freshReview(state, assessed, kind) });
+  });
+  // The closures come first; a fresh assessment that a repair already made due follows them. A closure still to be dispatched will rank
+  // above every receipt finished before it, as the gate orders assessments, so the fresh ways then keep only their dispatch.
+  if (progress.next === 'resume') {
+    const closures = closureRecordingWays(root, state, target, progress);
+    const dispatching = closures.some(way => way.operation === 'dispatch');
+    return [...closures, ...(dispatching ? fresh.filter(way => way.operation !== 'review') : fresh)];
+  }
+  return progress.next === 'fresh-assessment' ? fresh : [];
+}
+
+// The ways that record the pending closures of a target, in the order the routing lists them: every closure import that needs no model
+// dispatch, then every continuation dispatch, each group in lineage order. The closure sentence names its receipt from these alone.
+function closureRecordingWays(root, state, target, progress = reviewProgress(root, state, target)) {
+  if (progress.next !== 'resume') return [];
+  const resumes = progress.resumeTargets.map(entry => {
+    // A record that carried the finding across a replaced closing record holds no review of its lineage, so the pending findings of that
+    // lineage give its kind.
+    const raised = target.reviews.find(review => lineageOf(review) === entry.lineage);
+    const pending = target.findings.find(finding => finding.pendingClosure?.lineage === entry.lineage);
+    const kind = raised ? reviewKind(raised, target) : pending ? findingKind(pending, target) : leadKind(target);
+    if (!entry.requestId) return [outside(`No dispatch with a saved receipt remains in lineage ${entry.lineage} to resume or replace for its closure: restore that receipt, or ask the user how to settle the closure`)];
+    return continuationWays(root, state, { taskId: entry.taskId, review: { kind, [entry.continue === 'replace' ? 'replaces' : 'resume']: entry.requestId } });
+  }).flat();
+  const importing = way => way.operation === 'review';
+
+  return [...resumes.filter(importing), ...resumes.filter(way => !importing(way))];
+}
+
+// The review fields of a fresh assessment of a kind on a task. A fresh spec assessment keeps every deciding input the task's latest spec
+// assessment declared, a missing one included, since restoring it comes first among the ways, so the replacement binds the same scope;
+// changing that scope stays the controller's choice.
+function freshReview(state, task, kind) {
+  if (kind !== 'spec') return { kind };
+  // Only a snapshot of declared inputs names deciding inputs; an inventory snapshot lists everything the assessment could see.
+  const captured = leadEntry(task, state)?.review?.snapshot;
+  const files = captured && captured.inventory !== true ? captured.files ?? [] : [];
+  const declared = [...new Set(files.map(file => file.path))].sort();
+
+  return declared.length > 0 ? { kind, artifactPaths: declared } : { kind };
+}
+
+// The ways forward from a gate's latest assessment of a kind: the applicability call first exactly when one is available, then the
+// fresh cumulative assessment, which is also the way forward when there is no assessment or the assessment fails for another reason.
+function assessmentWays(root, state, task, kind, entry) {
+  const assessed = freshAssessmentTask(state, task, kind, task);
+  const assessment = dispatchWays(state, { taskId: assessed.id, review: freshReview(state, assessed, kind) });
+  const condition = entry ? applicability(root, entry.review, task, entry.owner, state) : null;
+  if (!condition || condition.current) return assessment;
+  // A missing declared deciding input is restored, or the scope reconciled, before any assessment, as the applicability reading says.
+  if (missingInputs(condition)) return [outside(condition.next), ...assessment];
+  if (staleCause(condition).kind === 'unestablished') return [outside('Reconcile the input comparison that could not be established'), ...assessment];
+  const call = applicabilityCall(root, state, entry.owner, entry.review, [task.id], outsideDocumentationHold(root, state));
+  if (!call) return assessment;
+  const relevance = { kind, relevance: { requestId: call.requestId, taskIds: call.taskIds }, [call.continue === 'replace' ? 'replaces' : 'resume']: call.resume };
+
+  return [...continuationWays(root, state, { taskId: call.taskId, review: relevance }), ...assessment];
+}
+
+// The ways that continue a dispatch, resumed or replaced: the dispatch itself, or while an active or unverified worker holds the
+// dispatch's native session, such as a resume still running, that worker's ways, since continuing the session would refuse with
+// session-held.
+function continuationWays(root, state, fields) {
+  const holder = require('./continuation').sessionHolder(root, state, fields.review.resume ?? fields.review.replaces);
+
+  return holder ? workerWays(state, holder.id) : dispatchWays(state, fields);
+}
+
+// One way forward for each check that fails a target's verification gate: rerun the same command under its name, as its latest record
+// holds it, or record one where none exists. A reservation that never recorded its command gives only the name.
+function checkWays(root, target, state, name = undefined) {
+  const latest = new Map(latestChecks(target).map(check => [check.name, check]));
+  // A record without its declared paths, as one an earlier release saved, still lists them in its snapshot.
+  const declared = check => check?.paths ?? (Array.isArray(check?.snapshot?.files) ? check.snapshot.files.map(file => file.path) : undefined);
+  const recorded = check => Object.fromEntries([...['executable', 'args', 'timeoutMs', 'resourceMode'].map(field => [field, check?.[field]]), ['paths', declared(check)]].filter(([, value]) => value !== undefined && value !== null));
+  // A pending check whose reserving worker is still active is that worker's to finish, since a rerun would supersede its result.
+  const live = failure => (failure.reason === 'pending' ? state?.workers.find(worker => worker.id === latest.get(failure.name)?.attemptId && workerIsActive(worker)) : undefined);
+
+  // A named check selects its own failure before its ways are built, since a live attempt's ways name its worker, not the check.
+  return checkFailures(root, target).filter(failure => name === undefined || failure.name === name).flatMap(failure => {
+    const worker = live(failure);
+    if (worker) return workerWays(state, worker.id);
+    const fields = failure.name === null ? {} : { name: failure.name, ...recorded(latest.get(failure.name)) };
+    // A declared input the rerun's snapshot would refuse, such as one that is no longer a regular file or is reached through a link, is
+    // restored or the check's paths are revised first.
+    const unreadable = (fields.paths ?? []).filter(file => !snapshotAdmits(root, file));
+    const restore = unreadable.length === 0 ? [] : [outside(`Restore ${unreadable.join(', ')} as regular files reached through no link, or rerun check ${failure.name} with its paths revised to exclude them`)];
+
+    return [...restore, operation('check', { taskId: target.id, check: fields })];
+  });
+}
+
+// The ways forward from a gate that a kind of assessment holds, routing first, then failing checks, then the assessment itself.
+function gateWays(root, state, task, kind, entry, { checks = true } = {}) {
+  const owner = entry?.owner;
+  const routing = [...routingWays(root, state, task), ...(owner && owner !== task && owner.findings ? routingWays(root, state, owner) : [])];
+  // Validation, disposition and repair come before any assessment, and routing that already dispatches this kind settles the gate's
+  // own assessment; routing that only closes or refreshes another kind leaves this kind's own ways to follow it.
+  const settlesFirst = routing.some(way => way.operation !== 'dispatch' || way.fields.review.kind === 'skeptic' || way.fields.review.kind === kind);
+  // A missing declared deciding input is restored before the checks on every branch that lists them, since a check that reads it cannot
+  // pass until it is back.
+  const restore = restoreWays(root, state, task, entry);
+  const verified = checks ? verifiedFirst(root, state, task, routing, restore) : null;
+  if (verified) {
+    // Routing that dispatches no reviewer of this kind leaves the gate's own assessment ways to follow it.
+    const own = routing.some(way => way.operation === 'dispatch' && way.fields.review.kind === kind);
+    return own ? verified : [...verified, ...assessmentWays(root, state, task, kind, entry).slice(restore.length)];
+  }
+  if (settlesFirst) return routing;
+  const assessment = assessmentWays(root, state, task, kind, entry);
+
+  return [...routing, ...restore, ...(checks ? checkWays(root, task, state) : []), ...assessment.slice(restore.length)];
+}
+
+// The order of routing that dispatches reviewers of any kind, fresh or resumed for a closure, and settles nothing first: the failing checks
+// of the target and of every record a dispatched reviewer assesses rerun before those dispatches, so each reviewer's turn receives current
+// verification, after any import that records a closure whose turn already ran and any restoration of a missing deciding input. Null when
+// the routing settles something first, waits on a worker or dispatches no reviewer, which keeps its own order. A task's gate, the closing
+// record's refusal, the closure-pending refusal and the handover's owner route all order their reviewer dispatches through it.
+function verifiedFirst(root, state, target, routing, restore = []) {
+  const reviewDispatch = way => way.operation === 'dispatch' && way.fields.review.kind !== 'skeptic';
+  if (!routing.some(reviewDispatch) || !routing.every(way => reviewDispatch(way) || way.operation === 'review' || probeSteps.has(way))) return null;
+  const ran = way => way.operation === 'review' && Boolean(admitted(() => admitReviewReceipt(state.root, state, way.fields.taskId, way.fields.receipt))?.continues);
+  // The checks rerun are those of every record whose checks a dispatched reviewer's turn attaches, as the dispatch selects them, and the
+  // target's.
+  const dispatched = way => {
+    const assessed = admitted(() => targetById(state, way.fields.taskId));
+    return assessed ? [assessed, ...dispatchCoverage(state, assessed, way.fields.review.relevance)] : [];
+  };
+  const records = [target, ...routing.filter(reviewDispatch).flatMap(dispatched)].filter(Boolean);
+  // Only a rerun the runtime admits now is listed: on a complete delivery an ordinary task's check refuses, while the closing record's runs.
+  // The ways that observe or reconcile an attempt still running are kept, since its result is the verification the turn waits for.
+  const admits = way => way.operation !== 'check' || admitted(() => {
+    checkAction(state, { action: 'check', taskId: way.fields.taskId });
+    return true;
+  }) === true;
+  const checks = [...new Map([...new Set(records)].flatMap(record => checkWays(root, record, state)).filter(admits).map(way => [JSON.stringify(way), way])).values()];
+
+  return [...routing.filter(ran), ...restore, ...checks, ...routing.filter(way => !ran(way))];
+}
+
+// The tasks a reviewer dispatched on a target covers, whose checks the dispatch attaches beside the target's own: the tasks a relevance
+// call asks about; for the closing record, every code, docs and lore task; otherwise the target with its completed cumulative siblings.
+function dispatchCoverage(state, target, relevance = null) {
+  if (relevance) return state.tasks.filter(candidate => relevance.taskIds.includes(candidate.id));
+  if (target.kind === 'closing') return state.tasks.filter(candidate => ['code', 'docs', 'lore'].includes(candidate.kind));
+
+  return state.tasks.filter(candidate => candidate.id === target.id || sharesCumulativeAssessment(target) && sharesCumulativeAssessment(candidate) && candidate.status === 'complete');
+}
+
+// The restoration of a gate's assessment's missing declared deciding inputs, as assessmentWays names it first, or nothing.
+function restoreWays(root, state, task, entry) {
+  const condition = entry ? applicability(root, entry.review, task, entry.owner, state) : null;
+
+  return condition && !condition.current && missingInputs(condition) ? [outside(condition.next)] : [];
+}
+
+// The opening of a stale lead or docs assessment's way forward, phrased from the gate's own first ways, so the message and the condition
+// give one order: settling findings, recording a closure, or the failing checks and their workers; nothing when the first way is the
+// assessment itself, which the rest of the sentence names. The ways are read without process inspection, as the message is built inside
+// a refused write, and a worker is named to observe or reconcile, which the conditions, derived after the write, decide between.
+function staleOpening(root, state, task, kind, entry) {
+  const ways = withoutInspection(state, () => admitted(() => gateWays(root, state, task, kind, entry)) ?? []);
+  const first = ways[0];
+  if (!first) return '';
+  const settling = way => ['dispose', 'repair', 'validate'].includes(way.operation) || way.operation === 'dispatch' && way.fields.review.kind === 'skeptic';
+  if (settling(first)) return 'settle the unsettled findings first, then ';
+  // A skeptic already validating stands in for the skeptic dispatch, as worker ways, which an outside step may lead.
+  const workerWay = ways.find(way => ['wait', 'worker-finished'].includes(way.operation));
+  const leadsWithWorker = ['wait', 'worker-finished'].includes(first.operation) || first.outside && workerWay === ways[1];
+  if (leadsWithWorker && state.workers.find(worker => worker.id === workerWay?.fields.workerId)?.role === 'skeptic') return `observe or reconcile worker ${workerWay.fields.workerId}, the skeptic validating the unsettled findings, first, then `;
+  const closing = routedFindings(task, entry).some(finding => finding.pendingClosure);
+  if (closing && first.operation === 'review') return `record the closure of the repaired findings first, by importing the finished closure receipt ${first.fields.receipt} with review, or else by resuming or replacing the reviewers that raised them, then `;
+  if (first.operation === 'dispatch' && !first.fields.review.relevance && (first.fields.review.resume ?? first.fields.review.replaces) !== undefined) return 'record the closure of the repaired findings first, by resuming or replacing the reviewers that raised them, then ';
+  if (closing && first.outside) return `record the closure of the repaired findings first (${first.step}), then `;
+  // A routed assessment ahead of the gate's own assessment ways, such as the fresh docs assessment a minor docs repair left due, leads.
+  const own = assessmentRoute(state, freshAssessmentTask(state, task, kind, task).id, kind);
+  if (first.operation === 'dispatch' && first.fields.review.kind !== kind) return `obtain a fresh ${first.fields.review.kind} assessment on ${first.fields.taskId} first, then `;
+  if (first.operation === 'review' && first.fields.receipt !== own.receipt) return `import the finished assessment ${first.fields.receipt} with review first, then `;
+  const reviewer = workerWay && state.workers.find(worker => worker.id === workerWay.fields.workerId);
+  if (leadsWithWorker && reviewer?.role === 'reviewer' && reviewer.id !== own.inFlight?.id) return `observe or reconcile worker ${reviewer.id}, the assessment already in flight, first, then `;
+  // Restoring a missing deciding input leads, and the rest of the sentence names it.
+  if (first.outside && first.step === restoreWays(root, state, task, entry)[0]?.step) return '';
+  const checkWorker = id => state.workers.find(worker => worker.id === id)?.role === 'operation';
+  const steps = [];
+  for (const way of ways) {
+    if (way.operation === 'check') steps.push(`rerun check "${way.fields.check.name ?? 'a new check'}"`);
+    else if (['wait', 'worker-finished'].includes(way.operation) && checkWorker(way.fields.workerId)) steps.push(`observe or reconcile worker ${way.fields.workerId}, whose check is still active`);
+    else if (!way.outside) break;
+  }
+  const unique = [...new Set(steps)];
+
+  return unique.length > 0 ? `${unique.join(', ')} first, then ` : '';
+}
+
+// The findings a gate's ways route: the task's own, and its assessment owner's when that is another record, as gateWays routes them.
+function routedFindings(task, entry) {
+  const owner = entry?.owner;
+
+  return [...task.findings, ...(owner && owner !== task && owner.findings ? owner.findings : [])];
+}
+
+// The way forward from a stale assessment of the given kind, as the gate's refusal and status's applicability entry both phrase it: the
+// work the gate's first ways put ahead of the assessment, then the assessment's own way forward.
+function staleRoute(root, state, task, kind, entry, hold) {
+  return staleOpening(root, state, task, kind, entry) + staleWayForward(root, state, task, entry, hold);
+}
+
+// The refusal of a task's lead gate, or null while it holds.
+function reviewGateRefusal(root, task, state, message) {
   const cause = reviewGateCause(root, task, state);
-  if (cause === null) return;
+  if (cause === null) return null;
   const stale = ['changed-inputs', 'changed-commitments', 'unestablished'].includes(cause.kind) || reviewGateFailure(root, task, state) === 'stale';
-  requireCondition(false, 'review-required', `${stale ? `${STALE_REVIEW}: ${staleWayForward(root, state, task, leadEntry(task, state))}` : message}. Cause: ${causeText(task, cause)}`);
+  const entry = leadEntry(task, state);
+  const text = `${stale ? `${STALE_REVIEW}: ${staleRoute(root, state, task, leadKind(task), entry)}` : message}. Cause: ${causeText(task, cause)}`;
+
+  return refusal('review-required', text, () => gateWays(root, state, task, leadKind(task), leadEntry(task, state)));
+}
+
+// The docs findings a docs gate checks for a task under the docs review it selected: the task's own, and those of the owning record,
+// every one the closing record holds, or those this review raised on another task.
+function docsGateFindings(task, entry) {
+  const { review, owner } = entry;
+  const others = owner === task ? [] : owner.kind === 'closing' ? owner.findings : owner.findings.filter(finding => finding.reviewRevision === review.revision || owner.reviews.some(candidate => candidate.relevance && candidate.relevance.requestId === review.requestId && relevanceCoversTask(candidate, task.id) && candidate.revision === finding.reviewRevision));
+
+  return [...task.findings.filter(finding => findingKind(finding, task) === 'docs'), ...others];
+}
+
+// Whether a gate still rejects its latest assessment because a finding it checks was repaired after that assessment examined its
+// inputs, so that only a fresh assessment can pass it and an applicability call on that assessment cannot.
+function repairUnseen(state, task, entry) {
+  if (!entry) return false;
+  const kind = reviewKind(entry.review, entry.owner);
+  const findings = kind === 'docs' ? docsGateFindings(task, entry) : task.findings.filter(finding => findingKind(finding, task) === kind);
+
+  return findings.some(finding => repairedAfter(state, finding, entry.review));
 }
 
 // Why the docs review covering a task fails its gate, from the review that gate selected.
 function docsCause(root, task, state, failure, options) {
   const entry = latestReview(docsCandidates(task, state, options?.closingOnly ?? false), state);
+  // An unsettled finding holds the gate whether or not the assessment is still current, so every cause names it.
+  const unsettled = entry ? docsGateFindings(task, entry).filter(finding => !settled(finding) || finding.pendingClosure).map(finding => finding.id) : [];
+  const findings = unsettled.length > 0 ? { findings: unsettled } : {};
   if (failure !== 'stale') {
     const checks = entry?.owner.kind === 'closing' ? checkFailures(root, entry.owner) : [];
+    if (checks.length > 0) return { kind: 'check', checks, record: entry.owner.id, ...findings };
 
-    return checks.length > 0 ? { kind: 'check', checks, record: entry.owner.id } : { kind: 'unmet', changedPaths: null };
+    return { kind: 'unmet', changedPaths: null, ...findings };
   }
 
-  return staleCause(applicability(root, entry.review, task, entry.owner, state));
+  return { ...staleCause(applicability(root, entry.review, task, entry.owner, state)), ...findings };
 }
 
+// The refusal of the docs review covering a task, given how it fails, or null while it holds.
 function docsRefusal(root, task, state, failure, message, options) {
-  const way = () => staleWayForward(root, state, task, latestReview(docsCandidates(task, state, options?.closingOnly ?? false), state));
+  if (failure === null) return null;
+  const entry = () => latestReview(docsCandidates(task, state, options?.closingOnly ?? false), state);
+  const cause = docsCause(root, task, state, failure, options);
+  const text = `${failure === 'stale' ? `${STALE_DOCS_REVIEW}: ${staleRoute(root, state, task, 'docs', entry())}` : message}. Cause: ${causeText(task, cause)}`;
 
-  return `${failure === 'stale' ? `${STALE_DOCS_REVIEW}: ${way()}` : message}. Cause: ${causeText(task, docsCause(root, task, state, failure, options))}`;
+  return refusal('docs-review-required', text, () => {
+    const ways = gateWays(root, state, task, 'docs', entry());
+    const exemption = options?.closingOnly ? [] : exemptionWays(state, task);
+    // The exemption follows the assessment, which it replaces only on the controller's judgment that the change is mechanical, unless a
+    // binding limit holds the assessment, when it is the way that can still proceed.
+    return exemption.length > 0 && bindingLimit(state)?.holdsWay(ways[0]) ? [...exemption, ...ways] : [...ways, ...exemption];
+  });
 }
 
-function requireDocsGate(root, task, state, message) {
-  const failure = docsGateFailure(root, task, state);
-  requireCondition(failure === null, 'docs-review-required', failure === null ? '' : docsRefusal(root, task, state, failure, message));
+// Advance with a mechanical docs exemption, where the advance guard admits one. Its reason is the controller's judgment, so the way
+// leaves the field null for the controller to supply.
+function exemptionWays(state, task) {
+  const admitted = isReviewContext(state)
+    ? task.kind === 'docs' && task.stage !== 'implementation' && !task.reviews.some(review => reviewKind(review, task) === 'docs')
+    : task.stage === 'documentation' && Boolean(state.docsGate) && sharesCumulativeAssessment(task);
+
+  return admitted ? [operation('advance', { taskId: task.id, docsExemption: null })] : [];
 }
 
-function requireStandaloneAssessment(state, task) {
-  if (requiresReview(task)) requireReviewGate(state.root, task, state, 'Standalone revision needs its current strong independent assessment and resolved repair obligations');
+function docsGateRefusal(root, task, state, message) {
+  return docsRefusal(root, task, state, docsGateFailure(root, task, state), message);
+}
+
+// The refusal of a target's verification gate, or null while it holds.
+function verificationGateRefusal(root, targets, message, state) {
+  if (targets.every(target => verificationGate(root, target))) return null;
+
+  return refusal('verification-required', verificationRefusal(root, targets, message), () => targets.flatMap(target => checkWays(root, target, state)));
+}
+
+// The refusal while a task holds an unresolved finding, or null.
+function unresolvedRefusal(root, state, task, message) {
+  return unresolvedFindings(task).length === 0 ? null : refusal('review-required', message, () => {
+    const routing = routingWays(root, state, task);
+    return verifiedFirst(root, state, task, routing) ?? routing;
+  });
+}
+
+// The refusal of spec readiness for the given tasks, or null while every one is ready.
+function specReadinessGate(state, tasks, message) {
+  const text = specReadinessRefusal(state, tasks, message);
+  if (text === null) return null;
+  const resolved = resolveGovernance(state.root, state.tasks);
+  const ways = (walk = { verify: true, seen: new Set() }) => tasks.flatMap(task => {
+    const reading = specReadiness(state, task, resolved);
+    if (reading.ready) return [];
+    const decision = [...(task.status === 'complete' ? [] : [operation('block', { taskId: task.id, blocker: { kind: 'user-decision' } })]), outside(reading.next)];
+    if (reading.route === 'restore' || reading.route === 'reconcile') return [outside(reading.next), ...decision.filter(way => way.operation === 'block')];
+    if (reading.route === 'user-decision') return decision;
+    if (reading.route === 'add-spec-review') return [operation('add-spec-review', { taskId: task.id })];
+    const specTask = taskById(state, reading.specTaskId);
+    if (reading.route === 'spec-task') {
+      // An open spec task finishes through its own blocker, upstream work and gates, visited once in the walk that reaches it.
+      return taskWays(state, specTask, walk);
+    }
+    // A completed spec task needs its assessment settled again.
+    // Readiness judges the spec task with its checks left out, so its route names no check, which could not clear it.
+    return gateWays(state.root, state, specTask, 'spec', leadEntry(specTask, state), { checks: false });
+  });
+
+  return refusal('spec-review-required', text, ways);
+}
+
+// The gates a standalone revision's task must pass to leave review, in the order advance and complete check them.
+function standaloneChecks(state, task) {
+  const root = state.root;
   // A purely mechanical standalone docs revision may record an inventory-bound exemption instead, honored only while current.
-  const exempt = task.docsExemption && fresh(state.root, task.docsExemption.snapshot);
-  if (!exempt && (task.kind === 'docs' || task.reviews.some(review => reviewKind(review, task) === 'docs'))) {
-    const failure = docsReviewFailure(state.root, task, state);
-    requireCondition(failure === null, 'docs-review-required', failure === null ? '' : docsRefusal(state.root, task, state, failure, 'Standalone documentation assurance must be current and resolved'));
+  const docsAssured = () => (task.docsExemption && fresh(root, task.docsExemption.snapshot)) || !(task.kind === 'docs' || task.reviews.some(review => reviewKind(review, task) === 'docs'));
+  return [
+    () => (requiresReview(task) ? reviewGateRefusal(root, task, state, 'Standalone revision needs its current strong independent assessment and resolved repair obligations') : null),
+    () => (docsAssured() ? null : docsRefusal(root, task, state, docsReviewFailure(root, task, state), 'Standalone documentation assurance must be current and resolved')),
+    () => unresolvedRefusal(root, state, task, 'Every standalone finding needs validation, disposition and any required repair closure'),
+    () => verificationGateRefusal(root, [task], 'Standalone verification must pass on current inputs', state),
+  ];
+}
+
+// Marks a check that reads no freshness, so a hook brief, which verifies none, can still evaluate it.
+function light(check) {
+  check.light = true;
+  return check;
+}
+
+const CONTINUATION_REQUIRED = 'Attempt host continuation and record its observed result or failure before dependent work';
+
+function continuationRefusal(state) {
+  return state.kind === 'delivery' && !require('./continuation-health').continuationOutcomeCurrent(state) ? refusal('continuation-observation-required', CONTINUATION_REQUIRED, () => [operation('continuation')]) : null;
+}
+
+function blockedRefusal(task) {
+  return task.blocker ? refusal('task-blocked', `Resolve the recorded blocker before dependent work: ${task.id} is blocked on ${task.blocker.kind}`, () => [operation('unblock', { taskId: task.id })]) : null;
+}
+
+// A walk names the work of tasks that hold another through taskWays, across requires and governing-spec edges alike: `verify` false
+// keeps it to what a brief that verifies no freshness may read, and `seen`, shared by every branch of one evaluation, adds each task's
+// ways once however many paths reach it. A refusal's ways take the walk that reaches them, or start their own.
+// What refuses a task's dispatch and other task operations before they act, as the action guard applies it: its own blocker, then upstream
+// work that remains incomplete. Null when the task can act now.
+function dispatchHeld(state, task) {
+  return blockedRefusal(task) ?? dependencyRefusal(state, task);
+}
+
+function dependencyRefusal(state, task, { verify = true } = {}) {
+  const waiting = task.requires.filter(id => taskById(state, id).status !== 'complete');
+
+  return waiting.length === 0 ? null : refusal('dependency-blocked', `An upstream task remains incomplete: ${waiting.join(', ')}`, walk => {
+    const own = walk ?? { verify, seen: new Set([task.id]) };
+    const ways = waiting.flatMap(id => taskWays(state, taskById(state, id), own));
+    // Within a walk, upstream work another path already named adds nothing; a walk's own start names at least its advance.
+
+    return ways.length > 0 || walk ? ways : waiting.map(id => operation('advance', { taskId: id }));
+  });
+}
+
+// The ways forward for a task that holds another, from its own first held refusal: its blocker, its upstream work or, where freshness
+// is verified, its first refusing gate, and advance only when none refuses. Handover refuses dependency cycles; the seen set also
+// guards the walk.
+function taskWays(state, task, walk = { verify: true, seen: new Set() }) {
+  if (walk.seen.has(task.id)) return [];
+  walk.seen.add(task.id);
+  const held = blockedRefusal(task) ?? dependencyRefusal(state, task, { verify: walk.verify }) ?? (walk.verify ? collect(taskGates(state, task))[0] : null);
+
+  return held ? held.ways(walk) : [operation('advance', { taskId: task.id })];
+}
+
+// The stage a task advances to from its current one, with the stage sequence advance walks.
+function advanceTarget(state, task) {
+  const stages = task.kind === 'lore' ? ['review', 'retrospective', 'complete'] : ['implementation', 'review', 'documentation', 'complete'];
+  const current = stages.indexOf(task.stage);
+  const internalSpec = task.kind === 'spec' && state.tasks.some(owner => owner.kind === 'code' && linkValues(owner).includes(task.id));
+  // Older lore repairs persisted documentation as their resume target.
+  const resumeStage = task.kind === 'lore' && task.resumeStage === 'documentation' ? 'retrospective' : task.resumeStage;
+  const nextStage = task.stage === 'review' && internalSpec ? 'complete' : task.stage === 'review' && resumeStage ? resumeStage : stages[current + 1];
+
+  return { stages, current, nextStage, refreshingCompleted: task.stage === 'review' && task.resumeStage === 'complete' };
+}
+
+// The gates advance checks for a task at its current stage, in order: `before` ahead of the stage's evidence, `after` it, so that a
+// mechanical exemption the request records counts toward the docs gate.
+function advanceChecks(state, task) {
+  const root = state.root;
+  const before = [];
+  const after = [];
+  if (task.stage === 'implementation' && task.kind === 'code') before.push(() => verificationGateRefusal(root, [task], 'Implementation requires current passing verification for each named check', state));
+  if (task.stage === 'review') {
+    before.push(() => (requiresReview(task) ? reviewGateRefusal(root, task, state, 'A complete strong broad assessment and resolved findings are required') : null));
+    // A docs review loop leaves the review stage only once its own latest docs review is current and resolved.
+    before.push(() => (task.reviews.some(review => reviewKind(review, task) === 'docs') ? docsRefusal(root, task, state, docsReviewFailure(root, task, state), 'A complete strong docs review and resolved docs findings are required') : null));
+    before.push(() => unresolvedRefusal(root, state, task, 'Every finding needs a skeptic verdict, a disposition, any implemented repair and that repair\'s closure by the reviewer that raised it before leaving review'));
+    // A completed task returns from review straight to completion, skipping the documentation stage that holds its docs gate.
+    before.push(() => (task.resumeStage === 'complete' ? docsGateRefusal(root, task, state, 'A reopened task completes again only with a current independent docs review covering it; the import cleared any mechanical exemption') : null));
   }
-  requireCondition(unresolvedFindings(task).length === 0, 'review-required', 'Every standalone finding needs validation, disposition and any required repair closure');
-  if (!verificationGate(state.root, task)) requireCondition(false, 'verification-required', verificationRefusal(state.root, [task], 'Standalone verification must pass on current inputs'));
+  if (['documentation', 'retrospective'].includes(task.stage)) {
+    before.push(() => (requiresReview(task) ? reviewGateRefusal(root, task, state, 'Reviewed work needs current cumulative assessment and applicable verification before task completion') : null));
+    before.push(() => verificationGateRefusal(root, [task], 'Every registered check must pass on current inputs before task completion', state));
+    after.push(() => docsGateRefusal(root, task, state, 'Task completion needs a current independent docs review of the complete change, or a recorded mechanical exemption for a purely mechanical change'));
+  }
+  // Spec readiness holds only completion, on both completing paths; everything before it proceeds.
+  if (advanceTarget(state, task).nextStage === 'complete') after.push(() => specReadinessGate(state, [task], 'Code task completion requires its governing spec to be ready'));
+
+  return { before, after };
+}
+
+// The gates a task must pass to leave its current stage, as status lists them.
+function taskGates(state, task) {
+  if (isReviewContext(state) && task.stage !== 'implementation') return standaloneChecks(state, task);
+  const { before, after } = advanceChecks(state, task);
+
+  return [...before, ...after];
+}
+
+// The tasks and workers that hold the session retrospective back.
+function closingHolders(state) {
+  const workers = state.workers.filter(workerIsActive).map(worker => worker.id);
+  const tasks = state.status === 'stopped' ? [] : state.tasks.filter(task => task.status !== 'complete' && !task.blocker && task.requires.every(id => taskById(state, id).status === 'complete')).map(task => task.id);
+  return { tasks, workers };
+}
+
+// The ways forward from an active worker: wait observes one it can still poll until it ends, while one whose termination is unverified,
+// whose status no poll ends, or whose run has stopped needs its termination established and recorded.
+function workerWays(state, workerId) {
+  // A worker the controller registered with the worker operation runs in the host, with neither a runner nor a helper process the runtime
+  // could watch, so wait cannot see it end; the host observes its assignment, and worker-finished records the outcome.
+  const registered = state.workers.find(candidate => candidate.id === workerId);
+  if (registered && workerIsActive(registered) && !Number.isSafeInteger(registered.runnerPid) && !registered.helperProcess) {
+    return [outside(`Observe in the host whether the assignment of worker ${workerId} has ended`), operation('worker-finished', { workerId })];
+  }
+  const reading = workerReading(state);
+  if (!reading.pollable.has(workerId)) {
+    const worker = state.workers.find(candidate => candidate.id === workerId);
+    // A brief that verifies no freshness, such as the hook's, makes no process identity inspection, which can take seconds; it reads a
+    // helper-owned reservation as observable, and wait does its own observation.
+    reading.pollable.set(workerId, require('./wait').pollable(state, worker, Date.now(), reading.inspect ? {} : { ownerAlive: () => null }));
+  }
+  if (reading.pollable.get(workerId)) return [operation('wait', { workerId })];
+
+  return [outside(`Establish that worker ${workerId} has terminated, by process inspection or its recorded termination evidence`), operation('worker-finished', { workerId })];
+}
+
+// How one derivation reads workers: whether it may inspect process identities, and each worker's answer, so that a worker several
+// conditions name is inspected once. A derivation starts a fresh reading on its state; a refusal raised outside one starts its own.
+const WORKER_READINGS = new WeakMap();
+
+// Runs work with a worker reading on the state that inspects no process, then restores the reading the state had.
+function withoutInspection(state, work) {
+  const saved = WORKER_READINGS.get(state);
+  WORKER_READINGS.set(state, { inspect: false, pollable: new Map() });
+  try {
+    return work();
+  } finally {
+    if (saved) WORKER_READINGS.set(state, saved);
+    else WORKER_READINGS.delete(state);
+  }
+}
+
+function workerReading(state, start = null) {
+  if (start) WORKER_READINGS.set(state, { inspect: start.inspect, pollable: new Map() });
+  if (!WORKER_READINGS.has(state)) WORKER_READINGS.set(state, { inspect: true, pollable: new Map() });
+
+  return WORKER_READINGS.get(state);
+}
+
+// A holding task's ways come from its own gates, which read freshness, so a brief that verifies none names its advance instead.
+function holderWays(state, holders, verify = true) {
+  const walk = { verify: true, seen: new Set() };
+
+  return [...holders.tasks.flatMap(id => (verify ? taskWays(state, taskById(state, id), walk) : [operation('advance', { taskId: id })])), ...holders.workers.flatMap(id => workerWays(state, id))];
+}
+
+// The gates each closing step checks, in order, as its own operation checks them.
+// The ways to a closing step: its own first refusal's ways while something holds it, so a way never names a step that would refuse, or
+// else the step itself.
+function closingStepWays(state, step, verify = true) {
+  const held = collect(closingStepChecks(state, step, { verify }))[0];
+
+  return held ? held.ways() : [operation(step)];
+}
+
+function closingStepChecks(state, action, { verify = true } = {}) {
+  const retrospectiveDone = () => closingReady(state) && Boolean(state.closing?.retrospectiveEvidence);
+  const holding = () => {
+    const holders = closingHolders(state);
+    return { holders, named: [...holders.tasks.map(id => `task ${id}`), ...holders.workers.map(id => `worker ${id}`)] };
+  };
+  if (action === 'retrospective') {
+    return [light(() => {
+      if (state.status !== 'complete' && closingReady(state)) return null;
+      const { holders, named } = holding();
+      return refusal('closing-before-work', `Finish actionable engineering and reconcile workers before session retrospective${named.length > 0 ? `: ${named.join(', ')}` : ''}`, () => holderWays(state, holders, verify));
+    })];
+  }
+  // A recorded retrospective stops counting while work or a worker holds the closing state, as a closing check's worker can, so the
+  // cause is what holds it rather than a missing retrospective, and its ways are the holders' own.
+  const retrospectiveRefusal = message => {
+    const { holders, named } = holding();
+    if (state.closing?.retrospectiveEvidence && named.length > 0) return refusal('retrospective-required', `${message}, and the recorded one does not count while work remains: ${named.join(', ')}`, () => holderWays(state, holders, verify));
+    return refusal('retrospective-required', message, () => closingStepWays(state, 'retrospective', verify));
+  };
+  if (action === 'report') return [light(() => (!state.handover || retrospectiveDone() ? null : retrospectiveRefusal('Session retrospective must precede the morning report')))];
+  if (action === 'report-delivered') return [light(() => (state.handover && state.closing?.reportEvidence ? null : refusal('report-required', 'Record the morning report before its delivery', () => closingStepWays(state, 'report', verify))))];
+  return [
+    light(() => (state.status !== 'complete' && retrospectiveDone() ? null : retrospectiveRefusal('Session retrospective must precede follow-up triage'))),
+    light(() => (reportSatisfied(state) ? null : refusal('report-required', 'A handed-over run records its morning report before follow-up triage', () => closingStepWays(state, 'report', verify)))),
+  ];
+}
+
+// The ways forward when the changes since triage cannot be established: Git's recovery is outside work, then a fresh code assessment of
+// the whole inventory on a task that can dispatch and triage again are runtime operations. A run with no code carrier needs the user's
+// decision. No revert is offered, since the paths that changed are unknown.
+function noBaselineWays(state, text) {
+  const carriers = codeCarriers(state);
+  if (carriers.length === 0) return [outside(text)];
+  const carrier = carriers.find(task => !dispatchHeld(state, task)) ?? carriers[0];
+
+  return [
+    outside('Restore Git\'s ability to inspect the project, outside the runtime'),
+    ...(dispatchHeld(state, carrier)?.ways() ?? []),
+    ...dispatchWays(state, { taskId: carrier.id, review: { kind: 'code' } }),
+    operation('triage'),
+  ];
+}
+
+// The ways forward from the unsettled outside-documentation hold, from its route.
+function holdWays(root, state, hold) {
+  const route = holdRoute(root, state, hold);
+  if (route.kind === 'uncomputable') return noBaselineWays(state, outsideDocumentationNext(root, state, hold, route));
+  const revert = outside('Revert the paths outside the documentation paths that changed since triage');
+  if (route.kind === 'decision') return [operation('record-decision', { condition: { kind: DECISION_KIND, identity: route.identity } }), revert];
+  // Only a receipt the gate's own rule accepts is offered for import, so importing it settles the hold.
+  const settles = taskId => review => settlesHold(root, state, targetById(state, taskId), review, hold.changedPaths);
+  if (route.kind === 'assessment') {
+    // Any candidate's settling receipt is imported before an assessment in flight is awaited, and that before a new dispatch on the first
+    // candidate. A settling code assessment must select every changed path, since an ignored one is otherwise outside its inventory.
+    const { kind, candidates } = route.settlement;
+    const review = taskId => (kind === 'code' ? { kind, artifactPaths: hold.changedPaths } : freshReview(state, taskById(state, taskId), kind));
+    // Importing a receipt or awaiting an assessment in flight is admitted on any candidate, but a new dispatch only on one the runtime
+    // lets act now; when none can, the first candidate's blocker or upstream work comes first.
+    const routes = candidates.map(taskId => ({ taskId, route: assessmentRoute(state, taskId, kind, settles(taskId)) }));
+    const chosen = routes.find(entry => entry.route.receipt) ?? routes.find(entry => entry.route.inFlight) ?? routes.find(entry => !dispatchHeld(state, taskById(state, entry.taskId))) ?? routes[0];
+    const held = chosen && !chosen.route.receipt && !chosen.route.inFlight ? dispatchHeld(state, taskById(state, chosen.taskId)) : null;
+    return [...(held ? held.ways() : []), ...(chosen ? dispatchWays(state, { taskId: chosen.taskId, review: review(chosen.taskId) }, undefined, settles(chosen.taskId)) : []), revert];
+  }
+
+  return [outside(outsideDocumentationNext(root, state, hold, route)), revert];
+}
+
+// The ways forward from findings pending closure: resuming or replacing each raising reviewer on the record that holds the finding.
+function closureWays(root, state) {
+  const owners = [...state.tasks, ...(state.closing?.docs ? [state.closing.docs] : [])].filter(owner => owner.findings.some(finding => finding.pendingClosure));
+  // Each owner's pending closure follows its own whole route, as its gate lists it: validation, disposition or repair first where they are
+  // due, then the import of a finished closure turn before another continuation, whose dispatches follow the checks their reviewers' turns
+  // need. Triage comes only for findings no current record owns.
+  const ways = owners.flatMap(owner => {
+    const routing = routingWays(root, state, owner);
+    return verifiedFirst(root, state, owner, routing) ?? routing;
+  });
+  if (ways.length > 0) return ways;
+  // Findings carried across a reset closing record are settled on the next one, which triage creates, so its steps come first.
+  const creation = closingStepWays(state, 'triage');
+
+  return [...creation, outside('Settle the findings carried across a replaced closing record through the closing docs review')];
+}
+
+// The gates run completion checks, in order, as complete checks them.
+function completeChecks(state, { verify = true } = {}) {
+  const root = state.root;
+  // Each open task's ways come from one walk in prerequisite order, so a prerequisite's work comes first and is named once, and a hook
+  // brief, which verifies no freshness, names advance where a gate would decide.
+  const unfinished = light(() => {
+    const open = state.tasks.filter(task => task.status !== 'complete');
+    const walk = { verify, seen: new Set() };
+    return open.length === 0 ? null : refusal('unfinished-work', `Queue still has incomplete work: ${open.map(task => task.id).join(', ')}`, () => prerequisitesFirst(open).flatMap(task => taskWays(state, task, walk)));
+  });
+  const active = light(() => {
+    const workers = state.workers.filter(workerIsActive).map(worker => worker.id);
+    // An ownership refusal keeps its message; status still names the workers through the ways forward.
+    return workers.length === 0 ? null : refusal('active-workers', 'Workers remain active', () => workers.flatMap(id => workerWays(state, id)));
+  });
+  if (isReviewContext(state)) return [unfinished, active, ...state.tasks.flatMap(task => standaloneChecks(state, task))];
+  const closingDocs = () => dispatchWays(state, { taskId: CLOSING_TARGET, review: { kind: 'docs' } });
+  return [
+    unfinished,
+    active,
+    () => specReadinessGate(state, state.tasks, 'Run completion requires every governing spec to be ready'),
+    // Checked first, because the closing record's own findings and checks hold completion whatever else is current.
+    () => {
+      if (closingRecordFailure(root, state) === null) return null;
+      const record = state.closing.docs;
+      const checks = checkFailures(root, record);
+      const reasons = closingRecordReasons(state);
+      const otherCauses = reasons.length > 0;
+      const stated = otherCauses ? ` ${reasons.join('; ').replace(/^./, first => first.toUpperCase())}` : '';
+      const ways = () => {
+        const routing = routingWays(root, state, record);
+        if (routing.length === 0) return [...checkWays(root, record, state), ...(otherCauses ? closingDocs() : [])];
+        return verifiedFirst(root, state, record, routing) ?? routing;
+      };
+      return refusal('closing-review-unresolved', `The closing docs review is unresolved:${checks.length > 0 ? ` ${record.id}: ${namedChecks(checks)}.` : ''}${stated}`, ways);
+    },
+    // Without a closing record, the missing triage evidence refuses completion below.
+    () => {
+      const hold = state.closing?.docs ? outsideDocumentationHold(root, state) : null;
+      return hold === null ? null : refusal('closing-review-required', outsideDocumentationRefusal(root, state, hold), () => holdWays(root, state, hold));
+    },
+    () => {
+      const coverage = closingCoverageFailure(root, state);
+      if (coverage === null) return null;
+      const text = closingCoverageText(state, coverage, state.closing.docs?.baseline);
+      const ways = () => (coverage === 'unreviewed' ? closingDocs() : coverage === 'no-baseline' ? noBaselineWays(state, text) : [outside(text)]);
+      return refusal('closing-review-required', text, ways);
+    },
+    // Closing findings already fail the closing record above; this also names task findings and any carried across a reset record.
+    () => {
+      const pending = pendingClosures(state).map(finding => finding.id);
+      return pending.length === 0 ? null : refusal('closure-pending', `Each repaired finding needs closure by the reviewer that raised it or its replacement. Pending: ${pending.join(', ')}`, () => closureWays(root, state));
+    },
+    () => {
+      const gateFailures = state.tasks.filter(requiresReview).map(candidate => ({ candidate, cause: reviewGateCause(root, candidate, state) })).filter(entry => entry.cause !== null);
+      if (gateFailures.length === 0) return null;
+      const stale = cause => ['changed-inputs', 'changed-commitments', 'unestablished'].includes(cause.kind);
+      const failed = ({ candidate, cause }) => causeText(candidate, cause) + (stale(cause) ? ` (way forward: ${staleRoute(root, state, candidate, leadKind(candidate), leadEntry(candidate, state))})` : '');
+      const code = gateFailures.every(entry => entry.cause.kind === 'check') ? 'verification-required' : 'stale-review';
+      return refusal(code, `Final reviewed inputs changed or their gates are unmet. ${gateFailures.map(failed).join('; ')}`, () => gateFailures.flatMap(({ candidate }) => gateWays(root, state, candidate, leadKind(candidate), leadEntry(candidate, state))));
+    },
+    () => {
+      const undocumented = state.tasks.map(candidate => ({ candidate, failure: docsGateFailure(root, candidate, state) })).filter(entry => entry.failure !== null);
+      if (undocumented.length === 0) return null;
+      const entryOf = candidate => latestReview(docsCandidates(candidate, state, false), state);
+      return refusal('docs-review-required', `Every code and docs task needs a current independent docs review or a fresh mechanical exemption; tracking edits after triage need a current closing docs review. Missing for: ${undocumented.map(entry => causeText(entry.candidate, docsCause(root, entry.candidate, state, entry.failure)) + (entry.failure === 'stale' ? ` (way forward: ${staleOpening(root, state, entry.candidate, 'docs', entryOf(entry.candidate))}${staleWayForward(root, state, entry.candidate, entryOf(entry.candidate))})` : '')).join('; ')}`, () => undocumented.flatMap(({ candidate }) => gateWays(root, state, candidate, 'docs', entryOf(candidate))));
+    },
+    () => verificationGateRefusal(root, state.tasks, 'Every registered check must pass on current inputs before final acceptance', state),
+    () => {
+      const scratch = scratchFailure(root, state.baseSha ?? null);
+      return scratch === null ? null : refusal('committed-scratch', scratch, () => [outside(require('./scratch').scratchRemedy(scratch))]);
+    },
+    light(() => (state.closing?.retrospectiveEvidence && state.closing?.triageEvidence ? null : refusal('closing-required', 'Complete session retrospective and follow-up triage before final acceptance', () => closingStepWays(state, state.closing?.retrospectiveEvidence ? 'triage' : 'retrospective', verify)))),
+    // Checked here as well as at triage: a handover can arrive after triage was already recorded.
+    light(() => (reportSatisfied(state) ? null : refusal('report-required', 'A handed-over run records its morning report before final acceptance', () => closingStepWays(state, 'report', verify)))),
+  ];
+}
+
+// What a complete delivery holds back from the next handover, as conditions, from the judgment status supplies: one per cause of the
+// handover outcome, with the owner's ways each cause needs and then the outcome's other routes, and the morning report while it awaits
+// its recipient. Only the status read supplies the judgment, so the briefs mutations return carry none of these.
+function handoverConditions(root, state, outcome, judgment) {
+  if (!outcome || outcome.retired) return [];
+  const record = state.closing?.docs;
+  // Built only for a cause that needs the review, so an outcome that calls for none computes no closing route.
+  const closingDocs = () => dispatchWays(state, { taskId: CLOSING_TARGET, review: { kind: 'docs' } });
+  // The owner actions a cause waits on, by the needs the judgment records for it: a rerun of the named closing check, the closing
+  // record's routing for a finding or closure, a reconciled worker, or the fresh closing docs review. A cause that needs that review also
+  // takes the record's routing first, since the review must see any validation, disposition or repair the record still owes.
+  const ownerWays = (entry, needs) => {
+    const ways = [];
+    if (needs.includes('rerun') && record) ways.push(...checkWays(root, record, state, entry.subject));
+    if ((['finding', 'closure'].includes(entry.concern) || needs.includes('review')) && record) ways.push(...routingWays(root, state, record));
+    if (entry.concern === 'worker' && entry.subject) ways.push(...workerWays(state, entry.subject));
+    if (needs.includes('review') && !ways.some(way => way.operation === 'dispatch')) ways.push(...closingDocs());
+    // A closing reviewer's turn receives the record's current verification, as on a gate; the checks it reruns include any named above.
+    return (record && verifiedFirst(root, state, record, ways.filter(way => way.operation !== 'check'))) || ways;
+  };
+  const others = outcome.routes.filter(route => route.route !== 'owner').map(route => outside(route.route === 'none' ? `${route.code}: ${route.message}` : route.message));
+  const owned = outcome.routes.some(route => route.route === 'owner');
+  const code = outcome.outcome === 'held' ? 'overlapping-run' : 'delivery-consistency-unavailable';
+  const conditions = outcome.outcome === 'discharged' ? [] : outcome.causes.map((entry, index) => {
+    const needs = judgment?.causes?.[index]?.needs ?? [];
+    return condition(refusal(code, entry.message, () => [...(owned ? ownerWays(entry, needs) : []), ...others]), RUN,'the next handover');
+  });
+  if (require('./creation-consistency').reportAwaitsRecipient(state)) {
+    const evidence = state.closing?.reportEvidence;
+    // A saved report that is missing or changed refuses its delivery record, so the owner rewrites and records it again first. Only the
+    // owner may record a report, while any session may confirm one, so a successor restores the recorded bytes or closes the delivery.
+    const current = Boolean(evidence) && reportIsCurrent(root, evidence);
+    const restore = evidence ? `restore ${evidence.path} to the recorded bytes (sha256 ${evidence.sha256}), then present it and record report-delivered with the user's reply` : null;
+    const close = 'close the delivery as settled through the administrative close, waiving its report, on the user\'s decision';
+    const successor = `A session that is not the delivery's owner cannot record a report: ${restore ? `${restore}, or, when the owner cannot return and those bytes are lost, ${close}` : close}`;
+    const cause = current ? require('./creation-consistency').REPORT_PENDING : `The latest delivery's morning report awaits its recipient, and the saved report is missing or changed: the delivery's owner rewrites it and records report again, then presents it and records report-delivered with the user's reply. ${successor}`;
+    const ways = current ? [operation('report-delivered')] : [operation('report', evidence ? { path: evidence.path } : {}), operation('report-delivered'), ...(restore ? [outside(restore)] : []), outside(close)];
+    conditions.push(condition(refusal('report-delivery-pending', cause, () => ways), RUN,'the next handover'));
+  }
+
+  return conditions;
+}
+
+// On a complete delivery, what holds its report step, such as a closing check's worker, whether or not a report is due, since report
+// also records a replacement after confirmation. It needs no handover judgment, so the status read and the report refusal carry the
+// same condition.
+function reportStepConditions(state) {
+  return collect(closingStepChecks(state, 'report')).map(found => condition(found, RUN,'the morning report'));
+}
+
+// The given tasks with each one after the tasks it requires and otherwise in queue order, so a prerequisite's conditions come before
+// the dependency that names it. Creation refuses a cycle of requires, and a visited task is never revisited.
+function prerequisitesFirst(tasks) {
+  const byId = new Map(tasks.map(task => [task.id, task]));
+  const ordered = [];
+  const visited = new Set();
+  const visit = task => {
+    if (visited.has(task.id)) return;
+    visited.add(task.id);
+    for (const id of task.requires) if (byId.has(id)) visit(byId.get(id));
+    ordered.push(task);
+  };
+  tasks.forEach(visit);
+
+  return ordered;
+}
+
+// Every condition that holds a record back, ordered so that a condition whose way forward must come first is listed first: what holds
+// all dependent work, then each open task's gates in queue order, then the closing steps and run completion. A closed record has none.
+// A hook brief verifies no freshness, so it carries only the conditions that read none.
+function deriveConditions(root, state, options = {}) {
+  if (isClosed(state)) return undefined;
+  const verify = options.verifyFreshness !== false;
+  // A hook brief makes no process identity inspection, which can take seconds.
+  workerReading(state, { inspect: verify });
+  // A complete review context is finished: it has no closing steps or handover, and a later edit leaves its assessment historical.
+  if (isReviewContext(state) && state.status === 'complete') return [];
+  // A delivery saved before records carried their kind is still a delivery, as the brief classifies it.
+  if (!isReviewContext(state) && state.status === 'complete') return verify ? withAllowance(state, deduplicated([...reportStepConditions(state), ...handoverConditions(root, state, options.handoverOutcome, options.handoverJudgment)])) : [];
+  const conditions = [];
+  const add = (found, subject, holds) => conditions.push(condition(found, subject, holds));
+  // A stopped record refuses everything but bookkeeping with the safety refusal run-stopped, whose message stays as it is; status
+  // lists the stop first as standing state, so no way below it is taken before the user authorizes resumption.
+  if (state.status === 'stopped') {
+    const reason = state.hold ? `the user's hold: ${state.hold.reason}` : `a ${state.stop?.kind ?? 'recorded'} stop${state.stop?.reason ? `: ${state.stop.reason}` : ''}`;
+    // resume refuses while a worker is active, so its reconciliation comes first. Past the deadline, resumption restores no work, since
+    // every dependent operation would refuse resource-limit again, so only the bookkeeping a stopped run admits remains.
+    const reconcile = () => state.workers.filter(workerIsActive).flatMap(worker => workerWays(state, worker.id));
+    const expired = exhaustedLimit(state);
+    const resumption = expired ? [outside(`${expired}, so resumption cannot restore work: tell the user, and finish the closing bookkeeping the stopped run admits`)] : [outside('Ask the user whether to resume the run'), operation('resume')];
+    add(refusal('run-stopped', `The run is stopped by ${reason}; explicit resumption is required before more work`, () => [...reconcile(), ...resumption]), RUN,'all work on the run except bookkeeping');
+  }
+  // An exhausted limit refuses work with the safety refusal resource-limit, whose message stays as it is; status lists it first, from the
+  // predicate the gates use, so its stop under the limit comes before any way it would refuse.
+  const deadline = state.status === 'running' ? exhaustedLimit(state) : null;
+  const limitWays = () => [...state.workers.filter(workerIsActive).flatMap(worker => workerWays(state, worker.id)), outside('Tell the user the authorized limit was reached'), operation('stop', { kind: 'resource-limit', reason: deadline })];
+  if (deadline) add(refusal('resource-limit', deadline, limitWays), RUN,'all work on the run except bookkeeping');
+  // On a bound run the launcher refuses every mutation of the project while an operation it started is active or its end is uncertain, so
+  // observing that worker comes before the work the conditions below name, which keeps its order for when the lease is released. A
+  // runtime operation's reservation records its phase; a worker the controller registered with `worker` holds no launcher operation.
+  const leaseHolders = state.resourceMode === 'bound' ? state.workers.filter(worker => workerIsActive(worker) && typeof worker.phase === 'string') : [];
+  if (leaseHolders.length > 0) add(refusal('resource-operation-busy', `A project operation is active or its termination is uncertain: ${leaseHolders.map(worker => worker.id).join(', ')}`, () => leaseHolders.flatMap(worker => workerWays(state, worker.id))), RUN, 'every other change to the project');
+  const continuation = continuationRefusal(state);
+  if (continuation) add(continuation, RUN,'all dependent work on the run');
+  for (const task of prerequisitesFirst(state.tasks.filter(candidate => candidate.status !== 'complete'))) {
+    const held = blockedRefusal(task) ?? dependencyRefusal(state, task, { verify });
+    if (held) {
+      add(held, task.id, `all dependent work on ${task.id}`);
+      continue;
+    }
+    if (verify) for (const found of collect(taskGates(state, task))) add(found, task.id, `completion of ${task.id}`);
+  }
+  const usable = checks => (verify ? checks : checks.filter(check => check.light));
+  if (!isReviewContext(state)) {
+    // A run without a recorded handover owes no morning report, so nothing holds its delivery record.
+    const steps = { retrospective: 'the session retrospective', report: 'the morning report', ...(state.handover ? { 'report-delivered': 'recording the report\'s delivery' } : {}), triage: 'follow-up triage' };
+    for (const [step, holds] of Object.entries(steps)) for (const found of collect(usable(closingStepChecks(state, step, { verify })))) add(found, RUN,holds);
+  }
+  for (const found of collect(usable(completeChecks(state, { verify })))) add(found, RUN,'run completion');
+
+  return withAllowance(state, deduplicated(conditions));
+}
+
+// The limit that holds part of the work and nothing can raise, with the first ways it holds and its own ways: on a running delivery, a
+// spent dispatch allowance, which holds model dispatches, the deadline having its own condition first; on a complete delivery, a passed
+// deadline, which holds all closing-record work, or else a spent allowance. A complete delivery cannot be stopped, so there the limit
+// names only what remains, the administrative close for a passed deadline.
+function bindingLimit(state) {
+  const dispatchFirst = way => way?.operation === 'dispatch';
+  const allowance = reason => ({ reason, holdsWay: dispatchFirst, holds: 'model dispatches', ways: [
+    outside('Model dispatches are unavailable for the rest of the run: continue the work and recovery that need none, and report the spent allowance to the user'),
+    ...(state.status === 'running' ? [operation('stop', { kind: 'resource-limit', reason })] : []),
+  ] });
+  const deadline = exhaustedLimit(state);
+  if (state.status === 'running') return deadline ? null : (reason => reason && allowance(reason))(exhaustedLimit(state, { dispatch: true }));
+  if (state.status !== 'complete') return null;
+  if (deadline) {
+    return { reason: deadline, holdsWay: way => way?.fields?.taskId === CLOSING_TARGET, holds: 'closing-record work', ways: [
+      outside('Tell the user the authorized deadline was reached; the closing-record work it holds can be settled only by the administrative close that the handover skill describes'),
+    ] };
+  }
+
+  return (reason => reason && allowance(reason))(exhaustedLimit(state, { dispatch: true }));
+}
+
+// A limit that nothing can raise never takes priority over work or recovery that can proceed: the conditions that can come first, then
+// the limit, then those it holds, each group in the derivation's order. A condition is held when its first way is one the limit holds,
+// when an earlier condition on its subject is held, or, for a condition on the run after the tasks' conditions, such as a closing step
+// or completion, when any earlier condition is held, since that step waits on the held work. A complete delivery's conditions, its
+// report steps and the causes holding the next handover, wait on none of each other, so each is held only by its own first way.
+function withAllowance(state, conditions) {
+  const limit = bindingLimit(state);
+  if (!limit) return conditions;
+  const sequential = state.status !== 'complete';
+  const heldSubjects = new Set();
+  const held = conditions.map(entry => {
+    const scope = runWide(entry) ? RUN : entry.subject;
+    const holds = limit.holdsWay(entry.ways[0]) || sequential && (heldSubjects.has(scope) || scope === RUN && heldSubjects.size > 0);
+    if (holds) heldSubjects.add(scope);
+    return holds;
+  });
+  // A complete delivery owes nothing the limit could hold unless a listed condition needs it, so only then is the limit named.
+  if (state.status === 'complete' && !held.includes(true)) return conditions;
+
+  return [...conditions.filter((entry, index) => !held[index]), condition(refusal('resource-limit', limit.reason, () => limit.ways), RUN,limit.holds), ...conditions.filter((entry, index) => held[index])];
 }
 
 // A closed record has nothing actionable left, so its brief reports its identity and closure without next tasks, freshness or acceptance.
@@ -914,20 +2051,23 @@ function closedBrief(state) {
     // The closed record still shows what the user settled, each decision reading closed.
     ...(!isReviewContext(state) ? { userDecisions: decisionStatus(state.root, state) } : {}),
     next: [], blockers: [], workers: [], followups: [],
-    rules: 'This record is closed: the user dropped its remaining obligations through the administrative close action. It is read-only; nothing further is due.',
   };
 }
 
-// An assessment's applicability as status reports it: documentation relief where it still arises, and for a stale assessment the way
-// forward the applicability-call predicate names. Reconciliation and missing spec inputs keep their own next step.
+// An assessment's applicability as status reports it: documentation relief where it still arises, and for a stale assessment, missing
+// spec inputs included, the way forward its gate names. Reconciliation keeps its own next step.
 function assessmentCondition(root, task, state, entry, hold) {
   const { review, owner } = entry;
   const condition = applicability(root, review, task, owner, state);
   if (reviewKind(review, owner) === 'code' && condition.status === 'pending' && acceptableAssessment(review, task) && documentationRelief(root, task, state, review)) {
     return { ...condition, status: 'applicable-by-docs-review', current: true, reason: 'A current independent docs review covers documentation-only input changes', next: null };
   }
-  if (condition.current || condition.missingPaths || staleCause(condition).kind === 'unestablished') return condition;
-  return { ...condition, next: staleWayForwardSentence(root, state, task, entry, hold()) };
+  if (condition.current || staleCause(condition).kind === 'unestablished') return condition;
+  // The entry's sentence is the gate's own way forward, so it names first what the condition's first way names.
+  const kind = reviewKind(entry.review, entry.owner) === 'docs' ? 'docs' : leadKind(task);
+  const phrase = staleRoute(root, state, task, kind, entry, hold());
+
+  return { ...condition, next: phrase.charAt(0).toUpperCase() + phrase.slice(1) };
 }
 
 function assessmentApplicability(root, state) {
@@ -950,7 +2090,7 @@ function buildObligationBrief(state, root, options) {
   return {
     id: state.id, kind: recordKind(state), ...(isReviewContext(state) ? { reviewContextId: state.id } : {}), revision: state.revision, status: state.status, controller: state.controller,
     objective: state.objective, authority: state.authority, limits: state.limits, publication: state.publication, hold: state.hold ?? null,
-    ...(!isReviewContext(state) ? { handover: state.handover ?? null, report: reportStatus(state, root), continuation: state.continuation ?? null, hookIntegration: state.hookIntegration ?? null } : {}),
+    ...(!isReviewContext(state) ? { handover: state.handover ?? null, report: reportStatus(state, root, options), continuation: state.continuation ?? null, hookIntegration: state.hookIntegration ?? null } : {}),
     scratch: options.verifyFreshness === false ? 'reconcile at acceptance' : scratchStatus(root, state.baseSha ?? null),
     resourceMode: state.resourceMode ?? 'legacy', resources: state.resources ?? null,
     executionResources: require('../releases/entry').executionResources(state), ...(!isReviewContext(state) ? { controllerClaim: state.controllerClaim ?? null } : { ownerObservation: state.ownerObservation ?? null }), adoption: state.adoption ?? null,
@@ -977,9 +2117,10 @@ function buildObligationBrief(state, root, options) {
     blockers: active.filter(task => task.blocker).map(task => ({ id: task.id, blocker: task.blocker })),
     workers: state.workers.filter(workerIsActive),
     followups: state.followups.filter(item => item.status !== 'resolved'),
-    rules: isReviewContext(state)
-      ? `This is standalone revision, not a delivery run. Preserve attributed independent assessment, skeptical validation, dispositions, repair closure, freshness, owner identity and resources. ${REPAIR_RULE} No delivery closing, continuation, retrospective or triage is required. Report pending follow-ups and actual limits. Publication requires separate authority.`
-      : `Continue authorized independent work and recovery. Every repair needs cumulative strong broad review: dispose every finding on a record before its first repair, resume the reviewer that raised each repaired critical or important finding to record its closure, as status resumeTargets names them, and pass a gate only on a fresh assessment, which alone settles a repaired minor finding. ${REPAIR_RULE} Validate every finding with a fresh skeptic before disposition. Preserve writer ownership. Update documentation and obtain its independent docs review, then retrospective, then follow-up triage; a handed-over run records its morning report before triage. Tracking edits after triage need a closing docs review (task ${CLOSING_TARGET}) before completion; edits outside the documentation paths after triage also hold completion until a fresh task assessment covers them, they are reverted or, where no task assessment can settle them, the user decides and record-decision records that decision. Missing or stale evidence is incomplete. Publication requires authority. Reconcile this record with actual files after compaction.`,
+    // Every condition that holds the record back, with its cause and ways forward; a hook brief marks those it cannot evaluate.
+    // A caller that reads no conditions, such as the hook deciding whether the turn may end, skips their derivation and its inspections.
+    ...(options.conditions === false ? {} : { conditions: deriveConditions(root, state, options) }),
+    ...(options.verifyFreshness === false ? { conditionsUnevaluated: UNEVALUATED } : {}),
   };
 }
 
@@ -1049,7 +2190,7 @@ function closingScopeFailure(record, review, confineToDocumentation, state) {
   return outside.length === 0 ? null : `On a complete run, where no task assessment can be dispatched, a closing review covers edits to the backlog, .nightshift/reports and root Markdown other than host instruction files only; these paths changed outside them since triage: ${listedPaths(outside)}`;
 }
 
-function assertAction(state, request) {
+function checkAction(state, request) {
   // First, ahead of the closing-target route and the bookkeeping exemption, so no action reaches a closed record by any path.
   requireCondition(!isClosed(state), 'run-closed', 'This record is closed and read-only; nothing further can change it');
   if (['handover', 'continuation', 'invalidate-continuation', 'claim-controller', 'add-spec-review', 'retrospective', 'report', 'report-delivered', 'triage', 'record-decision'].includes(request.action) || request.taskId === CLOSING_TARGET) requireDelivery(state, request.action);
@@ -1060,17 +2201,55 @@ function assertAction(state, request) {
   requireCondition(state.status === 'running' || bookkeeping.includes(request.action), 'run-stopped', 'The run is stopped; explicit resumption is required before more work');
   if (!bookkeeping.includes(request.action)) {
     requireCondition(!exhaustedLimit(state, { dispatch: request.action === 'dispatch' }), 'resource-limit', exhaustedLimit(state, { dispatch: request.action === 'dispatch' }));
-    if (state.kind === 'delivery' && !['continuation', 'handover', 'claim-controller', 'review', 'validate', 'dialogue'].includes(request.action)) requireCondition(require('./continuation-health').continuationOutcomeCurrent(state), 'continuation-observation-required', 'Attempt host continuation and record its observed result or failure before dependent work');
+    if (!['continuation', 'handover', 'claim-controller', 'review', 'validate', 'dialogue'].includes(request.action)) throwFirst([() => continuationRefusal(state)]);
   }
-  if (task && !['review', 'block', 'unblock', 'add-spec-review', 'spec-accepted'].includes(request.action)) {
-    requireCondition(!task.blocker, 'task-blocked', 'Resolve the recorded blocker before dependent work');
-    requireCondition(task.requires.every(id => taskById(state, id).status === 'complete'), 'dependency-blocked', 'An upstream task remains incomplete');
-  }
+  if (task && !['review', 'block', 'unblock', 'add-spec-review', 'spec-accepted'].includes(request.action)) throwFirst([() => blockedRefusal(task), () => dependencyRefusal(state, task)]);
   return task;
 }
 
+// Runs work for a request. A refusal of a gated operation whose code is a condition carries the conditions that hold its subject back,
+// derived from the state the request found, so the refusal and a status read of that state name the same causes, whichever caller,
+// the command's admission check or the transition, raises it.
+function withRefusalConditions(state, request, work) {
+  if (!CONDITION_ACTIONS.has(request.action)) return work();
+  const found = Object.assign(structuredClone(state), { root: state.root });
+  try {
+    return work();
+  } catch (error) {
+    if (error instanceof RunError && CONDITION_CODES.has(error.code) && !Object.hasOwn(error, 'conditions')) {
+      const subject = request.action === 'advance' ? request.taskId : RUN;
+      const holds = subject === RUN ? 'the refused operation' : `completion of ${subject}`;
+      const derive = () => {
+        try {
+          const derived = refusalConditions(withEvidenceComparisons(() => deriveConditions(found.root, found)), error, subject);
+          // A gate can refuse a subject the derivation does not visit, such as a completed task whose upstream task reopened; the refusal
+          // then carries the condition its own gate names.
+          return derived.length > 0 || !error.gate ? derived : [withEvidenceComparisons(() => condition(error.gate, subject, holds))];
+        } catch (failure) {
+          // The refusal stands on its own message, and carries one condition from itself whose way names what stopped the derivation,
+          // such as an unreadable receipt, so the controller still learns how to recover.
+          return [condition(refusal(error.code, error.message, () => [outside(`Resolve what stopped the runtime from naming the ways forward, then read status again: ${failure.message}`)]), subject, holds)];
+        }
+      };
+      // The conditions are derived from the state the request found when first read, which the command does after the refused write has
+      // released its lock, so a process inspection never runs inside that write's transaction and the refusal reads workers as status does.
+      let derived;
+      Object.defineProperty(error, 'conditions', { enumerable: true, configurable: true, get: () => (derived ??= derive()), set: value => { derived = value; } });
+    }
+    throw error;
+  }
+}
+
+function assertAction(state, request) {
+  return withRefusalConditions(state, request, () => checkAction(state, request));
+}
+
 function transition(state, request, integration = null) {
-  const task = assertAction(state, request);
+  return withRefusalConditions(state, request, () => applyTransition(state, request, integration));
+}
+
+function applyTransition(state, request, integration) {
+  const task = checkAction(state, request);
   const dischargeBefore = require('./discharge').capture(state);
   const canonical = ['start-task', 'repair'].includes(request.action) || request.action === 'dispose' && request.disposition === 'implement';
   if (canonical || !isReviewContext(state) && ['claim-controller', 'resume'].includes(request.action)) {
@@ -1124,11 +2303,10 @@ function transition(state, request, integration = null) {
       const previous = task.reviews.at(-1);
       const candidate = { ...review, revision };
       const kind = reviewKind(review, task);
-      const siblings = kind === 'docs' ? docsCandidates(task, state, false) : leadEntries(task, state);
-      const superseded = !review.relevance && latestReview([...siblings, { review: candidate, owner: task }], state).review !== candidate;
+      const superseded = supersededOnImport(state, task, candidate);
       // The closing record reviews edits made after triage, so recording it must never clear the closing evidence it follows. An
       // import is historical when its inputs no longer match, compared as its gate compares them.
-      const historical = assessedChanges(state.root, review, kind, state, governingArtifacts([task], [review])).changedPaths?.length !== 0 || (!closing && !isDeepStrictEqual(review.commitments?.[task.id], commitmentsFor([task])[task.id]));
+      const historical = historicalImport(state, task, review);
       // After triage, a clean current import its gate accepts leaves a completed task complete with its exemption and the closing evidence.
       const keepsClosing = !closing && Boolean(state.closing?.triageEvidence) && task.status === 'complete' && !review.relevance && !historical && !superseded && review.findings.length === 0
         && acceptableAssessment(candidate, task) && coversDimensions(candidate, kind);
@@ -1258,47 +2436,25 @@ function transition(state, request, integration = null) {
       }
       if (isReviewContext(state) && task.stage !== 'implementation') {
         if (request.docsExemption !== undefined) task.docsExemption = { reason: text(request.docsExemption, 'docsExemption'), snapshot: inventorySnapshot(state.root), revision: state.revision + 1 };
-        requireStandaloneAssessment(state, task);
+        throwFirst(standaloneChecks(state, task));
         text(request.evidence, 'revision.evidence');
         task.revisionEvidence = request.evidence;
         task.stage = 'complete';
         task.status = 'complete';
         break;
       }
-      const stages = task.kind === 'lore' ? ['review', 'retrospective', 'complete'] : ['implementation', 'review', 'documentation', 'complete'];
-      const current = stages.indexOf(task.stage);
+      const { stages, current, nextStage, refreshingCompleted } = advanceTarget(state, task);
       requireCondition(current >= 0 && current < stages.length - 1, 'invalid-stage', 'Task cannot advance');
-      if (task.stage === 'implementation' && task.kind === 'code') {
-        if (!verificationGate(state.root, task)) requireCondition(false, 'verification-required', verificationRefusal(state.root, [task], 'Implementation requires current passing verification for each named check'));
-      }
-      if (task.stage === 'review') {
-        if (requiresReview(task)) requireReviewGate(state.root, task, state, 'A complete strong broad assessment and resolved findings are required');
-        // A docs review loop leaves the review stage only once its own latest docs review is current and resolved.
-        if (task.reviews.some(review => reviewKind(review, task) === 'docs')) {
-          const failure = docsReviewFailure(state.root, task, state);
-          requireCondition(failure === null, 'docs-review-required', failure === null ? '' : docsRefusal(state.root, task, state, failure, 'A complete strong docs review and resolved docs findings are required'));
-        }
-        requireCondition(unresolvedFindings(task).length === 0, 'review-required', 'Every finding needs a skeptic verdict, a disposition, any implemented repair and that repair\'s closure by the reviewer that raised it before leaving review');
-        // A completed task returns from review straight to completion, skipping the documentation stage that holds its docs gate.
-        if (task.resumeStage === 'complete') requireDocsGate(state.root, task, state, 'A reopened task completes again only with a current independent docs review covering it; the import cleared any mechanical exemption');
-      }
+      const { before, after } = advanceChecks(state, task);
+      throwFirst(before);
       if (['documentation', 'retrospective'].includes(task.stage)) {
-        if (requiresReview(task)) requireReviewGate(state.root, task, state, 'Reviewed work needs current cumulative assessment and applicable verification before task completion');
-        if (!verificationGate(state.root, task)) requireCondition(false, 'verification-required', verificationRefusal(state.root, [task], 'Every registered check must pass on current inputs before task completion'));
         text(request.evidence, `${task.stage}.evidence`);
         if (request.docsExemption !== undefined) {
           requireCondition(state.docsGate && sharesCumulativeAssessment(task), 'invalid-exemption', 'Only a code or docs task of a run with the docs gate can record a mechanical exemption');
           task.docsExemption = { reason: text(request.docsExemption, 'docsExemption'), snapshot: inventorySnapshot(state.root), revision: state.revision + 1 };
         }
-        requireDocsGate(state.root, task, state, 'Task completion needs a current independent docs review of the complete change, or a recorded mechanical exemption for a purely mechanical change');
       }
-      const internalSpec = task.kind === 'spec' && state.tasks.some(owner => owner.kind === 'code' && linkValues(owner).includes(task.id));
-      const refreshingCompleted = task.stage === 'review' && task.resumeStage === 'complete';
-      // Older lore repairs persisted documentation as their resume target.
-      const resumeStage = task.kind === 'lore' && task.resumeStage === 'documentation' ? 'retrospective' : task.resumeStage;
-      const nextStage = task.stage === 'review' && internalSpec ? 'complete' : task.stage === 'review' && resumeStage ? resumeStage : stages[current + 1];
-      // Spec readiness holds only completion, on both completing paths; everything before it proceeds.
-      if (nextStage === 'complete') requireSpecReadiness(state, [task], 'Code task completion requires its governing spec to be ready');
+      throwFirst(after);
       task[task.stage + 'Evidence'] = request.evidence ?? null;
       task.stage = nextStage;
       delete task.resumeStage;
@@ -1352,12 +2508,12 @@ function transition(state, request, integration = null) {
       break;
     }
     case 'retrospective':
-      requireCondition(state.status !== 'complete' && closingReady(state), 'closing-before-work', 'Finish actionable engineering and reconcile workers before session retrospective');
+      throwFirst(closingStepChecks(state, 'retrospective'));
       recordRetrospective(state, request.evidence);
       break;
     case 'report':
       requireCondition(state.handover, 'report-not-due', 'A morning report is due only after a recorded handover');
-      requireCondition(closingReady(state) && state.closing?.retrospectiveEvidence, 'retrospective-required', 'Session retrospective must precede the morning report');
+      throwFirst(closingStepChecks(state, 'report'));
       state.closing.reportEvidence = reportEvidenceFor(state.root, request.path);
       state.closing.progressBindings ??= { retrospective: null, report: null, delivery: null, triage: null };
       state.closing.progressBindings.report = structuredClone(state.closing.progressBindings.retrospective);
@@ -1366,8 +2522,8 @@ function transition(state, request, integration = null) {
       state.closing.progressBindings.delivery = null;
       break;
     case 'report-delivered': {
-      const evidence = state.handover && state.closing?.reportEvidence;
-      requireCondition(evidence, 'report-required', 'Record the morning report before its delivery');
+      throwFirst(closingStepChecks(state, 'report-delivered'));
+      const evidence = state.closing.reportEvidence;
       text(request.authority, 'report-delivered.authority');
       requireCondition(reportIsCurrent(state.root, evidence), 'report-stale', 'The saved morning report is missing or changed; rewrite it and record the report again');
       if (!validReportDelivery(state, evidence.sha256)) {
@@ -1389,8 +2545,7 @@ function transition(state, request, integration = null) {
       break;
     }
     case 'triage':
-      requireCondition(state.status !== 'complete' && closingReady(state) && state.closing?.retrospectiveEvidence, 'retrospective-required', 'Session retrospective must precede follow-up triage');
-      requireCondition(reportSatisfied(state), 'report-required', 'A handed-over run records its morning report before follow-up triage');
+      throwFirst(closingStepChecks(state, 'triage'));
       text(request.evidence, 'triage.evidence');
       state.closing.triageEvidence = request.evidence;
       state.closing.progressBindings ??= { retrospective: null, report: null, delivery: null, triage: null };
@@ -1522,43 +2677,7 @@ function transition(state, request, integration = null) {
       state.stop = { kind: request.kind, reason: request.reason };
       break;
     case 'complete': {
-      requireCondition(state.tasks.every(candidate => candidate.status === 'complete'), 'unfinished-work', 'Queue still has incomplete work');
-      requireCondition(state.workers.every(worker => !workerIsActive(worker)), 'active-workers', 'Workers remain active');
-      if (isReviewContext(state)) {
-        for (const target of state.tasks) requireStandaloneAssessment(state, target);
-        state.status = 'complete';
-        break;
-      }
-      requireSpecReadiness(state, state.tasks, 'Run completion requires every governing spec to be ready');
-      // Checked first, because the closing record's own findings and checks hold completion whatever else is current.
-      if (closingRecordFailure(state.root, state) !== null) {
-        const record = state.closing.docs;
-        const checks = checkFailures(state.root, record);
-        const otherCauses = closingRecordFailure(state.root, state, { ignoreChecks: true }) !== null;
-        requireCondition(false, 'closing-review-unresolved', `The closing docs review is unresolved:${checks.length > 0 ? ` ${record.id}: ${namedChecks(checks)}.` : ''}${otherCauses ? ' Its latest review is not a complete strong docs assessment covering all five dimensions, a finding is unsettled or a repair postdates its latest review' : ''}`);
-      }
-      // Without a closing record, the missing triage evidence refuses completion below.
-      const hold = state.closing?.docs ? outsideDocumentationHold(state.root, state) : null;
-      requireCondition(hold === null, 'closing-review-required', hold === null ? '' : outsideDocumentationRefusal(state.root, state, hold));
-      const coverage = closingCoverageFailure(state.root, state);
-      requireCondition(coverage === null, 'closing-review-required', coverage === null ? '' : closingCoverageText(state, coverage, state.closing.docs?.baseline));
-      // Closing findings already fail the closing record above; this also names task findings and any carried across a reset record.
-      const pending = pendingClosures(state).map(finding => finding.id);
-      requireCondition(pending.length === 0, 'closure-pending', `Each repaired finding needs closure by the reviewer that raised it or its replacement. Pending: ${pending.join(', ')}`);
-      const gateFailures = state.tasks.filter(requiresReview).map(candidate => ({ candidate, cause: reviewGateCause(state.root, candidate, state) })).filter(entry => entry.cause !== null);
-      if (gateFailures.length > 0) {
-        const stale = cause => ['changed-inputs', 'changed-commitments', 'unestablished'].includes(cause.kind);
-        const failed = ({ candidate, cause }) => causeText(candidate, cause) + (stale(cause) ? ` (way forward: ${staleWayForward(state.root, state, candidate, leadEntry(candidate, state))})` : '');
-        requireCondition(false, gateFailures.every(entry => entry.cause.kind === 'check') ? 'verification-required' : 'stale-review', `Final reviewed inputs changed or their gates are unmet. ${gateFailures.map(failed).join('; ')}`);
-      }
-      const undocumented = state.tasks.map(candidate => ({ candidate, failure: docsGateFailure(state.root, candidate, state) })).filter(entry => entry.failure !== null);
-      requireCondition(undocumented.length === 0, 'docs-review-required', `Every code and docs task needs a current independent docs review or a fresh mechanical exemption; tracking edits after triage need a current closing docs review. Missing for: ${undocumented.map(entry => causeText(entry.candidate, docsCause(state.root, entry.candidate, state, entry.failure)) + (entry.failure === 'stale' ? ` (way forward: ${staleWayForward(state.root, state, entry.candidate, latestReview(docsCandidates(entry.candidate, state, false), state))})` : '')).join('; ')}`);
-      if (!state.tasks.every(candidate => verificationGate(state.root, candidate))) requireCondition(false, 'verification-required', verificationRefusal(state.root, state.tasks, 'Every registered check must pass on current inputs before final acceptance'));
-      const scratch = scratchFailure(state.root, state.baseSha ?? null);
-      requireCondition(scratch === null, 'committed-scratch', scratch);
-      requireCondition(state.closing?.retrospectiveEvidence && state.closing?.triageEvidence, 'closing-required', 'Complete session retrospective and follow-up triage before final acceptance');
-      // Checked here as well as at triage: a handover can arrive after triage was already recorded.
-      requireCondition(reportSatisfied(state), 'report-required', 'A handed-over run records its morning report before final acceptance');
+      throwFirst(completeChecks(state));
       state.status = 'complete';
       break;
     }
@@ -1568,4 +2687,4 @@ function transition(state, request, integration = null) {
   require('./discharge').admittedAction(state, request, dischargeBefore);
 }
 
-module.exports = { causeText, docsCause, reviewGateCause, staleCause, CLOSING_COVERAGE, DIMENSIONS, acceptableAssessment, closingCoverageText, assertAction, closingStage, commitmentBindingFor, commitmentsFor, completeAssessment, coversDimensions, dischargeCauses, dispositionCurrencyOf, findingKind, historicalDischarge, isDocumentationPath, latestChecks, latestClosingReview, leadEntry, obligationBrief, reportNotice, reportStatus, requiresReview, reviewGate, assessedRevision, repairedAfter, reviewGateFailure, reviewKind, reviewProgress, sameClosingRecord, settled, sharesCumulativeAssessment, targetById, taskById, transition, unresolvedFindings };
+module.exports = { causeText, docsCause, reviewGateCause, staleCause, CLOSING_COVERAGE, DIMENSIONS, acceptableAssessment, closingCoverageText, assertAction, closingStage, commitmentBindingFor, commitmentsFor, completeAssessment, dispatchCoverage, coversDimensions, dischargeCauses, dispositionCurrencyOf, findingKind, historicalDischarge, isDocumentationPath, latestChecks, latestClosingReview, leadEntry, obligationBrief, reportNotice, reportStatus, requiresReview, reviewGate, assessedRevision, admitReviewReceipt, admitValidationReceipt, assessmentRoute, continuedImport, importAdmitted, prepareImport, closingWorkerBelongs, deriveConditions, freshAssessmentTask, repairUnseen, repairedAfter, reviewGateFailure, reviewKind, reviewProgress, sameClosingRecord, settled, sharesCumulativeAssessment, targetById, taskById, transition, unresolvedFindings };

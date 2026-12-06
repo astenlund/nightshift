@@ -9,6 +9,7 @@ const test = require('node:test');
 const { attachedChecks, buildPrompt, dispatchReview, readReceipt, schemaFor, validateBase, validateReport } = require('../internal/runtime/review');
 const { isAdmittedModel, roleFor } = require('../internal/runtime/models');
 const { DIMENSIONS, obligationBrief, reviewGate } = require('../internal/runtime/lifecycle');
+const { REPAIR_RULE } = require('../internal/runtime/conditions');
 const { fileIdentity, fresh, hash } = require('../internal/runtime/evidence');
 const { runAgent } = require('../internal/runtime/hosts');
 const { RunError, RunStore } = require('../internal/runtime/store');
@@ -373,6 +374,23 @@ test('invalid skeptic assignments reject before workers or model attempts are cr
     assert.equal(calls, 0);
     assert.equal(store.read().workers.length, 0);
     assert.equal(fs.existsSync(path.join(f.root, '.nightshift/runs/reviews')), false);
+  } finally { store.close(); }
+});
+
+test('a skeptic assignment holding finding ids instead of saved records is refused with a message naming that cause', async t => {
+  // Arrange
+  const f = fixture(t);
+  const store = new RunStore(f.root, { create: true });
+  const actor = { host: 'codex', session: 'controller' };
+  store.create({ mechanism: fixtureContinuation(), objective: f.requirements, authority: 'User', controller: actor, controllerClaim: fixtureControllerClaim(actor), tasks: [{ id: f.taskId, title: 'Work', agreement: { source: 'User', outcome: f.requirements } }] });
+  let calls = 0;
+  try {
+    // Act
+    const refusal = executeWithFixtureController(f.root, { action: 'dispatch', actor, revision: store.read().revision, taskId: f.taskId, review: { ...f, kind: 'skeptic', findings: ['lead:boundary'] } }, { runAgent: () => { calls++; throw new Error('Unexpected model call'); } });
+
+    // Assert
+    await assert.rejects(refusal, { code: 'invalid-request', message: /holds finding ids; a skeptic assignment needs the saved finding records/ });
+    assert.equal(calls, 0);
   } finally { store.close(); }
 });
 
@@ -1430,7 +1448,7 @@ test('dispatch names the touched inputs of a project in a subdirectory of its re
     assert.match(patch, /^diff --git a\/subject\.txt b\/subject\.txt$/m);
     assert.doesNotMatch(patch, /nested\//);
     assert.match(patch, /^\+\+\+ b\/new\.txt$/m);
-    assert.match(obligationBrief(store.read()).rules, /rerun the same command under the same name on the same task after the repair, and again before a review once its inputs change/);
+    assert.match(REPAIR_RULE, /rerun the same command under the same name on the same task after the repair, and again before a review once its inputs change/);
   } finally { store.close(); }
 });
 

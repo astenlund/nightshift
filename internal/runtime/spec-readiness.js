@@ -1,7 +1,7 @@
 'use strict';
 
 const { requireCondition } = require('./errors');
-const { applicability } = require('./applicability');
+const { applicability, missingInputs } = require('./applicability');
 const { fileIdentity, fresh, hash, projectFile, relativeParts } = require('./evidence');
 const { isReviewContext } = require('./records');
 const { captureReviewModel, usesDefaultReviewModel } = require('./review-model');
@@ -171,7 +171,8 @@ function assertHandoverGovernance(root, tasks) {
 }
 
 const READY = specTaskId => ({ ready: true, specTaskId, cause: null, next: null });
-const unready = (specTaskId, cause, next) => ({ ready: false, specTaskId, cause, next });
+// `route` says which step the way forward takes, so a condition's ways follow the reason; status leaves it out of its readings.
+const unready = (specTaskId, cause, next, route = 'assessment') => ({ ready: false, specTaskId, cause, next, route });
 
 // The way forward for a cause no runtime operation repairs; a recorded decision settles only the closing hold, never such a cause.
 function userDecision(task) {
@@ -223,11 +224,11 @@ function specTaskReadiness(state, spec, task, resolved) {
   const lifecycle = require('./lifecycle');
   const root = state.root;
   if (spec.status !== 'complete') {
-    if (spec.blocker) return unready(spec.id, `spec task ${spec.id} is blocked (${spec.blocker.kind}: ${spec.blocker.reason})`, `Resolve the recorded blocker on ${spec.id}, then complete it`);
+    if (spec.blocker) return unready(spec.id, `spec task ${spec.id} is blocked (${spec.blocker.kind}: ${spec.blocker.reason})`, `Resolve the recorded blocker on ${spec.id}, then complete it`, 'spec-task');
     const upstream = requiresOf(spec).filter(id => state.tasks.find(candidate => candidate.id === id)?.status !== 'complete');
-    if (upstream.length > 0) return unready(spec.id, `spec task ${spec.id} is held by incomplete upstream work: ${upstream.join(', ')}`, `Complete ${upstream.join(', ')}, then ${spec.id}`);
+    if (upstream.length > 0) return unready(spec.id, `spec task ${spec.id} is held by incomplete upstream work: ${upstream.join(', ')}`, `Complete ${upstream.join(', ')}, then ${spec.id}`, 'spec-task');
 
-    return unready(spec.id, `spec task ${spec.id} is not complete`, `Complete ${spec.id} with a current independent spec assessment, its findings settled and its checks passing`);
+    return unready(spec.id, `spec task ${spec.id} is not complete`, `Complete ${spec.id} with a current independent spec assessment, its findings settled and its checks passing`, 'spec-task');
   }
   const entry = lifecycle.leadEntry(spec, state);
   const review = entry?.review;
@@ -260,9 +261,12 @@ function specTaskReadiness(state, spec, task, resolved) {
       : ['reassess', 'unresolved'].includes(condition.status) ? `the applicability call on ${spec.id} answered ${condition.status}${changed}`
         : `the assessment comparison of ${spec.id} failed structurally (${condition.status})`;
 
-    const staleNext = ['pending', 'reassess', 'unresolved'].includes(condition.status) && !condition.missingPaths ? require('./closing-hold').staleWayForwardSentence(root, state, spec, entry) : null;
+    const staleNext = ['pending', 'reassess', 'unresolved'].includes(condition.status) && !missingInputs(condition) ? require('./closing-hold').staleWayForwardSentence(root, state, spec, entry) : null;
 
-    return unready(spec.id, cause, staleNext ?? condition.next ?? freshAssessment);
+    // A missing deciding input is restored first, and a comparison that failed structurally is reconciled first, as next says.
+    const route = missingInputs(condition) ? 'restore' : ['pending', 'reassess', 'unresolved'].includes(condition.status) ? 'assessment' : 'reconcile';
+
+    return unready(spec.id, cause, staleNext ?? condition.next ?? freshAssessment, route);
   }
   const own = spec.findings.filter(finding => lifecycle.findingKind(finding, spec) === 'spec');
   const raised = state.tasks.flatMap(owner => owner.findings).filter(finding => finding.reviewRevision === review.revision);
@@ -279,7 +283,7 @@ function specTaskReadiness(state, spec, task, resolved) {
 function specReadiness(state, task, resolved = resolveGovernance(state.root, state.tasks)) {
   if (isReviewContext(state) || task.kind !== 'code' || !Object.hasOwn(task.agreement ?? {}, 'spec')) return READY(null);
   const spec = task.agreement.spec;
-  if (!usableSpec(spec)) return unready(null, `its agreement's spec value ${JSON.stringify(spec) ?? String(spec)} is unusable, and no operation rewrites it`, capitalized(userDecision(task)));
+  if (!usableSpec(spec)) return unready(null, `its agreement's spec value ${JSON.stringify(spec) ?? String(spec)} is unusable, and no operation rewrites it`, capitalized(userDecision(task)), 'user-decision');
   const entry = resolved.get(task.id);
   const specTaskId = entry.specTask?.id ?? null;
   let identity;
@@ -287,20 +291,20 @@ function specReadiness(state, task, resolved = resolveGovernance(state.root, sta
     projectFile(state.root, spec);
     identity = fileIdentity(state.root, spec);
   } catch {
-    return unready(specTaskId, `the governing spec ${spec} cannot be read safely as a regular project file`, `Restore ${spec} as a regular file; otherwise ${userDecision(task)}`);
+    return unready(specTaskId, `the governing spec ${spec} cannot be read safely as a regular project file`, `Restore ${spec} as a regular file; otherwise ${userDecision(task)}`, 'restore');
   }
-  if (!identity.exists) return unready(specTaskId, `the governing spec file ${spec} is missing`, `Restore ${spec}; otherwise ${userDecision(task)}`);
-  if (identity.directory) return unready(specTaskId, `the governing spec ${spec} is a directory`, `Restore ${spec} as a regular file; otherwise ${userDecision(task)}`);
+  if (!identity.exists) return unready(specTaskId, `the governing spec file ${spec} is missing`, `Restore ${spec}; otherwise ${userDecision(task)}`, 'restore');
+  if (identity.directory) return unready(specTaskId, `the governing spec ${spec} is a directory`, `Restore ${spec} as a regular file; otherwise ${userDecision(task)}`, 'restore');
   const snapshot = entry.link ? null : reviewedSnapshot(state.root, task);
   if (snapshot === 'current') return READY(specTaskId);
-  if (entry.structural) return unready(null, linkCause(entry), capitalized(userDecision(task)));
-  if (!entry.specTask) return unready(null, noRoute(snapshot, entry), `Run add-spec-review on ${task.id}, then complete the new spec task with an independent spec assessment`);
+  if (entry.structural) return unready(null, linkCause(entry), capitalized(userDecision(task)), 'user-decision');
+  if (!entry.specTask) return unready(null, noRoute(snapshot, entry), `Run add-spec-review on ${task.id}, then complete the new spec task with an independent spec assessment`, 'add-spec-review');
 
   try {
     return specTaskReadiness(state, entry.specTask, task, resolved);
   } catch {
     // Malformed persisted evidence on the spec task, of any shape, leaves the code task unready rather than failing status or a gate.
-    return unready(entry.specTask.id, `the readiness comparison of ${entry.specTask.id} failed structurally on malformed evidence`, `Reconcile the malformed evidence of ${entry.specTask.id}, then obtain a fresh independent spec assessment`);
+    return unready(entry.specTask.id, `the readiness comparison of ${entry.specTask.id} failed structurally on malformed evidence`, `Reconcile the malformed evidence of ${entry.specTask.id}, then obtain a fresh independent spec assessment`, 'reconcile');
   }
 }
 
@@ -311,17 +315,15 @@ function specReadinessRefusal(state, tasks, message) {
   return failing.length === 0 ? null : `${message}. ${failing.map(({ task, reading }) => `${task.id}: ${reading.cause}. Next: ${reading.next}`).join('. ')}`;
 }
 
-function requireSpecReadiness(state, tasks, message) {
-  const refusal = specReadinessRefusal(state, tasks, message);
-  requireCondition(refusal === null, 'spec-review-required', refusal ?? '');
-}
-
 // The run-level status list: one entry for every code task whose agreement has a spec key, completed tasks included.
 function specReadinessStatus(state, options, acceptance) {
   if (options.verifyFreshness === false) return 'reconcile at acceptance';
   const resolved = resolveGovernance(state.root, state.tasks);
 
-  return state.tasks.filter(task => task.kind === 'code' && Object.hasOwn(task.agreement ?? {}, 'spec')).map(task => ({ taskId: task.id, ...specReadiness(state, task, resolved), specAcceptance: acceptance(task) }));
+  return state.tasks.filter(task => task.kind === 'code' && Object.hasOwn(task.agreement ?? {}, 'spec')).map(task => {
+    const { route: _route, ...reading } = specReadiness(state, task, resolved);
+    return { taskId: task.id, ...reading, specAcceptance: acceptance(task) };
+  });
 }
 
-module.exports = { assertHandoverGovernance, governedBy, linkValues, requireSpecReadiness, resolveGovernance, samePath, specLink, specReadiness, specReadinessStatus, usableSpec };
+module.exports = { assertHandoverGovernance, governedBy, linkValues, resolveGovernance, samePath, specLink, specReadiness, specReadinessRefusal, specReadinessStatus, usableSpec };

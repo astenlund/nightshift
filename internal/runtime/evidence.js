@@ -63,6 +63,18 @@ function readIdentities(root, paths, format = null) {
   });
 }
 
+// Whether a snapshot would admit a path, judged without reading it by the rules readIdentities applies: a missing path is recorded as
+// absent, and a present one must be a regular file reached through no link. A path that cannot be inspected is not admitted.
+function snapshotAdmits(root, relative) {
+  try {
+    const target = projectFile(root, relative);
+    return !fs.existsSync(target) || fs.statSync(target).isFile();
+  } catch {
+    // A refused entry or a failed inspection, such as denied access, leaves the path for the controller to restore.
+    return false;
+  }
+}
+
 function fileSha256(root, relative) {
   return readIdentities(root, [relative])[0].sha256;
 }
@@ -339,4 +351,4 @@ function verifyCommand(root, request) {
   return { ...result, snapshot: after, inputsUnchanged, passed: !result.error && result.exitCode === 0 && inputsUnchanged };
 }
 
-module.exports = { withEvidenceComparisons, compareOnce, privateInputsCurrent, changedPaths, executeCommand, fileIdentity, fileSha256, fresh, freshAll, hash, inventorySnapshot, inventoryVisible, outsideGitWorktree, projectFile, projectInventory, relativeParts, snapshot, verifyCommand };
+module.exports = { withEvidenceComparisons, compareOnce, privateInputsCurrent, changedPaths, executeCommand, fileIdentity, fileSha256, fresh, freshAll, hash, inventorySnapshot, inventoryVisible, outsideGitWorktree, projectFile, projectInventory, relativeParts, snapshot, snapshotAdmits, verifyCommand };

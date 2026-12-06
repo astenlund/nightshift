@@ -158,6 +158,8 @@ function validateRequest(options) {
   if (options.kind === 'skeptic') {
     const findings = options.findings ?? [];
     requireCondition(Array.isArray(findings), 'invalid-skeptic-assignment', 'Skeptic findings must be an array');
+    // A finding id in place of its record is a controller slip the message names, so the cause is not mistaken for an empty id.
+    requireCondition(!findings.some(finding => typeof finding === 'string'), 'invalid-request', 'review.findings holds finding ids; a skeptic assignment needs the saved finding records, taken whole from the task\'s findings array');
     const ids = findings.map(finding => text(finding?.id, 'assigned finding.id'));
     requireCondition(new Set(ids).size === ids.length, 'invalid-skeptic-assignment', 'Assigned finding identities must be unique');
   }

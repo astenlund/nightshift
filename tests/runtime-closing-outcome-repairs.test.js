@@ -17,6 +17,7 @@ const { RunError } = require('../internal/runtime/errors');
 const outcomes = require('../internal/runtime/delivery-outcome');
 const { Registry } = require('../internal/releases/registry');
 const { completeReflection } = require('./fixtures/completion');
+const { assertWaysValid } = require('./fixtures/conditions');
 
 const scratch = path.resolve(__dirname, '../.tmp/runtime-closing-outcome-repairs');
 const owner = { host: 'codex', session: 'repair-owner' };
@@ -198,6 +199,43 @@ test('a scan that runs out of the shared allowance keeps every record Ready repo
   assert.deepEqual(notice.notices.map(entry => entry.code), ['closing-outcome-shortfall']);
   assert.deepEqual(notice.unavailable, []);
   assert.ok(discharged);
+});
+
+for (const [label, limits, check] of [['past its deadline', () => ({ deadlineUtc: new Date(Date.now() - 60000).toISOString() }), failing], ['with its dispatch allowance spent', () => ({ maxDispatches: 0 }), base]]) {
+  test(`a held complete delivery ${label} lists the limit before the closing work it holds`, async t => {
+    // Arrange: a closing check after completion holds the next handover, and a limit that nothing can raise holds closing work.
+    const f = project(t);
+    await completed(f.root);
+    await closingCheck(f.root, 'post-completion check', check);
+    withStore(f.root, store => store.update(owner, store.read().revision, 'fixture-limit', state => { state.limits = limits(); }));
+
+    // Act
+    const { conditions } = await status(f.root);
+
+    // Assert: the first way is one the runtime admits, and every condition whose first way is held follows the limit.
+    const limit = conditions.findIndex(entry => entry.code === 'resource-limit');
+    assert.ok(limit >= 0, JSON.stringify(conditions.map(entry => entry.code)));
+    assert.ok(conditions[0].ways[0].operation !== 'dispatch' && conditions[0].ways[0].fields?.taskId !== '#closing', JSON.stringify(conditions[0]));
+    assert.ok(conditions.slice(0, limit).every(entry => entry.ways[0]?.operation !== 'dispatch'), JSON.stringify(conditions.map(entry => [entry.code, entry.ways[0]])));
+  });
+}
+
+test('with its dispatch allowance spent, a complete delivery lists its unconfirmed report before the limit that holds a closing review', async t => {
+  // Arrange: the delivery completes with its report recorded but not yet confirmed, a passing closing check after completion holds the
+  // next handover until a closing docs review sees it, and the dispatch allowance is spent.
+  const f = project(t);
+  const unconfirmed = (root, request, dependencies) => (request.action === 'report-delivered' ? Promise.resolve(null) : execute(root, request, dependencies));
+  await completed(f.root, unconfirmed);
+  await closingCheck(f.root, 'post-completion check', base);
+  withStore(f.root, store => store.update(owner, store.read().revision, 'fixture-limit', state => { state.limits = { maxDispatches: 0 }; }));
+
+  // Act
+  const { conditions } = await status(f.root);
+
+  // Assert: confirming the report needs no dispatch, so the limit does not hold it.
+  const codes = conditions.map(entry => entry.code);
+  assert.ok(codes.includes('resource-limit'), JSON.stringify(codes));
+  assert.ok(codes.indexOf('report-delivery-pending') >= 0 && codes.indexOf('report-delivery-pending') < codes.indexOf('resource-limit'), JSON.stringify(codes));
 });
 
 test('a held delivery closed beside a review context reproduces its approved causes on the identical retry after a failed review transaction', async t => {
@@ -1004,9 +1042,15 @@ test('an interrupted closing check holds the delivery with its pending attempt a
   const worker = state.workers.at(-1);
   assert.equal(worker.status, 'unverified');
   assert.ok(worker.terminationPath && worker.helperProcess, 'The production writer saves the termination path and helper identity');
-  const held = (await status(f.root)).handoverOutcome;
+  const read2 = await status(f.root);
+  const held = read2.handoverOutcome;
   assert.equal(held.outcome, 'held');
   assert.deepEqual([...new Set(held.causes.map(entry => entry.concern))].sort(), ['check', 'worker']);
+  // Waiting cannot end an unverified worker, so its condition names establishing termination and recording it instead.
+  const workerWays = read2.conditions.find(entry => entry.cause.includes(worker.id)).ways;
+  assert.ok(workerWays.some(way => way.operation === 'worker-finished' && way.fields.workerId === worker.id), JSON.stringify(workerWays));
+  assert.ok(!workerWays.some(way => way.operation === 'wait'), JSON.stringify(workerWays));
+  assertWaysValid(f.root, read(f.root), read2);
   await assert.rejects(execute(f.root, reflection(), base), error => error.code === 'overlapping-run' && error.message.includes(id));
   const [record] = overview(f.root, { dependencies: base }).records;
   assert.deepEqual([record.close.offer, record.close.reason], ['none', 'worker-activity-unknown']);

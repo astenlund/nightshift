@@ -17,6 +17,7 @@ const { identity } = require('../internal/runtime/applicability');
 const { inventorySnapshot, outsideGitWorktree, snapshot, verifyCommand } = require('../internal/runtime/evidence');
 const { awaitWorker } = require('../internal/runtime/wait');
 const { fixtureControllerClaim, executeWithFixtureController } = require('./fixtures/controller-claim');
+const { assertWaysValid } = require('./fixtures/conditions');
 
 const actor = { host: 'codex', session: 'controller' };
 const BACKLOG = '.nightshift/BUGS.md';
@@ -370,6 +371,10 @@ test('a failed closing check whose inputs the latest closing review saw keeps th
   assert.deepEqual([record.outcome.outcome, record.close.offer], ['held', 'close']);
   const read = await require('../internal/runtime/cli').execute(f.root, { action: 'status' });
   assert.deepEqual(read.handoverOutcome.routes.map(entry => entry.route), ['owner', 'close']);
+  // Its condition names only the rerun the cause needs, then the administrative close, not a closing review the cause does not need.
+  const held = read.conditions.filter(entry => entry.holds === 'the next handover' && entry.code === 'overlapping-run');
+  assert.deepEqual(held.map(entry => [entry.cause, entry.ways.map(way => way.operation ?? 'outside')]), [[read.handoverOutcome.causes[0].message, ['check', 'outside']]]);
+  assert.deepEqual([held[0].ways[0].fields.taskId, held[0].ways[0].fields.check.name, held[0].ways[0].fields.check.args], [CLOSING_TARGET, 'Tracking check', ['--eval', 'process.exit(1)']]);
 });
 
 test('a validated closing finding awaiting disposition keeps the owner route at a spent allowance, leaving its currency to dispose', async t => {
@@ -432,6 +437,26 @@ test('reopening a completed docs task after completion holds the delivery, namin
   assert.ok(read.handoverOutcome.causes.some(entry => entry.concern === 'review' && /docs assessment/.test(entry.message)));
   assert.deepEqual(read.handoverOutcome.routes.map(entry => entry.route), ['close']);
   assert.throws(() => f.store.create({ mechanism: fixtureContinuation(), objective: 'Next work', authority: 'User agreed the next scope', controller: actor, controllerClaim: fixtureControllerClaim(actor), tasks: [CODE_TASK] }), { code: 'overlapping-run' });
+});
+
+test('a docs gate the advance guard lets an exemption settle offers that exemption after the assessment, and first once the allowance is spent', t => {
+  // Arrange: a docs task with no docs assessment, which advance admits with a mechanical exemption.
+  const f = fixture(t, [{ id: 'docs', title: 'Version bump', kind: 'docs', agreement: { source: 'User', outcome: 'Bump the version' } }]);
+  const exemption = { operation: 'advance', fields: { taskId: 'docs', docsExemption: null } };
+  const docsCondition = () => obligationBrief(f.store.read()).conditions.find(entry => entry.code === 'docs-review-required' && entry.subject === 'docs');
+
+  // Act
+  const open = docsCondition();
+  f.store.update(actor, f.store.read().revision, 'fixture-allowance-spent', state => { state.limits = { maxDispatches: 0 }; state.dispatches = 0; });
+  const spent = docsCondition();
+
+  // Assert: the assessment leads while it can run; the exemption, which needs no dispatch, leads once the allowance holds it.
+  assert.equal(open.ways[0].operation, 'dispatch', JSON.stringify(open.ways));
+  assert.deepEqual(open.ways.at(-1), exemption);
+  assert.deepEqual(spent.ways[0], exemption, JSON.stringify(spent.ways));
+  const conditions = obligationBrief(f.store.read()).conditions.map(entry => entry.code);
+  assert.ok(conditions.indexOf('docs-review-required') < conditions.indexOf('resource-limit'), JSON.stringify(conditions));
+  assertWaysValid(f.root, f.store.read(), obligationBrief(f.store.read()));
 });
 
 test('a mechanical exemption stands in only while its content is unchanged, and reopening clears it', t => {
@@ -531,6 +556,24 @@ test('only code and docs tasks of a run with the docs gate record an exemption, 
   legacy.act({ action: 'advance', taskId: 'code', evidence: 'Documented' });
   close(legacy);
   assert.equal(legacy.act({ action: 'complete' }).status, 'complete');
+});
+
+test('status reads a delivery completed without a closing record, as runs before the docs gate were, and reports its outcome', async t => {
+  // Arrange: an ungated run completes, leaving no closing docs record.
+  const legacy = fixture(t, [CODE_TASK], { docsGate: false });
+  toDocumentation(legacy);
+  legacy.act({ action: 'advance', taskId: 'code', evidence: 'Documented' });
+  close(legacy);
+  legacy.act({ action: 'complete' });
+  assert.equal(legacy.store.read().closing?.docs ?? null, null);
+
+  // Act
+  const status = await executeWithFixtureController(legacy.root, { actor, action: 'status' });
+
+  // Assert
+  assert.equal(status.status, 'complete');
+  assert.ok(status.handoverOutcome, JSON.stringify(Object.keys(status)));
+  assert.ok(Array.isArray(status.conditions), JSON.stringify(status.conditions));
 });
 
 test('backlog edits after triage need a closing docs review, which keeps closing evidence and completed tasks', t => {
@@ -906,6 +949,27 @@ test('a closing dispatch covers every code, docs and lore task, and a failing cl
   assert.doesNotMatch(refused.message, /not a complete strong docs assessment/, 'a check-only failure names no other cause');
   f.check(CLOSING_TARGET, [BACKLOG], 'Ready parser');
   assert.equal(f.act({ action: 'complete' }).status, 'complete');
+});
+
+test('a finished closing docs dispatch is offered for import while its record is current, and not once triage replaces the record', async t => {
+  // Arrange: after triage a tracking edit draws a closing review, and a closing docs dispatch finishes without import.
+  const f = fixture(t);
+  completeTask(f);
+  close(f);
+  f.write(BACKLOG, '# Bugs\n\nTracked follow-up.\n');
+  const dispatched = await executeWithFixtureController(f.root, { action: 'dispatch', actor, revision: f.store.read().revision, taskId: CLOSING_TARGET, review: { kind: 'docs', baseSha: f.baseSha, requirements: 'Tracking edits', rules: 'Do not edit reviewed inputs.', candidates: [{ host: 'claude', model: 'claude-fable-5-1', effort: 'high' }] } }, { runAgent: agent([], DIMENSIONS.docs) });
+  const receipt = path.relative(f.root, dispatched.receiptFile).split(path.sep).join('/');
+  const offered = () => obligationBrief(f.store.read()).conditions.flatMap(entry => entry.ways).some(way => way.operation === 'review' && way.fields.receipt === receipt);
+
+  // Act: while the record is current, then after triage replaces it and another edit draws a closing review again.
+  const whileCurrent = offered();
+  f.act({ action: 'triage', evidence: 'Follow-ups triaged again' });
+  f.write(BACKLOG, '# Bugs\n\nTracked follow-up, revised.\n');
+  const afterReplacement = offered();
+
+  // Assert: the receipt reads back intact, so only the closing-record check can withhold it after the replacement.
+  assert.equal(whileCurrent, true);
+  assert.equal(afterReplacement, false);
 });
 
 test('wait keeps observing a closing-record worker on a complete run and still ends for other workers', async t => {
@@ -1360,8 +1424,8 @@ test('a stale assessment without a request id names the fresh assessment first a
   pair.act({ action: 'repair', taskId: 'second', findingIds: [pair.findingId('guide', 'second')] });
 
   // Assert
-  assert.match(condition(single, 'code').next, /^Obtain a fresh cumulative assessment/);
-  assert.match(refusal(() => single.act({ action: 'complete' })).message, /code: changed inputs: src\.js.*\(way forward: obtain a fresh cumulative assessment/);
+  assert.match(condition(single, 'code').next, /^Rerun check "Fixture check" first, then obtain a fresh cumulative assessment/);
+  assert.match(refusal(() => single.act({ action: 'complete' })).message, /code: changed inputs: src\.js.*\(way forward: rerun check "Fixture check" first, then obtain a fresh cumulative assessment/);
   const [target] = obligationBrief(pair.store.read()).next.find(item => item.id === 'second').review.freshTargets;
   assert.deepEqual([target.kind, target.taskId], ['code', 'second']);
   assert.deepEqual(target.staleChanges.find(change => change.requestId === null), { requestId: null, cause: 'changed-inputs', changedPaths: ['src.js'], applicabilityCall: null });
@@ -1785,6 +1849,6 @@ test('status probing a cache-retained assessment leaves an absent review-input c
   const reading = condition(f, 'code');
 
   // Assert
-  assert.match(reading.next, /^Obtain a fresh cumulative assessment/);
+  assert.match(reading.next, /^Rerun check "Fixture check" first, then obtain a fresh cumulative assessment/);
   assert.equal(fs.existsSync(file), false);
 });

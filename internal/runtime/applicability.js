@@ -102,6 +102,12 @@ function missingSpecInputs(root, review) {
   return review.snapshot.files.map(file => file.path).filter(file => !fileIdentity(root, file).exists).sort();
 }
 
+// Whether an applicability reading found a declared deciding input missing, which is restored, or its scope reconciled, before any
+// assessment or applicability call: the stale refusals, the conditions and spec readiness all read it here.
+function missingInputs(condition) {
+  return Array.isArray(condition?.missingPaths) && condition.missingPaths.length > 0;
+}
+
 function applicability(root, review, task, owner, state = null) {
   const result = evaluateApplicability(root, review, task, owner, state);
   if (result.kind !== 'spec' || result.current || !['pending', 'reassess', 'unresolved'].includes(result.status)) return result;
@@ -180,4 +186,4 @@ function preservedSnapshots(review, owner, tasks, resolve, state = null) {
   })).map(candidate => candidate.snapshot);
 }
 
-module.exports = { latestDecision, missingSpecInputs, validRelevanceTaskIds, relevanceCoversTask, applicability, assessedChanges, commitment, differences, hasGoverningInput, identity, inputChanges, latestEntry, preservedSnapshots, snapshotChanges };
+module.exports = { latestDecision, missingInputs, missingSpecInputs, validRelevanceTaskIds, relevanceCoversTask, applicability, assessedChanges, commitment, differences, hasGoverningInput, identity, inputChanges, latestEntry, preservedSnapshots, snapshotChanges };
