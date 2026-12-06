@@ -26,7 +26,7 @@ The refusals at `advance`, `complete`, `retrospective`, `report`, `report-delive
 1. **One list of conditions.** The status of every delivery and review context that is not closed, a complete delivery included, carries `conditions`, a list at the top level of status beside an unchanged `next`. On a complete delivery the list holds its outstanding closing work and whatever holds the next handover back, judged as `handoverOutcome` judges it. The conditions that hold the next handover appear where `handoverOutcome` appears today: on the status read, marked as commitment 6 says on a hook brief, and not on the briefs that mutations return. Each entry has these fields:
    - `code`: the refusal code that the gate would raise for the condition, or a code of its own where no operation refuses.
    - `subject`: a task id, `#closing`, a finding id, a worker id or the run.
-   - `holds`: what the condition holds back. That is the subject's completion, run completion, the next handover, or nothing for a condition that only informs.
+   - `holds`: the work that the condition holds back, stated at the narrowest scope that is true. Examples are the subject's completion, run completion, the next handover, all dependent work on the subject or the run, as a missing continuation observation or an unmet dependency holds, and nothing for a condition that only informs.
    - `cause`: one sentence naming the actual cause, such as the task, worker or findings involved.
    - `ways`: the ways forward, the recommended one first.
 
@@ -46,7 +46,7 @@ The refusals at `advance`, `complete`, `retrospective`, `report`, `report-delive
 
 5. **The `rules` string retires.** Status no longer carries `rules` on a delivery, a review context or a closed record. The parts of the string that are procedure become conditions, such as disposing before repair, validating with a fresh skeptic, the documentation review, the retrospective, triage and the closing docs review. The repair rule rides as `guidance` on each condition whose way forward is `repair`, so it still reaches the controller at the moment it applies. The remaining sentences of the strings for a delivery, a review context and a closed record, such as those on writer ownership, missing evidence, publication authority and reconciling after compaction, already have a statement in the operating brief or the revise skills, and they stay there. The hook's continuation text also keeps two sentences, one on writer ownership and one on publication authority. Status itself carries neither.
 
-6. **Hook briefs.** A hook's brief verifies no freshness. It carries the conditions that need no freshness read and marks the rest `'reconcile at acceptance'`, as the other freshness-bound fields do today.
+6. **Hook briefs.** A hook's brief verifies no freshness. It carries the conditions that need no freshness read and marks the rest `'reconcile at acceptance'`. `assessmentApplicability` keeps its own marker, `'unevaluated'`.
 
 7. **Instructions point at status.** The operating brief and the skills that name status fields gain one short instruction, placed where status is first read: act on `conditions`, take the first way forward unless judgment says otherwise, and say why when departing from it. The rewrite of the brief and skills as checklists stays in step 6. Every statement of the routing and refusal causes that this spec changes, the runtime reference's included, changes with the release, and the runtime reference documents `conditions` and `guidance` in place of the status `rules` string. As the worklist's rule of 2026-11-10 requires, the release notes state the change in instruction words.
 
@@ -66,6 +66,7 @@ Deterministic tests:
 
 - For each obligation or bookkeeping code raised at `advance`, `complete`, `retrospective`, `report`, `report-delivered` and `triage`, a fixture that reaches it through state that a writer of the runtime produces shows two things. The refusal carries the same `code`, `cause` and first way forward as status for that subject. Status lists the condition before the operation is attempted.
 - Every way forward that names a runtime operation names one in the runtime's action set, and its fields, completed with fields that the controller would supply, pass that operation's request validation. Every other way forward carries the marker for a step outside the runtime's operations.
+- On a record that is not closed, the brief that a mutation returns carries `conditions` from the same derivation as the status read. On a complete delivery that the next handover still waits on, that brief leaves out the conditions that hold the next handover.
 - A complete delivery that a writer of the runtime leaves held lists, on its status read, a condition that holds the next handover, with the same cause and ways as `handoverOutcome`.
 - Tests for the covered entries, each failing first:
   - A repaired kind with a stale assessment names the fresh assessment and no applicability call.
