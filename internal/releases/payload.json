@@ -1,17 +1,17 @@
 {
   "schema": 1,
   "name": "nightshift",
-  "version": "3.3.50",
+  "version": "3.3.51",
   "files": [
     {
       "path": ".claude-plugin/plugin.json",
       "bytes": 641,
-      "sha256": "1352fe597b9434fee89014a0d13acf51dc936bbbfa6cec7b3d64644d61267a82"
+      "sha256": "29940f33b0ceece2470132d91e19230ba7b137d4a6a4e7fa6898c3977a13fb47"
     },
     {
       "path": ".codex-plugin/plugin.json",
       "bytes": 1161,
-      "sha256": "59e2e8a58f0efc229651557fa497ae0173c0edb6ed90875d06042dca14231592"
+      "sha256": "eda9031de0134fff88f547dc911f1dc46373eaf14598da003d9ea7fc3df28364"
     },
     {
       "path": "LICENSE",
@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 203154,
-      "sha256": "1a7ea0f07f1c3fa19fdd0fdc5c5bba8fe732e439931785700d8b748871569ae5"
+      "bytes": 218929,
+      "sha256": "22a797b61b6fc9b18939f136270547e473bc3c440a71e6c6d2d333814d1ce310"
     },
     {
       "path": "internal/runtime/actions.js",
@@ -195,8 +195,8 @@
     },
     {
       "path": "internal/runtime/applicability.js",
-      "bytes": 14386,
-      "sha256": "5a7b0ae20922fb1d19e7a194213618d009376250ee0765fb219ba778e2ef0998"
+      "bytes": 14767,
+      "sha256": "e358efe74b896d7fbaafa1b7f42a657e179a303f68eb65ef2d3e31846ffe7585"
     },
     {
       "path": "internal/runtime/artifact-hydration.js",
@@ -210,8 +210,8 @@
     },
     {
       "path": "internal/runtime/cli.js",
-      "bytes": 32192,
-      "sha256": "5581ee2e1b5321a11d015b7d1fe84364aeb06980d48060cd4c6b714fe8b982d8"
+      "bytes": 30119,
+      "sha256": "0ed9710c3f92579d146a8a91871b3f4340e7c94cbded056f2d688879aefabb9a"
     },
     {
       "path": "internal/runtime/close.js",
@@ -220,8 +220,13 @@
     },
     {
       "path": "internal/runtime/closing-hold.js",
-      "bytes": 26028,
-      "sha256": "89710d7eaad41e3f4a6179e17ac03945e7127d47639dade99f1f8b2aacbc0cc9"
+      "bytes": 29823,
+      "sha256": "75a3478dc54c92dcda7b882f4b4787466e76f6bacf4f9e6b5e8db922289bce50"
+    },
+    {
+      "path": "internal/runtime/conditions.js",
+      "bytes": 6811,
+      "sha256": "78a504d1a1e8e200198a69c67228fbac82a9b7de13186429060ad0af073c2d99"
     },
     {
       "path": "internal/runtime/continuation-health.js",
@@ -230,8 +235,8 @@
     },
     {
       "path": "internal/runtime/continuation.js",
-      "bytes": 15051,
-      "sha256": "4aea763bf956cc53faf58eeb4ab620a91d0b98cd4c50759b2e39008218cf1aae"
+      "bytes": 15737,
+      "sha256": "2aa266e878823679ad77f5fed87a52c9f917275cde3c29740123af16c77dd551"
     },
     {
       "path": "internal/runtime/copies.js",
@@ -270,8 +275,8 @@
     },
     {
       "path": "internal/runtime/evidence.js",
-      "bytes": 20236,
-      "sha256": "0292895d5494cc57b935b8376cd4e668d34e38b717510c35d650dabcb50eba03"
+      "bytes": 20832,
+      "sha256": "2cae51557967f6d0a011ba474dc57f8c5d6b65832587690eed405ab72329c708"
     },
     {
       "path": "internal/runtime/finding-scope.js",
@@ -290,8 +295,8 @@
     },
     {
       "path": "internal/runtime/hook.js",
-      "bytes": 8706,
-      "sha256": "65708083488d1dad6bb45c12133cbd4a18aa244edc749f1294f5bb31e42eacc8"
+      "bytes": 9305,
+      "sha256": "48e22457f525b50aa62f1507a9f96e650e5976632486805e1e73ac173bdb1efa"
     },
     {
       "path": "internal/runtime/hosts.js",
@@ -335,8 +340,8 @@
     },
     {
       "path": "internal/runtime/lifecycle.js",
-      "bytes": 128009,
-      "sha256": "dc204884d3bc39ad6ae3b0193b114b6dffc39f4726b8b32520ce9090c1f00f0c"
+      "bytes": 205583,
+      "sha256": "fe60a42b593b87fc83c5bacc6dd3f687204c040650912c7e715070b3e01b9166"
     },
     {
       "path": "internal/runtime/limits.js",
@@ -455,8 +460,8 @@
     },
     {
       "path": "internal/runtime/review.js",
-      "bytes": 81198,
-      "sha256": "a3351800e546688e33babd660900c12c7c0f0cba0450c5509c426e7e35711147"
+      "bytes": 81560,
+      "sha256": "ad92318be041b18a3b253afc765af9c320382427cfbdf74602eb73484db2d0b7"
     },
     {
       "path": "internal/runtime/run-overview.js",
@@ -470,8 +475,8 @@
     },
     {
       "path": "internal/runtime/scratch.js",
-      "bytes": 7706,
-      "sha256": "37e7fec953e1eabd379fb5a01ac119ec01c2b76739047615decfd059451073b2"
+      "bytes": 8106,
+      "sha256": "0843b7044575e46cbd32014ec8bed0dc68e9e9af62448b6c874950ca0dec9767"
     },
     {
       "path": "internal/runtime/settled-verdicts.js",
@@ -480,8 +485,8 @@
     },
     {
       "path": "internal/runtime/spec-readiness.js",
-      "bytes": 19712,
-      "sha256": "f59794480c69f77a54ca109000396fdc2fc7dfb9286edfef3b78ba390d6a2110"
+      "bytes": 20182,
+      "sha256": "81b85cf999f2d65a37ba236fdee0bb77c07071108c2d1d69897bf8a4013f5616"
     },
     {
       "path": "internal/runtime/statuses.js",
@@ -515,8 +520,8 @@
     },
     {
       "path": "internal/runtime/wait.js",
-      "bytes": 3796,
-      "sha256": "75cc8e8750eecf5131cdec36cbf53799b9654f1bac9074aee44bcec14cb2df8b"
+      "bytes": 5815,
+      "sha256": "b05db3a5f9d8b8213d382a208c922e373ac8f1440a9cc4ccc8f4376649487be6"
     },
     {
       "path": "internal/runtime/windows-job-runner.ps1",
@@ -530,8 +535,8 @@
     },
     {
       "path": "internal/runtime/workers.js",
-      "bytes": 372,
-      "sha256": "5b08d410010c37f04bde88cf67dadbe1206b18459cc06607f1779fc75ec598c5"
+      "bytes": 836,
+      "sha256": "843831e2a9f955de31b16a13d06dc6fbe0078e78c1129fb1b7a500fb1092fef2"
     },
     {
       "path": "internal/setup-review-model.js",
@@ -595,8 +600,8 @@
     },
     {
       "path": "internal/workflow.md",
-      "bytes": 48294,
-      "sha256": "b2db43b67af3c73d1650e25a9290fcd4ca09e80baf35956fdd3dcf42d35cdc23"
+      "bytes": 48442,
+      "sha256": "157dfbd43a8d54686e74ca8276f694c4156d89e6cd0ca7db7b1098178478772d"
     },
     {
       "path": "skills/exploring/SKILL.md",
@@ -605,8 +610,8 @@
     },
     {
       "path": "skills/handover/SKILL.md",
-      "bytes": 12754,
-      "sha256": "3d03206a83749400fac23d23b7ba1c4e3eedfbfc836e5f9f6b4207bf06183c72"
+      "bytes": 13270,
+      "sha256": "4908aa6e30400995fd7ee99837563e2260561f4ed1e58d02d6c3b0afd44a92b9"
     },
     {
       "path": "skills/init-backlog/SKILL.md",
