@@ -16,8 +16,8 @@ Today the way forward is spread over several places:
 
 The refusals at `advance`, `complete`, `retrospective`, `report`, `report-delivered` and `triage` build their own messages, and some of them point away from their cause. The worklist placed four entries on this part, and this spec covers them:
 
-- [Name the fresh assessment first when a repair already requires it](../QUICK_WINS.md#name-the-fresh-assessment-first-when-a-repair-already-requires-it).
-- [Name a stale docs review as a fresh target after a docs repair elsewhere or say why not](../QUICK_WINS.md#name-a-stale-docs-review-as-a-fresh-target-after-a-docs-repair-elsewhere-or-say-why-not).
+- [Name the fresh assessment first when a repair already requires it](../QUICK_WINS_HISTORY.md#name-the-fresh-assessment-first-when-a-repair-already-requires-it).
+- [Name a stale docs review as a fresh target after a docs repair elsewhere or say why not](../QUICK_WINS_HISTORY.md#name-a-stale-docs-review-as-a-fresh-target-after-a-docs-repair-elsewhere-or-say-why-not).
 - The refusal texts of [Name the actual cause in refusals that follow controller slips](../QUICK_WINS.md#name-the-actual-cause-in-refusals-that-follow-controller-slips).
 - The refusal half of [A resumed reviewer's still-open finding is imported as a new finding](../BUGS.md#a-resumed-reviewers-still-open-finding-is-imported-as-a-new-finding).
 
@@ -44,7 +44,7 @@ The refusals at `advance`, `complete`, `retrospective`, `report`, `report-delive
 
    The sentences in `assessmentApplicability[].next`, `specReadiness[].next` and `handoverOutcome.next`, and the routing in `next[].review.next`, `resumeTargets` and `freshTargets`, are produced by the same derivation, so they are views of a condition, not separate copies. They keep their current shape.
 
-5. **The `rules` string retires.** Status no longer carries `rules` on a delivery, a review context or a closed record. The parts of the string that are procedure become conditions, such as disposing before repair, validating with a fresh skeptic, the documentation review, the retrospective, triage and the closing docs review. The repair rule rides as `guidance` on each condition whose way forward is `repair`, so it still reaches the controller at the moment it applies. The remaining sentences of the strings for a delivery, a review context and a closed record, such as those on writer ownership, missing evidence, publication authority and reconciling after compaction, already have a statement in the operating brief or the revise skills, and they stay there. The hook's continuation text also keeps two sentences, one on writer ownership and one on publication authority. Status itself carries neither.
+5. **The `rules` string retires.** Status no longer carries `rules` on a delivery, a review context or a closed record. The parts of the string that are procedure become conditions, such as disposing before repair, validating with a fresh skeptic, the documentation review, the retrospective, triage and the closing docs review. The repair rule rides as `guidance` on each condition whose way forward is `repair`, so it still reaches the controller at the moment it applies. The remaining sentences of the strings for a delivery, a review context and a closed record, such as those on writer ownership, missing evidence, publication authority and reconciling after compaction, already have a statement in the operating brief, the revise skills or the runtime reference, and they stay there. The hook's continuation text also keeps two sentences, one on writer ownership and one on publication authority. Status itself carries neither.
 
 6. **Hook briefs.** A hook's brief verifies no freshness. It carries the conditions that need no freshness read and marks the rest `'reconcile at acceptance'`. `assessmentApplicability` keeps its own marker, `'unevaluated'`.
 
