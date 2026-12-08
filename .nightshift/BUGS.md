@@ -630,6 +630,14 @@ Move the unwrap lock into a self-ignoring folder and handle the locks that exist
 
 **Requires:** none.
 
+### Status names a first way that some conditions cannot take
+
+Deferred in this repository's delivery `43a40cf9` for release 3.3.51 on 2026-12-08, at the user's decision, from the eighth fresh code assessment of task `status-conditions` (receipt `652fbca6-0a85-4442-9046-5c3082c1c8a3`). A skeptic confirmed each finding and judged its harm low, since nothing stored goes wrong and the next status read or the condition's later ways recover. First, a gate whose stale assessment belongs to a blocked owner task can recommend an applicability call on that owner, which the dispatch refuses with `task-blocked` before the fresh assessment named after it (`conditions-applicability-call-on-blocked-owner`). Second, the probe step names a requested probe whose declared input changed after the request, which the probe command refuses as stale; the step's text already says that a refused probe needs a corrected request, and the user chose on 2026-12-08 that status names requested probes without judging whether they can run (`conditions-offer-probe-after-declared-input-changes`). Third, when a declared deciding input of a completed spec assessment is missing, the spec-readiness cause says the assessment awaits an applicability call while its way, correctly, restores the file (`spec-readiness-names-unavailable-applicability-call`). Fourth, deferred on 2026-12-09 from a later closure round (receipt `032648bb-d3ee-499b-95fb-91e9d0f2ebab`), when a repair both owes a closure and stales a recorded check, the stale assessment's message goes from rerunning the check straight to the fresh assessment, although its ways correctly put the closure dispatch between them (`stale-refusal-skips-closure-after-check`).
+
+Have each of these conditions name a first way that its operation admits, and a cause that matches it. Runtime changes ship with a version increase. Tracking does not authorize implementation.
+
+**Requires:** none.
+
 ## History
 
 Fixed bugs are archived in [`BUGS_HISTORY.md`](BUGS_HISTORY.md), loaded on demand so the active list above stays scannable. When a bug is fixed or retired, append its entry there rather than to this file, AND walk every other `**Requires:**` line in `FEATURES.md` / `BUGS.md`: remove a fixed bug's now-satisfied reference (if it was the only one, set the line to `**Requires:** none.`) and re-decide each reference to a retired one as `## Requires lines` describes. The active `Requires:` lines describe what is *currently* blocking, so `/nightshift:ready` never has to consult the history file; the dependency graph settles as bugs are fixed.
