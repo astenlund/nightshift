@@ -805,6 +805,12 @@ Deferred in this repository's delivery `43a40cf9` for release 3.3.51 on 2026-12-
 
 Document both `wait` readings, give the conditions contracts their own sections, and restate the pin's rationale with `node tools/verdict-rule-pin.js --write --statement`. Instruction changes count as code for review. Tracking does not authorize implementation.
 
+### Align the runtime reference's freshTargets order with 3.3.51
+
+Deferred in this repository's delivery `43a40cf9` for release 3.3.51 on 2026-12-09, under the user's choice that day to defer instruction texts so the release's code assessment stays current, from a closure turn of the documentation review of task `status-conditions` (receipt `8eb579a0-5071-41b0-914b-65945358ebbf`), which a skeptic confirmed. The runtime reference's `freshTargets` paragraph says the applicability entry and the stale refusals name an available applicability call first, with a session holder as the only exception, while its Assessment applicability section says, as the runtime does, that prerequisite work comes first, including the rerun of a recorded check the same edit made stale (`runtime-reference-gives-conflicting-applicability-order`).
+
+Replace the order in the `freshTargets` paragraph with a pointer to the current rule. Instruction changes count as code for review. Tracking does not authorize implementation.
+
 ## History
 
 Implemented quick wins are archived in [`QUICK_WINS_HISTORY.md`](QUICK_WINS_HISTORY.md), consulted only on demand so the active backlog above stays scannable. When a quick win lands or is retired, append its entry there rather than to this file.
