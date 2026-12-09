@@ -787,6 +787,12 @@ Recorded at the user's inbox triage of 2026-12-06 from the maintainer inbox repo
 
 For each passing check the runtime attaches, consider earlier settled runs with the same name on the same target. A successful run under any command ends a failing series. Only failures of the passing check's command count toward a series. If more than one such series exists, attach the earliest as well as the latest so the reviewer can see the earlier failure. Runtime changes ship with a version increase. Tracking does not authorize implementation.
 
+### Read fewer finished receipts in status, and report an uncertain helper as unknown in wait
+
+Deferred in this repository's delivery `43a40cf9` for release 3.3.51 on 2026-12-09, at the user's decision, from the ninth fresh code assessment of task `status-conditions` (receipt `a23ec177-3613-48d3-8492-a00b8a8d6788`). A skeptic confirmed both minor findings and judged their value low. First, status reads and parses every finished reviewer receipt of a task, native event logs included, to find the newest one whose requested probes it names, even when the newest is complete; that work grows with the task's finished dispatches and partly runs while a refused operation holds the write transaction (`status-rereads-historical-native-results`). Second, when process inspection cannot establish a reservation's helper, `wait` reports `runnerAlive: true`, although keeping the worker observable needs no such claim (`wait-reports-unknown-helper-as-alive`).
+
+Have status stop at the newest finished receipt of the kind, and have `wait` report an uninspectable helper as unknown. Runtime changes ship with a version increase. Tracking does not authorize implementation.
+
 ## History
 
 Implemented quick wins are archived in [`QUICK_WINS_HISTORY.md`](QUICK_WINS_HISTORY.md), consulted only on demand so the active backlog above stays scannable. When a quick win lands or is retired, append its entry there rather than to this file.
