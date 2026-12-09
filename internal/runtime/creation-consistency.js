@@ -56,19 +56,34 @@ function closingSince(current, completed, resolve) {
   const { DIMENSIONS, completeAssessment } = require('./lifecycle');
   const latest = require('./applicability').latestEntry(now.reviews.filter(review => !review.relevance).map(review => ({ review })), current)?.review;
   const qualifies = latest?.kind === 'docs' && completeAssessment(latest) && latest.attributionVerified === true && DIMENSIONS.docs.every(dimension => latest.dimensions?.includes(dimension));
-  let seen = null;
   const absent = sha256 => sha256 === null || sha256 === undefined;
   // An unresolvable snapshot is no coverage: the resolver has already recorded its failure as a cause of its own.
   const filesOf = value => (Array.isArray(value?.files) ? value.files : null);
+  const seenFiles = snapshot => (files => (files ? new Map(files.map(file => [file.path, file.sha256 ?? null])) : null))(filesOf(snapshot));
+  // The latest assessment's own snapshot is tried first, then each snapshot its preserving applicability decisions carry, each hydrated
+  // only when every earlier candidate failed to cover a check, so the charge stops at the first candidate that saw it.
+  const stored = qualifies ? [latest.snapshot] : [];
+  let expanded = false;
+  const hydrated = new Map();
+  const candidateAt = index => {
+    if (!hydrated.has(index)) hydrated.set(index, seenFiles(resolve(stored[index])));
+    return hydrated.get(index);
+  };
   const covered = check => {
     if (!qualifies) return false;
-    if (seen === null) {
-      const tasks = (current.tasks ?? []).filter(task => latest.coveredTaskIds?.includes(task.id));
-      const candidates = [resolve(latest.snapshot), ...require('./applicability').preservedSnapshots(latest, now, tasks, resolve, current)];
-      seen = candidates.map(filesOf).filter(Boolean).map(files => new Map(files.map(file => [file.path, file.sha256 ?? null])));
-    }
     const checked = filesOf(resolve(check.snapshot));
-    return checked !== null && seen.some(candidate => checked.every(file => (absent(file.sha256) ? absent(candidate.get(file.path)) : candidate.get(file.path) === file.sha256)));
+    if (checked === null) return false;
+    const matches = seen => checked.every(file => (absent(file.sha256) ? absent(seen.get(file.path)) : seen.get(file.path) === file.sha256));
+    for (let index = 0; ; index++) {
+      if (index === stored.length && !expanded) {
+        const tasks = (current.tasks ?? []).filter(task => latest.coveredTaskIds?.includes(task.id));
+        stored.push(...require('./applicability').preservedSnapshots(latest, now, tasks, resolve, current));
+        expanded = true;
+      }
+      if (index === stored.length) return false;
+      const seen = candidateAt(index);
+      if (seen && matches(seen)) return true;
+    }
   };
   const identity = check => check.attemptId ?? JSON.stringify(check);
   const earlierChecks = new Set(then.checks.map(identity));
@@ -181,6 +196,29 @@ function judgeCompletion({ db, accounting, provenance, history, state, budget, e
 
     return completed;
   };
+  // Every snapshot the judgment registers but never reads is verified by identity and availability, without counting against the
+  // allowance, also when the allowance ends the judgment, so evidence that cannot be read is still named beside the bound. A snapshot
+  // stored as one the judgment read is already checked; a body past the verification's own bound is passed over until every other is
+  // checked, and its bound is then raised.
+  const unread = [];
+  const verifyUnread = () => {
+    const { verificationPass, verifyArtifacts } = require('./artifact-hydration');
+    const pass = verificationPass(true);
+    const read = new Set(unread.filter(item => item.read).map(item => JSON.stringify(item.stored)));
+    let bound = null;
+    for (const entry of unread.filter(item => !item.read && !read.has(JSON.stringify(item.stored)))) {
+      try { verifyArtifacts(db, entry.stored, pass); }
+      catch (error) {
+        if (resourceLimit(error)) {
+          bound ??= error;
+          continue;
+        }
+        if (!convertible(error)) throw error;
+        failures.push(error.message);
+      }
+    }
+    if (bound) throw bound;
+  };
   try {
     let completed = null;
     try { completed = readCompletion(); }
@@ -209,11 +247,28 @@ function judgeCompletion({ db, accounting, provenance, history, state, budget, e
       }
       return true;
     };
-    const target = value => ({ ...value, checks: value.checks.map(check => ({ ...check, snapshot: resolve(check.snapshot) })), reviews: value.reviews.map(review => ({ ...review, snapshot: resolve(review.snapshot), ...(review.contextSnapshot ? { contextSnapshot: resolve(review.contextSnapshot) } : {}) })), ...(value.docsExemption ? { docsExemption: { ...value.docsExemption, snapshot: resolve(value.docsExemption.snapshot) } } : {}) });
+    // A snapshot is resolved when the judgment first reads it, once, so superseded evidence the judgment never consults is not charged.
+    const lazily = (object, keys) => {
+      for (const key of keys) {
+        const stored = object[key];
+        const entry = { stored, read: false, resolved: undefined };
+        unread.push(entry);
+        Object.defineProperty(object, key, { enumerable: true, configurable: true, get() {
+          if (!entry.read) {
+            entry.resolved = resolve(stored);
+            entry.read = true;
+          }
+          return entry.resolved;
+        } });
+      }
+      return object;
+    };
+    const target = value => ({ ...value, checks: value.checks.map(check => lazily({ ...check }, ['snapshot'])), reviews: value.reviews.map(review => lazily({ ...review }, review.contextSnapshot ? ['snapshot', 'contextSnapshot'] : ['snapshot'])), ...(value.docsExemption ? { docsExemption: lazily({ ...value.docsExemption }, ['snapshot']) } : {}) });
     const historicalState = { ...state, tasks: state.tasks.map(target), closing: { ...state.closing, ...(state.closing?.docs ? { docs: { ...target(state.closing.docs), baseline: resolve(state.closing.docs.baseline) } } : {}) } };
     // Without a readable completion, nothing tells which closing checks came after it, so only the record's own state is judged.
     const since = completed ? closingSince(state, completed, resolve) : { causes: [], covered: () => false };
     const discharge = require('./lifecycle').dischargeCauses(historicalState, snapshotValid, { closingCovered: since.covered });
+    verifyUnread();
     // A failed or pending later check is named once, by dischargeCauses, whose needs already ask whether its rerun wants a fresh review.
     const failing = new Set(historicalState.closing?.docs ? require('./lifecycle').latestChecks(historicalState.closing.docs).filter(check => check.pending || !check.passed).map(check => check.name) : []);
     causes.push(...since.causes.filter(entry => !failing.has(entry.subject)), ...discharge);
@@ -221,7 +276,21 @@ function judgeCompletion({ db, accounting, provenance, history, state, budget, e
 
     return outcomes.judgment(causes);
   } catch (error) {
-    if (!convertible(error)) throw error;
+    if (!convertible(error)) {
+      // A judgment that converts no error ends on its first one, and a missing or changed body is raised before a bound, so a caller that
+      // tolerates a record's evidence failure, as retirement's preflight does, still meets that failure rather than the bound.
+      if (resourceLimit(error)) {
+        try { verifyUnread(); }
+        catch (unreadable) {
+          if (!resourceLimit(unreadable)) throw unreadable;
+        }
+      }
+      throw error;
+    }
+    try { verifyUnread(); }
+    catch {
+      // The judgment already ends on its own error; a body past the verification bound adds nothing the cause list can name.
+    }
 
     return outcomes.judgment([...causes, ...[...new Set(failures)].map(message => outcomes.cause('evidence', null, `Referenced evidence could not be read: ${message}`)), outcomes.causeOf(error, 'evidence')]);
   }

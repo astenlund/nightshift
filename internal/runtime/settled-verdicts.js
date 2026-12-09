@@ -11,9 +11,10 @@ const { HistoryReader, latestRevision } = require('./history-store');
 // `rule` changes whenever a check whose result a verdict vouches for accepts or refuses differently: the record's identity and shape,
 // the agreement of its state with its latest history row, its discharge, and the retired-record checks the verdict stands in for.
 // `earlier` lists the identities earlier releases wrote, whose verdicts this runtime treats as stale and judges again; any other
-// identity is a later release's and is left unchanged. No earlier release wrote verdicts. Read at call time so fixtures can stand in
-// for a release that changes the identity.
-const IDENTITY = { rule: 'settled-record-verdict-1', earlier: [] };
+// identity is a later release's and is left unchanged. Read at call time so fixtures can stand in for a release that changes the
+// identity. Identity 2, from 3.3.52, judges discharge from the completion snapshots it reads and verifies the others, so a record whose
+// superseded snapshots passed the completion allowance, which identity 1 refused, can now discharge.
+const IDENTITY = { rule: 'settled-record-verdict-2', earlier: ['settled-record-verdict-1'] };
 const TABLE = 'settled_verdicts';
 const TABLE_SQL = 'CREATE TABLE settled_verdicts (run_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, state_bytes INTEGER NOT NULL, state_digest TEXT NOT NULL, latest_revision INTEGER NOT NULL, latest_bytes INTEGER NOT NULL, journal_revision INTEGER, acceptance TEXT, retirement TEXT, rule TEXT NOT NULL)';
 const PREFIX = 'verdict_guard_';

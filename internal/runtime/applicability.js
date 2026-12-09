@@ -176,7 +176,9 @@ function preservedSnapshots(review, owner, tasks, resolve, state = null) {
   const originalHash = identity(materialize(review));
   const related = owner.reviews.filter(candidate => candidate.relevance?.originalHash === originalHash && candidate.relevance.requestId === review.requestId);
   if (related.some(candidate => !validRelevanceTaskIds(candidate.relevance.taskIds))) return [];
-  const decisions = related.filter(candidate => ['complete', 'incomplete'].includes(candidate.status) && candidate.attributionVerified === true && candidate.independent === true && candidate.strength === 'strong').map(materialize);
+  // Decisions are grouped by their snapshots as stored, which name the same content exactly when they are equal, since a stored body is
+  // addressed by its content. The preserving decisions' snapshots are returned as stored, for the caller to resolve one at a time.
+  const decisions = related.filter(candidate => ['complete', 'incomplete'].includes(candidate.status) && candidate.attributionVerified === true && candidate.independent === true && candidate.strength === 'strong');
   return decisions.filter(candidate => tasks.length > 0 && tasks.every(task => {
     const matching = decisions.filter(other => isDeepStrictEqual(other.snapshot, candidate.snapshot) && isDeepStrictEqual(other.contextSnapshot, candidate.contextSnapshot)
       && other.relevance.taskIds.includes(task.id) && isDeepStrictEqual(other.commitments?.[task.id], commitment(task)));

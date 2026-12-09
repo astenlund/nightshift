@@ -1554,3 +1554,100 @@ test('every way forward, completed with the controller\'s fields, passes its ope
   assert.ok(ways.length > 5);
   f.waysValid();
 });
+
+test('a completed delivery whose superseded review snapshots together pass the artifact allowance is still judged discharged', t => {
+  // Arrange: enough files that each inventory snapshot is sizable, and repeated code reviews of a changing file, each with a snapshot of
+  // its own; only the latest assessments and checks decide discharge, while every superseded snapshot stays referenced.
+  const progress = require('../internal/runtime/progress');
+  const outcomes = require('../internal/runtime/delivery-outcome');
+  const f = fixture(t);
+  for (let i = 0; i < 200; i++) f.write(`pad/file-${i}.txt`, `padding ${i}\n`);
+  f.act({ action: 'start-task', taskId: 'code' });
+  for (let i = 0; i < 6; i++) {
+    f.write('src.js', `module.exports = ${10 + i};\n`);
+    f.check('code');
+    f.review('code', 'code');
+  }
+  // A rerun of the check on unchanged inputs stores the same snapshot as the invocation it supersedes.
+  f.check('code');
+  f.act({ action: 'advance', taskId: 'code' });
+  f.review('code', 'docs');
+  f.act({ action: 'advance', taskId: 'code' });
+  f.act({ action: 'advance', taskId: 'code', evidence: 'Documentation reconciled' });
+  close(f);
+  f.act({ action: 'complete' });
+  // The stored row keeps each snapshot as an artifact reference, which a read hydrates.
+  const state = JSON.parse(f.store.db.prepare('SELECT state FROM runs WHERE id=?').get(f.store.read().id).state);
+  const checks = state.tasks[0].checks;
+  assert.equal(checks.at(-1).snapshot.$artifact, checks.at(-2).snapshot.$artifact, 'Fixture precondition: the rerun shares its snapshot');
+  const sizes = new Map();
+  const collect = value => {
+    if (!value || typeof value !== 'object') return;
+    if (typeof value.$artifact === 'string') sizes.set(value.$artifact, Buffer.byteLength(f.store.db.prepare('SELECT body FROM artifacts WHERE id=?').get(value.$artifact).body));
+    for (const child of Object.values(value)) collect(child);
+  };
+  for (const task of state.tasks) collect(task.reviews);
+  const referenced = [...sizes.values()].reduce((total, bytes) => total + bytes, 0);
+  const largest = Math.max(...sizes.values());
+  const limit = referenced - largest;
+  assert.ok(sizes.size >= 6 && limit > 3 * largest, `Fixture precondition: ${sizes.size} distinct review snapshots of ${referenced} bytes, the largest ${largest}`);
+
+  const judge = (allowance = limit) => {
+    const original = progress.MAX_FRONTIER_BYTES;
+    try {
+      progress.MAX_FRONTIER_BYTES = allowance;
+      return outcomes.readOutcomes(f.store.db, f.root, { ids: [state.id] }).byId.get(state.id).judgment;
+    } finally {
+      progress.MAX_FRONTIER_BYTES = original;
+    }
+  };
+
+  // Act: judge the record under an allowance its referenced review snapshots together pass, then again once the first, superseded
+  // review's snapshot can no longer be read.
+  const judged = judge();
+  // A body two check invocations share, the latest one read and the earlier one verified, is named once; the body is then restored.
+  const sharedId = checks.at(-1).snapshot.$artifact;
+  const sharedBody = f.store.db.prepare('SELECT body FROM artifacts WHERE id=?').get(sharedId).body;
+  f.store.db.prepare('DELETE FROM artifacts WHERE id=?').run(sharedId);
+  const shared = judge();
+  f.store.db.prepare('INSERT INTO artifacts (id, body) VALUES (?, ?)').run(sharedId, sharedBody);
+  const superseded = state.tasks[0].reviews[0].snapshot.$artifact;
+  f.store.db.prepare('DELETE FROM artifacts WHERE id=?').run(superseded);
+  const damaged = judge();
+  // An allowance the record's accounting fits but the first snapshot the judgment reads passes ends the judgment on the bound there.
+  const bounded = judge(largest - 1);
+  // Retirement's preflight converts no error and tolerates a record's evidence failure, so the missing body must come before the bound.
+  const { creationAssessment } = require('../internal/runtime/creation-consistency');
+  const preflight = () => {
+    const original = progress.MAX_FRONTIER_BYTES;
+    try {
+      progress.MAX_FRONTIER_BYTES = largest - 1;
+      return f.store.transaction(() => creationAssessment(f.store, { resourceOnly: true }));
+    } finally {
+      progress.MAX_FRONTIER_BYTES = original;
+    }
+  };
+  // A superseded body past the verification's own bound, met before the missing one, does not hide it.
+  const hydration = require('../internal/runtime/artifact-hydration');
+  const { requireCondition } = require('../internal/runtime/errors');
+  const verify = hydration.verifyArtifacts;
+  const oversized = checks[0].snapshot.$artifact;
+  t.mock.method(hydration, 'verifyArtifacts', (db, value, pass, ...rest) => {
+    requireCondition(value?.$artifact !== oversized, 'migration-evidence-bound', 'Referenced evidence exceeds the per-body read bound');
+    return verify(db, value, pass, ...rest);
+  });
+  const passedOver = judge();
+  hydration.verifyArtifacts.mock.restore();
+
+  // Assert: superseded evidence is not charged, but it is still verified, also when the bound ends the judgment.
+  const unreadable = entry => entry.kind === 'evidence' && /Referenced evidence could not be read: Referenced immutable evidence is missing/.test(entry.message);
+  assert.deepEqual([judged.outcome, judged.causes], ['discharged', []], JSON.stringify(judged));
+  assert.notEqual(damaged.outcome, 'discharged', JSON.stringify(damaged));
+  assert.ok(damaged.causes.some(unreadable), JSON.stringify(damaged.causes));
+  assert.ok(bounded.causes.some(entry => entry.code === 'progress-history-limit'), JSON.stringify(bounded.causes));
+  assert.ok(bounded.causes.some(unreadable), JSON.stringify(bounded.causes));
+  assert.doesNotThrow(preflight, 'The preflight meets the missing body, a record-local evidence failure, before the bound');
+  assert.ok(passedOver.causes.some(unreadable), JSON.stringify(passedOver.causes));
+  assert.ok(passedOver.causes.some(entry => entry.code === 'migration-evidence-bound'), JSON.stringify(passedOver.causes));
+  assert.deepEqual(shared.causes.filter(entry => /could not be read/.test(entry.message)).map(entry => entry.message), ['Referenced evidence could not be read: Accounting artifact is missing or changed'], JSON.stringify(shared.causes));
+});

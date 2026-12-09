@@ -271,6 +271,60 @@ test('a closing check recorded after completion needs a fresh docs review that s
   assert.equal(closingDischargedSince(record([...completed.closing.docs.checks, check('after', [file(null, 'NOTES.md')])], [first]), completed, resolve), true);
 });
 
+test('a closing check after completion hydrates only the applicability decisions that can cover it', () => {
+  // Arrange: the latest closing review covers task code; its applicability decisions on that task are recorded as a dispatch records
+  // them, with each snapshot stored as a content-addressed artifact reference. Three preserve its coverage on later snapshots, one of
+  // them overruled by a later decision on the same stored snapshot that requires reassessment, and three more require reassessment.
+  const { commitment, identity } = require('../internal/runtime/applicability');
+  const task = { id: 'code', agreement: { source: 'User', outcome: 'Agreed outcome' } };
+  const file = (sha256, filePath = 'README.md') => ({ path: filePath, sha256 });
+  const bodies = new Map();
+  const stored = files => {
+    const id = createHash('sha256').update(JSON.stringify(files)).digest('hex');
+    bodies.set(id, { files });
+    return { $artifact: id };
+  };
+  const record = (checks = [], reviews = []) => ({ tasks: [task], workers: [], closing: { docs: { occurrence: 'occurrence', checks, reviews, findings: [] } } });
+  const check = (attemptId, files) => ({ attemptId, name: attemptId, passed: true, snapshot: stored(files) });
+  const review = (requestId, revision, files, overrides = {}) => ({ requestId, revision, kind: 'docs', status: 'complete', strength: 'strong', independent: true, broad: true, coverageEvidence: 'Assessed the tracking edits', attributionVerified: true, dimensions: [...DIMENSIONS.docs], snapshot: stored(files), ...overrides });
+  const first = review('first', 5, [file('a')]);
+  const latest = review('latest', 9, [file('b')], { coveredTaskIds: ['code'] });
+  const originalHash = identity({ ...latest, snapshot: bodies.get(latest.snapshot.$artifact) });
+  const decision = (requestId, revision, sha256, outcome, context = 'context') => review(requestId, revision, [file(sha256)], { contextSnapshot: stored([file(context, 'CONTEXT.md')]), relevance: { requestId: 'latest', originalHash, taskIds: ['code'], originalInputsAvailable: true }, commitments: { code: commitment(task) }, applicability: [{ id: 'code', outcome, evidence: 'Compared the changed paths' }] });
+  const decisions = [
+    ...['c', 'd', 'e', 'f'].map((sha256, index) => decision(`preserving-${index}`, 10 + index, sha256, 'preserve')),
+    decision('overruling', 14, 'd', 'reassess'),
+    // A later decision on the same snapshot but another context forms a group of its own, so it overrules nothing.
+    decision('other-context', 15, 'f', 'reassess', 'other context'),
+    ...['x', 'y', 'z'].map((sha256, index) => decision(`reassessing-${index}`, 16 + index, sha256, 'reassess')),
+  ];
+  const completed = record([check('before', [file('a')])], [first]);
+  const judge = later => {
+    const hydrated = [];
+    const resolve = value => {
+      const body = value?.$artifact ? bodies.get(value.$artifact) : value;
+      // Every snapshot but the checked one's is a candidate or the record's own review; the first two versions are those reviews'.
+      if (value !== later.snapshot) hydrated.push(body?.files?.[0]?.sha256);
+      return body;
+    };
+    const discharged = closingDischargedSince(record([...completed.closing.docs.checks, later], [first, latest, ...decisions]), completed, resolve);
+    return { discharged, hydrated: hydrated.filter(version => !['a', 'b'].includes(version)) };
+  };
+
+  // Act: a check the latest review saw directly, one only the first preserving decision covers, and one whose snapshot a later
+  // decision overruled.
+  const direct = judge(check('after', [file('b')]));
+  const preserved = judge(check('after', [file('c')]));
+  const overruled = judge(check('after', [file('d')]));
+  const otherContext = judge(check('after', [file('f')]));
+
+  // Assert: hydration stops at the first candidate that saw the check, and decisions group by their stored snapshot and context.
+  assert.deepEqual(direct, { discharged: true, hydrated: [] }, 'A direct match hydrates no decision snapshot');
+  assert.deepEqual(preserved, { discharged: true, hydrated: ['c'] }, 'Only the covering decision\'s snapshot is hydrated');
+  assert.deepEqual(overruled, { discharged: false, hydrated: ['c', 'e', 'f'] }, 'A snapshot a later decision overruled covers nothing');
+  assert.deepEqual(otherContext, { discharged: true, hydrated: ['c', 'e', 'f'] }, 'A later decision in another context overrules nothing');
+});
+
 test('a closing check restoring content a superseded assessment saw holds replacement back, unlike one the latest assessment saw', async t => {
   const git = (root, ...args) => {
     const result = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
