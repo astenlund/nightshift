@@ -646,6 +646,14 @@ Make both tests pass whatever the suite's concurrency, or state the concurrency 
 
 **Requires:** none.
 
+### [Creation hydrates every completion snapshot to judge a completed run's discharge](bugs/creation-hydrates-completion-snapshots.md)
+
+Split out of [Cut store v4 and reduce the release system](features/store-v4-cut.md) on 2026-12-10, at the user's decision, to fix ahead of the cut. This repository's delivery `43a40cf9`, complete at revision 5,279 for release 3.3.51, reads `unavailable` with "Accounting recovery exceeded its byte bound" (`progress-history-limit`), so it blocks every new handover here, and the administrative close refuses it with `close-judgment-unavailable`. A read-only probe on 2026-12-10 placed the charge: its accounting recovery fits, at 7.4 of 16 MiB, but `judgeCompletion` in `internal/runtime/creation-consistency.js` resolves the snapshot of every review and check on every task, superseded ones included, and the code task's 87 reviews carry about 70 distinct inventory snapshots of 118 KB each, which pass the 8 MiB artifact allowance each record has. The breakout record holds the earlier diagnosis.
+
+Resolve only the snapshots the discharge judgment consults, when it consults them, so the charge stops growing with superseded evidence. Runtime changes ship with a version increase. Tracking does not authorize implementation.
+
+**Requires:** none.
+
 ## History
 
 Fixed bugs are archived in [`BUGS_HISTORY.md`](BUGS_HISTORY.md), loaded on demand so the active list above stays scannable. When a bug is fixed or retired, append its entry there rather than to this file, AND walk every other `**Requires:**` line in `FEATURES.md` / `BUGS.md`: remove a fixed bug's now-satisfied reference (if it was the only one, set the line to `**Requires:** none.`) and re-decide each reference to a retired one as `## Requires lines` describes. The active `Requires:` lines describe what is *currently* blocking, so `/nightshift:ready` never has to consult the history file; the dependency graph settles as bugs are fixed.
