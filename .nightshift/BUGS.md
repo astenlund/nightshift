@@ -638,6 +638,14 @@ Bring each case to the outcome the breakout states for it, and leave the settled
 
 **Requires:** none.
 
+### Two release tests fail under the full suite's default concurrency
+
+Recorded at the follow-up triage of this repository's delivery `43a40cf9` on 2026-12-09, at the user's decision. The delivery recorded the full deterministic suite, `node --test tests/*.test.js`, as a check in development mode on a 24-CPU Windows machine under Node 22.23.2. At the default concurrency, 1,930 of 1,932 tests passed. `tests/release-migration.test.js` "an older binding keeps its own release while a nonselected delivery is retired" failed an assertion at line 157 after 76 seconds, and `tests/release-recovery.test.js` "development verification is explicit and genuine bound helpers still inherit context" failed with `spawnSync ... ETIMEDOUT` after 108 seconds. Both passed in one targeted run of the two tests together, outside the full suite, and the whole suite passed with `--test-concurrency=12`. Whether they fail on CI's Windows runner was not checked, and the cause is not established; load on the spawned helpers is the hypothesis.
+
+Make both tests pass whatever the suite's concurrency, or state the concurrency the suite needs where its command is documented. Tracking does not authorize implementation.
+
+**Requires:** none.
+
 ## History
 
 Fixed bugs are archived in [`BUGS_HISTORY.md`](BUGS_HISTORY.md), loaded on demand so the active list above stays scannable. When a bug is fixed or retired, append its entry there rather than to this file, AND walk every other `**Requires:**` line in `FEATURES.md` / `BUGS.md`: remove a fixed bug's now-satisfied reference (if it was the only one, set the line to `**Requires:** none.`) and re-decide each reference to a retired one as `## Requires lines` describes. The active `Requires:` lines describe what is *currently* blocking, so `/nightshift:ready` never has to consult the history file; the dependency graph settles as bugs are fixed.
