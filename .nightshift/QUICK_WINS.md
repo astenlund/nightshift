@@ -799,6 +799,12 @@ Deferred in this repository's delivery `43a40cf9` for release 3.3.51 on 2026-12-
 
 Have the brief name the hold's condition as its route, have both skills present a saved report only when status shows it current and the reference's `report-stale` recovery name the successor's route beside the owner's, and describe the stale message's reads as they are. Instruction changes count as code for review. Tracking does not authorize implementation.
 
+### Document wait results, split the conditions reference and scope the 3.3.51 pin rationale
+
+Deferred in this repository's delivery `43a40cf9` for release 3.3.51 on 2026-12-09, under the user's choice that day to defer instruction texts so the release's code assessment stays current, from the second documentation assessment of task `status-conditions` (receipt `8714e8d4-061b-406d-a8ef-7066c3a15083`). A skeptic confirmed each finding and judged it minor. First, the runtime reference does not say what `wait` establishes when it returns `runnerAlive: null`, as for a helper-owned reservation with no inspection time left, or `runnerAlive: true` after an inspection that could not establish the helper's identity, and it names `unverified`, a worker status, beside the wait reason `runner-missing` (`wait-reference-omits-unknown-results`). Second, the reference's paragraph on conditions under Start and observe joins the public shape, ordering, receipt selection, probe handling, worker recovery, handover, hook and refusal rules, so neither a controller nor a link can reach one contract directly (`conditions-reference-buries-output-contract`). Third, the 3.3.51 verdict-pin statement says the release changes only refusal messages, conditions and when status offers an applicability call, although the same release also changes when `wait` returns `runner-missing`; the identity decision stands, and only its rationale should be scoped to the checks that decide a settled record (`verdict-pin-rationale-overstates-release-scope`).
+
+Document both `wait` readings, give the conditions contracts their own sections, and restate the pin's rationale with `node tools/verdict-rule-pin.js --write --statement`. Instruction changes count as code for review. Tracking does not authorize implementation.
+
 ## History
 
 Implemented quick wins are archived in [`QUICK_WINS_HISTORY.md`](QUICK_WINS_HISTORY.md), consulted only on demand so the active backlog above stays scannable. When a quick win lands or is retired, append its entry there rather than to this file.
