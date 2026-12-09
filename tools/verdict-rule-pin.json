@@ -1,5 +1,5 @@
 {
-  "rule": "settled-record-verdict-1",
-  "digest": "5017b15c67740295d6000d5d8925728775693e94c0ac416a9ff2177e3ec6709b",
-  "statement": "the checks that decide a settled record's verdict accept and refuse the same records, since this release changes only refusal messages, the conditions refusals and status carry, and when status offers an applicability call"
+  "rule": "settled-record-verdict-2",
+  "digest": "64950c2ff58f25454e7924d3fabf17309e74591f1a57cc66773666b62c0c9d6b",
+  "statement": null
 }
