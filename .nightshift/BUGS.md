@@ -678,6 +678,14 @@ Establish what Vibe 3.2.1 exports for `installed_agents` and `tools` in the laun
 
 **Requires:** none.
 
+### Status shows a check as running after its runner has died
+
+Recorded at the user's inbox triage on 2026-12-10 from item 2 of the maintainer inbox report `2026-12-08-dispatch-envelope-timeout-and-interrupted-check.md`. In DLSS5-Bot run `367c9296` on 3.3.50, the user rejected the controller's PowerShell tool call while it ran a runtime `check`. The tool call ended and the project's suite died partway, leaving a `.partial` output and the project's console restore record, but the check worker stayed `running` in the run record. Status kept listing it as active, and while the controller waited for the user's answer to a question, the Stop hook fired its continuation reminder at every turn end because of that worker, until the controller recorded a `hold`. Only a later `wait` on the worker returned `runnerAlive: false` with reason `runner-missing`, after which the controller restored the project's state and recorded `worker-finished` with status `stopped`. Before it looked, the controller had told the user that the check had not run. In the current source only `internal/runtime/wait.js` inspects whether a worker's runner lives, so status and the hook cannot tell a dead runner from a live one. [Wait reports a missing runner for a check that is finishing](#wait-reports-a-missing-runner-for-a-check-that-is-finishing) is the opposite case, and any fix must not report that window as a dead runner.
+
+Have status, or the hook before it reminds, notice a worker whose runner is gone and name the reconciliation as its way forward, rather than presenting the worker as running. Treat this as low priority. Runtime changes ship with a version increase. Tracking does not authorize implementation.
+
+**Requires:** none.
+
 ## History
 
 Fixed bugs are archived in [`BUGS_HISTORY.md`](BUGS_HISTORY.md), loaded on demand so the active list above stays scannable. When a bug is fixed or retired, append its entry there rather than to this file, AND walk every other `**Requires:**` line in `FEATURES.md` / `BUGS.md`: remove a fixed bug's now-satisfied reference (if it was the only one, set the line to `**Requires:** none.`) and re-decide each reference to a retired one as `## Requires lines` describes. The active `Requires:` lines describe what is *currently* blocking, so `/nightshift:ready` never has to consult the history file; the dependency graph settles as bugs are fixed.
