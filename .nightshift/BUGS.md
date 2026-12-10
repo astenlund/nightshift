@@ -646,6 +646,14 @@ Make both tests pass whatever the suite's concurrency, or state the concurrency 
 
 **Requires:** none.
 
+### A superseded snapshot over 64 MiB makes a completed delivery unavailable
+
+Recorded on 2026-12-10, at the user's decision, from the third review round of candidate release 3.3.52. Since that release, judging a completed delivery's discharge verifies every check, review and docs-exemption snapshot it does not read through `verifyArtifacts` in `internal/runtime/artifact-hydration.js`, which refuses any body over its 64 MiB per-body bound with `migration-evidence-bound`. The snapshot writer has no such cap, so a project that recorded an inventory review of roughly 600,000 files and later completed with a smaller one keeps a valid superseded snapshot over that bound. The reviewer's in-memory judgment of a 72,400,142-byte superseded inventory read `unavailable` with `migration-evidence-bound`, although the snapshots the discharge judgment read charged 181 bytes, so the delivery blocks every new handover. 3.3.51 refused the same delivery too, since it hydrated that body against the 8 MiB completion-evidence allowance.
+
+Decide how an unread body too large to verify is treated, for example verifying it by its stored size and identity only, and judge the delivery's discharge without hydrating it. Runtime changes ship with a version increase. Tracking does not authorize implementation.
+
+**Requires:** none.
+
 ## History
 
 Fixed bugs are archived in [`BUGS_HISTORY.md`](BUGS_HISTORY.md), loaded on demand so the active list above stays scannable. When a bug is fixed or retired, append its entry there rather than to this file, AND walk every other `**Requires:**` line in `FEATURES.md` / `BUGS.md`: remove a fixed bug's now-satisfied reference (if it was the only one, set the line to `**Requires:** none.`) and re-decide each reference to a retired one as `## Requires lines` describes. The active `Requires:` lines describe what is *currently* blocking, so `/nightshift:ready` never has to consult the history file; the dependency graph settles as bugs are fixed.
