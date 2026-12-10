@@ -654,6 +654,14 @@ Decide how an unread body too large to verify is treated, for example verifying 
 
 **Requires:** none.
 
+### A closing-outcome test fails when no fixture orders its random record ids
+
+Recorded on 2026-12-10, at the user's decision, after CI run 48430620483 for the 3.3.51 push failed on one test of 1,932. The test "under a later release's verdict protection, close commits only what a full creation pass then counts", in `tests/runtime-closing-outcome-repairs.test.js`, needs a project whose first of three completed deliveries has the lowest record id. Record ids are random UUIDs, so it builds up to 16 projects and fails with "No fixture ordered its records as the case needs" when none qualifies, which happens in about (2/3)^16, 0.15%, of runs; in that run it failed after 101 seconds without testing anything.
+
+Make the fixture deterministic, for example by assigning the discharged, candidate and selected roles from the sorted ids rather than retrying, or by giving the records ids that sort as the case needs. Tracking does not authorize implementation.
+
+**Requires:** none.
+
 ## History
 
 Fixed bugs are archived in [`BUGS_HISTORY.md`](BUGS_HISTORY.md), loaded on demand so the active list above stays scannable. When a bug is fixed or retired, append its entry there rather than to this file, AND walk every other `**Requires:**` line in `FEATURES.md` / `BUGS.md`: remove a fixed bug's now-satisfied reference (if it was the only one, set the line to `**Requires:** none.`) and re-decide each reference to a retired one as `## Requires lines` describes. The active `Requires:` lines describe what is *currently* blocking, so `/nightshift:ready` never has to consult the history file; the dependency graph settles as bugs are fixed.
