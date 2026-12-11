@@ -1,22 +1,27 @@
 'use strict';
 
-// Vibe 3.1.5's effective configuration as export.json records it, classified key by key from the 3.1.5 configuration schema
+// Vibe 3.2.1's effective configuration as export.json records it, classified key by key from the 3.2.1 configuration schema
 // (`vibe config schema`). COMPARED_DEFAULTS holds each compared key's built-in default as recorded (the launcher's own values replace
 // some of them, in vibe.js); ALLOWLISTED_KEYS are keys that cannot change the reviewer's instructions, tools, agents, prompts, model or
 // endpoint, whatever their value: terminal-interface, operational, output-limit and logging keys, and catalog and provider entries
 // other than the active model's. Keys that bear on approvals, plugins, subagents, worktrees or file access outside the working
-// directory are compared. models and providers are compared per entry. disabled_tools records the two tools Vibe's headless client
-// disables on every run, and tools the write and edit permissions of the default approval policy.
+// directory are compared, and so are the client certificate settings, which bear on the endpoint. models and providers are compared
+// per entry. disabled_tools records the two tools Vibe's headless client disables on every run, and tools the write and edit
+// permissions of the default approval policy. installed_agents, which 3.2.1 retires and no longer exports, is not a key here.
 
 const COMPARED_DEFAULTS = Object.freeze({
   "active_model": "",
   "agent_paths": [],
   "allowed_models": [],
+  "approval_timeout_seconds": null,
   "auto_worktree": false,
   "bypass_tool_permissions": false,
   "catalog_default_model": "",
   "catalog_model_aliases": {},
   "catalog_recommended_model": "",
+  "client_cert": null,
+  "client_key": null,
+  "client_key_passphrase": null,
   "compaction_model": null,
   "compaction_prompt_id": "compact",
   "connectors": [],
@@ -46,6 +51,7 @@ const COMPARED_DEFAULTS = Object.freeze({
   "enabled_tools": [],
   "experimental_enable_document_library_connector": false,
   "experimental_enable_mistral_mcp_connector": false,
+  "experimental_enable_pr_auto_fix": false,
   "experimental_enable_registry_skills": false,
   "experimental_enable_remote_plugins": false,
   "experimental_local_runtime_session_api": true,
@@ -59,7 +65,6 @@ const COMPARED_DEFAULTS = Object.freeze({
   "include_model_info": true,
   "include_project_context": true,
   "include_prompt_detail": true,
-  "installed_agents": [],
   "managed_shell_tools_enabled": false,
   "max_concurrent_subagents": 32,
   "max_subagents": 32,
@@ -71,6 +76,7 @@ const COMPARED_DEFAULTS = Object.freeze({
   },
   "skill_paths": [],
   "smart_approve_available": false,
+  "smart_approve_in_app_server": false,
   "strict_config": false,
   "system_prompt_behavior": "",
   "system_prompt_id": "cli",
@@ -85,7 +91,8 @@ const COMPARED_DEFAULTS = Object.freeze({
   },
   "utility_models": {
     "title": "",
-    "smart_approve": ""
+    "smart_approve": "",
+    "prompt_suggestion": ""
   },
   "vibe_base_url": "https://chat.mistral.ai",
   "vibe_code_sessions_base_url": "https://chat.mistral.ai",
@@ -93,7 +100,7 @@ const COMPARED_DEFAULTS = Object.freeze({
   "worktree_copy_on_write": true
 });
 
-const ALLOWLISTED_KEYS = Object.freeze(["active_transcribe_model","active_tts_model","agent_max_output_tokens","api_connect_timeout","api_pool_timeout","api_retry_max_elapsed_time","api_stream_idle_timeout","api_timeout","api_write_timeout","applied_migrations","ask_confirmation_on_exit","auto_compact_threshold","autocopy_to_clipboard","collapse_turn_details","compaction_max_output_tokens","compaction_reasoning_limit_tokens","context_warnings","cursor_blink","disable_selection_animation","disable_welcome_banner_animation","displayed_workdir","enable_auto_update","enable_file_autocomplete","enable_mouse_capture","enable_notifications","enable_otel","enable_sticky_prompt","enable_update_checks","experimental_enable_storage_usage","experimental_enable_tab_status","file_watcher_for_autocomplete","keep_awake","log_level","max_goal_token_budget","narrator_enabled","otel_endpoint","otel_redaction","output_limit_retries","raise_on_compaction_failure","session_logging","show_dangerous_directory_warning","show_greeting","show_subagent_status_list","show_thinking_nodes","theme","transcribe_models","transcribe_providers","tts_models","tts_providers","vim_keybindings","voice_mode_enabled","worktree_limit"]);
+const ALLOWLISTED_KEYS = Object.freeze(["active_transcribe_model","active_tts_model","agent_max_output_tokens","api_connect_timeout","api_pool_timeout","api_retry_max_elapsed_time","api_stream_idle_timeout","api_timeout","api_write_timeout","applied_migrations","ask_confirmation_on_exit","auto_compact_threshold","autocopy_to_clipboard","collapse_turn_details","compaction_max_output_tokens","compaction_reasoning_limit_tokens","context_warnings","cursor_blink","disable_selection_animation","disable_welcome_banner_animation","displayed_workdir","enable_auto_update","enable_file_autocomplete","enable_mouse_capture","enable_notifications","enable_otel","enable_sticky_prompt","enable_update_checks","enable_user_hints","experimental_enable_bash_descriptions","experimental_enable_storage_usage","experimental_enable_tab_status","file_watcher_for_autocomplete","keep_awake","log_level","max_goal_token_budget","narrator_enabled","otel_endpoint","otel_redaction","output_limit_retries","raise_on_compaction_failure","session_logging","show_dangerous_directory_warning","show_greeting","show_subagent_status_list","show_thinking_nodes","theme","transcribe_models","transcribe_providers","tts_models","tts_providers","vim_keybindings","voice_mode_enabled","worktree_limit"]);
 
 // These schema objects have named members. The remaining compared objects are open-ended value maps.
 const FIXED_SHAPE_KEYS = Object.freeze(['utility_models', 'project_context', 'experiments']);
@@ -122,7 +129,8 @@ const PROVIDER_DEFAULTS = Object.freeze({ mistral: Object.freeze({
   "tool_result_images": null,
   "project_id": "",
   "region": "",
-  "extra_headers": {}
+  "extra_headers": {},
+  "credential_command": []
 }) });
 
 module.exports = { ALLOWLISTED_KEYS, COMPARED_DEFAULTS, FIXED_SHAPE_KEYS, MODEL_ENTRY_ALLOWLISTED, MODEL_ENTRY_COMPARED, PER_ENTRY_KEYS, PROVIDER_DEFAULTS };

@@ -13,20 +13,21 @@ const { createVibeHomeDirectory, isVibeHomeDirectory } = require('./copies');
 const { compareVersions, parseModel } = require('./models');
 const { ALLOWLISTED_KEYS, COMPARED_DEFAULTS, FIXED_SHAPE_KEYS, MODEL_ENTRY_ALLOWLISTED, MODEL_ENTRY_COMPARED, PER_ENTRY_KEYS, PROVIDER_DEFAULTS } = require('./vibe-config');
 
-// The only version verified against the 3.1.5 configuration contract in vibe-config.js.
-const VERSION_FLOOR = Object.freeze([3, 1, 5]);
+// The only version verified against the 3.2.1 configuration contract in vibe-config.js. A later version is admitted to the
+// pre-launch check, whose refusal names the version gap.
+const VERSION_FLOOR = Object.freeze([3, 2, 1]);
 const AGENT = 'nightshift-reviewer';
 // Headless Vibe refuses every tool call outside this list, whatever tools it advertises. bash is open for search: Vibe's command
 // checker clears only read-only commands inside the working directory, and headless Vibe denies every command that asks for approval.
 const TOOLS = Object.freeze(['read_file', 'bash']);
-// This sorted list matches Vibe 3.1.5's POSIX read-only defaults. It replaces the full default allowlist because that list
+// This sorted list matches Vibe 3.2.1's POSIX read-only defaults, which added jq. It replaces the full default allowlist because that list
 // includes Git readers and Vibe's checker misses outside paths in some Git comparisons. Vibe's bash_read_only_defaults_v1
 // migration merges its read-only defaults for the shell it detects into the list once, which preserves this list where Vibe finds
 // a bash, Git Bash or another bash.exe on PATH other than the WSL launcher; where it finds none and falls back to cmd.exe, the merge
 // adds Windows commands and the configuration comparison refuses the candidate.
 const READ_ONLY_COMMANDS = Object.freeze([
   'basename', 'cat', 'comm', 'cut', 'date', 'diff', 'dirname', 'du', 'file', 'find', 'fmt', 'fold', 'grep', 'head', 'join',
-  'less', 'ls', 'md5sum', 'more', 'nl', 'od', 'paste', 'pwd', 'readlink', 'sha1sum', 'sha256sum', 'shasum', 'sort', 'stat',
+  'jq', 'less', 'ls', 'md5sum', 'more', 'nl', 'od', 'paste', 'pwd', 'readlink', 'sha1sum', 'sha256sum', 'shasum', 'sort', 'stat',
   'sum', 'tac', 'tail', 'tr', 'uname', 'uniq', 'wc', 'which',
 ]);
 // The tools table the launcher writes. Clearing the bash tool's sensitive-file patterns lets a recursive grep run without approval;
@@ -91,6 +92,13 @@ function versionSupported(version) {
   return typeof version === 'string' && /^[0-9]{1,4}[.][0-9]{1,4}[.][0-9]{1,4}$/.test(version) && compareVersions(version.split('.').map(Number), VERSION_FLOOR) >= 0;
 }
 
+// A sentence naming the gap when a supported version is newer than the verified one, for a configuration refusal to carry, or ''.
+function versionGap(version) {
+  if (!versionSupported(version) || compareVersions(version.split('.').map(Number), VERSION_FLOOR) === 0) return '';
+
+  return `; Vibe ${version} is newer than ${VERSION_FLOOR.join('.')}, the version this configuration contract was verified against`;
+}
+
 function tomlString(value) {
   return JSON.stringify(value);
 }
@@ -99,7 +107,7 @@ function tomlList(values) {
   return `[${values.map(tomlString).join(', ')}]`;
 }
 
-// The isolation settings, which Vibe 3.1.5 accepts only from its configuration file, not from an agent file. The launcher writes
+// The isolation settings, which Vibe has accepted only from its configuration file, not from an agent file, since 3.1.5. The launcher writes
 // them, with the tools table, to the attempt home's config.toml, the user layer, which nothing else reaches: the environment is
 // allowlisted and the untrusted copy's project layer is ignored. strict_config makes Vibe refuse, before any model call, a setting
 // it does not know.
@@ -359,7 +367,7 @@ function journalModel(states) {
 
 // The keys whose effective value differs from what the launcher expects, and the keys a later Vibe version added that have no known
 // default to compare with. The active model's entry and its provider's entry are compared; other catalog and provider entries are not.
-// The pre-launch check and the check after each attempt both apply this 3.1.5 contract.
+// The pre-launch check and the check after each attempt both apply this 3.2.1 contract.
 function configurationDifferences(config, model, level) {
   if (config === null || typeof config !== 'object' || Array.isArray(config)) return { differing: ['config'], uncompared: [] };
   const entry = MODELS[model];
@@ -409,5 +417,5 @@ function expectedConfiguration(model) {
 module.exports = {
   AGENT, ALIAS, HOME_SETTINGS, MODELS, OUTPUT_LIMIT, PLUGIN_STORE, SESSION_STORE, TOOL_SETTINGS, TOOLS, VERSION_FLOOR,
   agentFile, configurationDifferences, homeConfig, createIsolation, effortLevel, eligibleCandidates, environment, executable, expectedConfiguration,
-  finalAssistantText, journalCalls, journalFiles, journalModel, newestGlm, readJsonIfPresent, readVersion, recordedHome, reportFromEntries, reportText, resolveAlias, versionSupported,
+  finalAssistantText, journalCalls, journalFiles, journalModel, newestGlm, readJsonIfPresent, readVersion, recordedHome, reportFromEntries, reportText, resolveAlias, versionGap, versionSupported,
 };

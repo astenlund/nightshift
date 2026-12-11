@@ -21,20 +21,22 @@ const TIMEOUT_MS = 60000;
 // How long the check's descendants may outlive Vibe before they are named and ended.
 const LINGERING_GRACE_MS = 5000;
 
-function refusal(reason, differing = []) {
-  return { code: CODE, reason: `The Vibe pre-launch check refused the candidate: ${reason}`, ...(differing.length ? { differing } : {}) };
+// Every refusal names the version gap when eligibility read a version newer than the verified one.
+function refusal(version, reason, differing = []) {
+  return { code: CODE, reason: `The Vibe pre-launch check refused the candidate: ${reason}${vibe.versionGap(version)}`, ...(differing.length ? { differing } : {}) };
 }
 
 // Passes only on positive evidence: the exit and export.json of Vibe's refused-credential stop before any model call, zero usage, the
 // version eligibility read and a configuration without a differing key. Every other outcome is a refusal.
 function judge(summary, exitCode, version, model, level) {
-  if (summary === null || typeof summary !== 'object' || Array.isArray(summary)) return refusal('Vibe wrote no readable export.json');
-  if (exitCode !== 1) return refusal(`Vibe exited with code ${exitCode ?? 'none'}, not the refused-credential exit 1`);
-  if (summary.outcome !== 'config_error' || summary.error?.code !== 'invalid_api_key') return refusal(`Vibe stopped with outcome ${summary.outcome ?? 'none'} and error code ${summary.error?.code ?? 'none'}, not the refused-credential stop`);
-  if (summary.usage?.total_tokens !== 0) return refusal(`Vibe recorded usage ${JSON.stringify(summary.usage ?? null)}, not zero`);
-  if (summary.vibe_version !== version) return refusal(`Vibe recorded version ${summary.vibe_version ?? 'none'}; eligibility read ${version}`);
+  const refuse = (reason, differing) => refusal(version, reason, differing);
+  if (summary === null || typeof summary !== 'object' || Array.isArray(summary)) return refuse('Vibe wrote no readable export.json');
+  if (exitCode !== 1) return refuse(`Vibe exited with code ${exitCode ?? 'none'}, not the refused-credential exit 1`);
+  if (summary.outcome !== 'config_error' || summary.error?.code !== 'invalid_api_key') return refuse(`Vibe stopped with outcome ${summary.outcome ?? 'none'} and error code ${summary.error?.code ?? 'none'}, not the refused-credential stop`);
+  if (summary.usage?.total_tokens !== 0) return refuse(`Vibe recorded usage ${JSON.stringify(summary.usage ?? null)}, not zero`);
+  if (summary.vibe_version !== version) return refuse(`Vibe recorded version ${summary.vibe_version ?? 'none'}; eligibility read ${version}`);
   const { differing, uncompared } = vibe.configurationDifferences(summary.config ?? null, model, level);
-  if (differing.length > 0) return refusal(`Vibe's effective configuration differs from the launcher's at ${differing.join(', ')}`, differing);
+  if (differing.length > 0) return refuse(`Vibe's effective configuration differs from the launcher's at ${differing.join(', ')}`, differing);
 
   return { version, uncompared };
 }
@@ -99,7 +101,7 @@ function recordedCheck(store, request, helperProcess, dependencies = {}) {
       update({ status: 'unverified', terminationEvidence: termination, evidence: failure?.message ?? 'The check did not establish that its process tree ended' });
       throw new RunError('termination-unverified', `The Vibe pre-launch check of ${candidate.model} could not establish that its process tree ended; its isolation stays at ${isolationPath}, and no other candidate was started`);
     }
-    const outcome = failure ? refusal(`the check failed: ${failure.message}`) : judge(vibe.readJsonIfPresent(path.join(output, 'export.json')), result.code, version, candidate.model, level);
+    const outcome = failure ? refusal(version, `the check failed: ${failure.message}`) : judge(vibe.readJsonIfPresent(path.join(output, 'export.json')), result.code, version, candidate.model, level);
     update({ status: 'complete', phase: 'terminated', terminationEvidence: termination, evidence: outcome.code ? outcome.reason : `Passed on Vibe ${version}` });
     try {
       fs.rmSync(isolation.directory, { recursive: true, force: true });

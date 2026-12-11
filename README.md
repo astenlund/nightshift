@@ -39,7 +39,7 @@ Two reviewer roles are kept apart on purpose: the reviewer that raised a serious
 
 **Requirements.** Windows, Node.js 22.23 or later, Git, PowerShell 7, and a native install of Claude Code or Codex CLI. The verified baselines are Claude Code 2.1.268 and Codex CLI 0.154.0. Other operating systems are not yet verified.
 
-GLM review optionally uses native Mistral Vibe 3.1.5 or later, with a working keyring credential or MISTRAL_API_KEY. Vibe is the preferred lead host when eligible; unavailable or ineligible Vibe falls back to the permitted Codex and Claude candidates with the reason recorded. Claude Code or Codex remains the controller host. See [runtime host and eligibility rules](internal/runtime/REFERENCE.md#independent-assessment) for details. On Windows, the eligibility check was run against installed Vibe 3.1.5; whether a live review was also run is in the release notes. Later versions are accepted under the documented version policy, not claimed as individually verified.
+GLM review optionally uses native Mistral Vibe 3.2.1 or later, with a working keyring credential or MISTRAL_API_KEY. Vibe is the preferred lead host when eligible; unavailable or ineligible Vibe falls back to the permitted Codex and Claude candidates with the reason recorded. Claude Code or Codex remains the controller host. See [runtime host and eligibility rules](internal/runtime/REFERENCE.md#independent-assessment) for details. On Windows, the eligibility check was run against installed Vibe 3.2.1; whether a live review was also run is in the release notes. Later versions are accepted under the documented version policy, not claimed as individually verified.
 
 Claude Code:
 

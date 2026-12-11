@@ -60,7 +60,7 @@ if (home) {
   fs.mkdirSync(path.join(home, 'logs', 'session', 'plugins', 'manifests'), { recursive: true });
   fs.writeFileSync(path.join(home, 'logs', 'session', 'plugins', 'manifests', 'fixture'), 'pinned plugin manifest');
 }
-const summary = { session_id: session, outcome: control.outcome ?? 'finished', vibe_version: control.vibeVersion ?? '3.1.5', usage: Object.hasOwn(control, 'usage') ? control.usage : { total_tokens: 4321 }, config: control.config };
+const summary = { session_id: session, outcome: control.outcome ?? 'finished', vibe_version: control.vibeVersion ?? '3.2.1', usage: Object.hasOwn(control, 'usage') ? control.usage : { total_tokens: 4321 }, config: control.config };
 if (control.error) summary.error = control.error;
 if (!control.noExport) fs.writeFileSync(path.join(outputDir, 'export.json'), JSON.stringify(summary));
 const text = control.text ?? `I read the change.\n\n\`\`\`json\n${JSON.stringify(control.report)}\n\`\`\``;

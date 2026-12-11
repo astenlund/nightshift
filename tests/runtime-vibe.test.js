@@ -50,7 +50,7 @@ function cleanConfig(model = 'glm-5-3', level = 'high') {
 const REPORT = { requestId: 'r', status: 'complete', coverage: [], findings: [], probes: [], summary: 'Fixture', toolFailure: '', closures: [], positions: [] };
 
 // Runs the real launcher against the fake Vibe executable, with an inherited environment carrying variables the reviewer must not see.
-async function launch(t, { control = {}, effort = 'high', model = 'glm-5-3', installed = '3.1.5', preflight, session, resume, rootless = false } = {}) {
+async function launch(t, { control = {}, effort = 'high', model = 'glm-5-3', installed = '3.2.1', preflight, session, resume, rootless = false } = {}) {
   const root = scratch(t, 'launch');
   const cwd = path.join(root, 'copy');
   const artifacts = path.join(root, 'attempt');
@@ -77,7 +77,7 @@ test('the Vibe launcher runs headless and untrusted under its own home, agent an
   assert.deepEqual([result.host, result.model, result.effort, result.session, result.tokens, result.attributionVerified], ['vibe', 'glm-5-3', 'high', 'vibe-session', 4321, true]);
   assert.deepEqual(JSON.parse(result.output), REPORT);
   assert.match(result.vibe.home, /^\.nightshift\/runs\/v\/[0-9a-f]{8}\/home$/);
-  assert.deepEqual(result.vibe, { version: '3.1.5', home: result.vibe.home, uncomparedKeys: [], attributionFiles: [path.join(artifacts, 'vibe', 'export.json'), path.join(artifacts, 'vibe', 'session', 'generations', '0000000000000000', 'runtime-state.json')], calls: null });
+  assert.deepEqual(result.vibe, { version: '3.2.1', home: result.vibe.home, uncomparedKeys: [], attributionFiles: [path.join(artifacts, 'vibe', 'export.json'), path.join(artifacts, 'vibe', 'session', 'generations', '0000000000000000', 'runtime-state.json')], calls: null });
   const home = path.join(fs.realpathSync.native(root), ...result.vibe.home.split('/'));
   const userHome = path.join(path.dirname(home), 'user');
   const flag = name => invocation.args[invocation.args.indexOf(name) + 1];
@@ -97,10 +97,10 @@ test('the Vibe launcher runs headless and untrusted under its own home, agent an
   assert.deepEqual(invocation.home, ['agents', 'agents/nightshift-reviewer.toml', 'config.toml', 'prompts', 'prompts/nightshift-reviewer.md', 'trusted_folders.toml']);
   assert.deepEqual([invocation.userHome, invocation.trust], [[], '']);
   for (const line of ['active_model = "glm-5-3"', 'system_prompt_id = "nightshift-reviewer"', 'enabled_tools = ["read_file", "bash"]', '[models."glm-5-3"]', 'name = "zai-glm-5-3"', 'thinking = "high"', 'thinking_levels = ["low", "high", "max"]']) assert.ok(invocation.agent.split('\n').includes(line), line);
-  // Vibe 3.1.5 ignores these settings in an agent file, so the agent file carries none of them and the home's config.toml carries them all.
+  // Since 3.1.5, Vibe ignores these settings in an agent file, so the agent file carries none of them and the home's config.toml carries them all.
   const agentKeys = invocation.agent.split('\n').map(line => line.split(' = ')[0]);
   for (const key of [...Object.keys(vibe.HOME_SETTINGS), 'experiments', '[experiments]', 'experimental_enable_model_catalog']) assert.equal(agentKeys.includes(key), false, key);
-  assert.deepEqual(invocation.config.split('\n'), ['enable_telemetry = false', 'enable_mcp = false', 'enable_connectors = false', 'enable_subagents = false', 'enable_background_processes = false', 'include_commit_signature = false', 'include_project_context = false', 'enable_model_catalog = false', 'experimental_enable_registry_skills = false', 'strict_config = true', '', '[experiments]', 'enable = false', '', '[tools.bash]', 'allowlist = ["basename", "cat", "comm", "cut", "date", "diff", "dirname", "du", "file", "find", "fmt", "fold", "grep", "head", "join", "less", "ls", "md5sum", "more", "nl", "od", "paste", "pwd", "readlink", "sha1sum", "sha256sum", "shasum", "sort", "stat", "sum", "tac", "tail", "tr", "uname", "uniq", "wc", "which"]', 'sensitive_file_patterns = []', '']);
+  assert.deepEqual(invocation.config.split('\n'), ['enable_telemetry = false', 'enable_mcp = false', 'enable_connectors = false', 'enable_subagents = false', 'enable_background_processes = false', 'include_commit_signature = false', 'include_project_context = false', 'enable_model_catalog = false', 'experimental_enable_registry_skills = false', 'strict_config = true', '', '[experiments]', 'enable = false', '', '[tools.bash]', 'allowlist = ["basename", "cat", "comm", "cut", "date", "diff", "dirname", "du", "file", "find", "fmt", "fold", "grep", "head", "join", "jq", "less", "ls", "md5sum", "more", "nl", "od", "paste", "pwd", "readlink", "sha1sum", "sha256sum", "shasum", "sort", "stat", "sum", "tac", "tail", "tr", "uname", "uniq", "wc", "which"]', 'sensitive_file_patterns = []', '']);
   assert.equal(invocation.systemPrompt, 'You are an independent read-only engineering assessor.');
   assert.match(invocation.prompt, /^Fixture assessment\nReply with only one JSON object that conforms to this JSON schema/);
 });
@@ -128,7 +128,7 @@ test('an isolation directory that cannot be allocated makes a Vibe candidate ine
     }
     return mkdirSync.call(fs, target, ...rest);
   });
-  const stubs = { vibeExecutable: () => 'vibe.exe', readVibeVersion: () => '3.1.5' };
+  const stubs = { vibeExecutable: () => 'vibe.exe', readVibeVersion: () => '3.2.1' };
 
   // Act
   const { eligible, dropped } = await vibe.eligibleCandidates([GLM, SOL], root, stubs);
@@ -318,7 +318,7 @@ test('the effective-configuration check refuses changed, missing and entry diffe
   assert.equal(preferences.result.status, 'complete');
 });
 
-test('the 3.1.5 contract compares the keys that bear on approvals, plugins, subagents and outside paths, and only records retired 3.0.0 fields', async t => {
+test('the 3.2.1 contract compares the keys that bear on approvals, plugins, subagents and outside paths, and only records retired 3.0.0 fields', async t => {
   // Arrange
   const changed = edit => { const config = cleanConfig(); edit(config); return config; };
   const cases = [
@@ -333,13 +333,20 @@ test('the 3.1.5 contract compares the keys that bear on approvals, plugins, suba
     ['enable_mcp', config => { config.enable_mcp = true; }],
     ['models.glm-5-3.requires', config => { config.models[GLM.model].requires = 'other'; }],
     ['providers.mistral.preserve_api_base', config => { config.providers[0].preserve_api_base = true; }],
+    ['providers.mistral.credential_command', config => { config.providers[0].credential_command = ['print-key']; }],
+    ['client_cert', config => { config.client_cert = 'C:/certificates/client.pem'; }],
+    ['client_key', config => { config.client_key = 'C:/certificates/client.key'; }],
+    ['client_key_passphrase', config => { config.client_key_passphrase = 'passphrase'; }],
+    ['approval_timeout_seconds', config => { config.approval_timeout_seconds = 0; }],
+    ['smart_approve_in_app_server', config => { config.smart_approve_in_app_server = true; }],
+    ['experimental_enable_pr_auto_fix', config => { config.experimental_enable_pr_auto_fix = true; }],
   ];
   const retired = changed(config => { config.tool_paths = []; config.smart_approve_default = false; config.experimental_enable_model_catalog = false; });
 
   // Act
   const differing = cases.map(([key, edit]) => [key, vibe.configurationDifferences(changed(edit), GLM.model, 'high').differing]);
-  const preferences = vibe.configurationDifferences(changed(config => { config.vim_keybindings = true; config.agent_max_output_tokens = 4096; config.keep_awake = true; }), GLM.model, 'high');
-  const older = await launch(t, { installed: '3.1.4' });
+  const preferences = vibe.configurationDifferences(changed(config => { config.vim_keybindings = true; config.agent_max_output_tokens = 4096; config.keep_awake = true; config.enable_user_hints = false; config.experimental_enable_bash_descriptions = true; }), GLM.model, 'high');
+  const older = await launch(t, { installed: '3.2.0' });
   const launched = await launch(t, { control: { config: changed(config => { config.outside_workdir = 'allow'; }) } });
 
   // Assert
@@ -347,10 +354,91 @@ test('the 3.1.5 contract compares the keys that bear on approvals, plugins, suba
   assert.deepEqual(preferences, { differing: [], uncompared: [] });
   assert.deepEqual(vibe.configurationDifferences(retired, GLM.model, 'high'), { differing: [], uncompared: ['experimental_enable_model_catalog', 'smart_approve_default', 'tool_paths'] });
   assert.equal(older.error.code, 'vibe-version-unsupported');
-  assert.match(older.error.message, /below the supported floor 3\.1\.5/);
+  assert.match(older.error.message, /below the supported floor 3\.2\.1/);
   assert.equal(older.invocation, null);
   assert.equal(launched.error.code, 'unusable-review');
   assert.match(launched.error.message, /differs from the launcher's at outside_workdir$/);
+});
+
+test('the effective configuration installed Vibe 3.2.1 exported in the launcher isolation matches the 3.2.1 contract', () => {
+  // Arrange: the config of a refused-credential run of vibe 3.2.1 on 2026-12-11, with its session log path made neutral. It no longer
+  // carries the retired installed_agents, and its migration added jq to the bash allowlist.
+  const exported = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'vibe-3.2.1-config.json'), 'utf8'));
+
+  // Act
+  const differences = vibe.configurationDifferences(exported, GLM.model, 'high');
+
+  // Assert
+  assert.equal(Object.hasOwn(exported, 'installed_agents'), false);
+  assert.ok(exported.tools.bash.allowlist.includes('jq'));
+  assert.deepEqual(differences, { differing: [], uncompared: [] });
+});
+
+test('a configuration refusal of a Vibe newer than the verified version names the version gap, before launch and after an attempt', async t => {
+  // Arrange
+  const outsidePaths = cleanConfig();
+  outsidePaths.outside_workdir = 'allow';
+  const gap = /differs from the launcher's at outside_workdir; Vibe 3\.3\.0 is newer than 3\.2\.1, the version this configuration contract was verified against$/;
+  const newer = fixture(t, { version: '3.3.0' });
+  checkControl(newer.root, { config: outsidePaths, vibeVersion: '3.3.0' });
+  await newer.check();
+  const verified = fixture(t);
+  checkControl(verified.root, { config: outsidePaths });
+  await verified.check();
+
+  // Act
+  const newerLead = await newer.act({ action: 'dispatch', review: { ...newer.base, kind: 'code', candidates: [GLM, SOL], substitutionReason: 'Sol stands in when the Vibe check refuses' } }, { ...REAL_CHECK, runAgent: options => agent(options) });
+  const verifiedLead = await verified.act({ action: 'dispatch', review: { ...verified.base, kind: 'code', candidates: [GLM, SOL], substitutionReason: 'Sol stands in when the Vibe check refuses' } }, { ...REAL_CHECK, runAgent: options => agent(options) });
+  const launched = await launch(t, { installed: '3.3.0', control: { vibeVersion: '3.3.0', config: outsidePaths } });
+
+  // Assert
+  assert.equal(newerLead.receipt.ineligible[0].code, 'vibe-configuration-refused');
+  assert.match(newerLead.receipt.ineligible[0].reason, gap);
+  assert.deepEqual(newerLead.receipt.ineligible[0].differing, ['outside_workdir']);
+  assert.match(verifiedLead.receipt.ineligible[0].reason, /differs from the launcher's at outside_workdir$/);
+  assert.equal(launched.error.code, 'unusable-review');
+  assert.match(launched.error.message, gap);
+  assert.deepEqual([vibe.versionGap('3.2.1'), vibe.versionGap('3.1.5'), vibe.versionGap(null)], ['', '', '']);
+});
+
+test('a key the 3.2.1 contract newly compares refuses a Vibe candidate with its code and key, before launch and after an attempt', async t => {
+  // Arrange
+  const credentialCommand = cleanConfig();
+  credentialCommand.providers[0].credential_command = ['print-key'];
+  const f = fixture(t);
+  checkControl(f.root, { config: credentialCommand });
+  await f.check();
+
+  // Act
+  const lead = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', candidates: [GLM, SOL], substitutionReason: 'Sol stands in when the Vibe check refuses' } }, { ...REAL_CHECK, runAgent: options => agent(options) });
+  const launched = await launch(t, { control: { config: credentialCommand } });
+
+  // Assert
+  assert.equal(lead.receipt.host, 'codex');
+  assert.deepEqual([lead.receipt.ineligible[0].code, lead.receipt.ineligible[0].differing], ['vibe-configuration-refused', ['providers.mistral.credential_command']]);
+  assert.match(lead.receipt.ineligible[0].reason, /differs from the launcher's at providers\.mistral\.credential_command$/);
+  assert.equal(launched.error.code, 'unusable-review');
+  assert.match(launched.error.message, /differs from the launcher's at providers\.mistral\.credential_command$/);
+});
+
+test('a pre-launch check of a newer Vibe that fails while contained names the version gap', async t => {
+  // Arrange
+  const f = fixture(t, { version: '3.3.0' });
+  await f.check();
+  // A launch that fails after its runner reports the job empty, as a spawn failure or the check's time bound does.
+  const runContained = async (file, args, options) => {
+    options.onFinished({ descendantsReclaimed: true, code: null });
+    throw new Error('spawn failed');
+  };
+
+  // Act
+  const lead = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', candidates: [GLM, SOL], substitutionReason: 'Sol stands in when the Vibe check refuses' } }, { ...REAL_CHECK, runContained, runAgent: options => agent(options) });
+
+  // Assert
+  assert.equal(lead.receipt.host, 'codex');
+  assert.equal(lead.receipt.ineligible[0].code, 'vibe-configuration-refused');
+  assert.match(lead.receipt.ineligible[0].reason, /the check failed: spawn failed; Vibe 3\.3\.0 is newer than 3\.2\.1, the version this configuration contract was verified against$/);
+  assert.deepEqual(checkWorkers(f).map(worker => [worker.status, worker.terminationEvidence.descendantsReclaimed]), [['complete', true]]);
 });
 
 test('fixed-shape Vibe configuration objects record new members and still require every known member', () => {
@@ -412,7 +500,7 @@ test('a later Vibe version records new fixed-shape, active-model and provider me
   config.providers[0].future_setting = true;
 
   // Act
-  const later = await launch(t, { installed: '3.2.0', control: { vibeVersion: '3.2.0', config } });
+  const later = await launch(t, { installed: '3.3.0', control: { vibeVersion: '3.3.0', config } });
 
   // Assert
   assert.equal(later.error, null);
@@ -448,8 +536,8 @@ test('the version floor refuses an older or unreadable Vibe before launch, a ver
   // Arrange and Act
   const older = await launch(t, { installed: '2.9.9' });
   const unreadable = await launch(t, { installed: null });
-  const changed = await launch(t, { control: { vibeVersion: '3.1.6' } });
-  const later = await launch(t, { installed: '3.2.0', control: { vibeVersion: '3.2.0', config: { ...cleanConfig(), future_setting: true } } });
+  const changed = await launch(t, { control: { vibeVersion: '3.2.2' } });
+  const later = await launch(t, { installed: '3.3.0', control: { vibeVersion: '3.3.0', config: { ...cleanConfig(), future_setting: true } } });
 
   // Assert
   for (const refused of [older, unreadable]) {
@@ -457,10 +545,10 @@ test('the version floor refuses an older or unreadable Vibe before launch, a ver
     assert.equal(refused.invocation, null);
   }
   assert.equal(changed.error.code, 'unusable-review');
-  assert.match(changed.error.message, /version 3\.1\.6 after launching as 3\.1\.5/);
+  assert.match(changed.error.message, /version 3\.2\.2 after launching as 3\.2\.1/);
   assert.equal(later.result.status, 'complete');
   assert.deepEqual(later.result.vibe.uncomparedKeys, ['future_setting']);
-  assert.deepEqual([vibe.versionSupported('3.1.5'), vibe.versionSupported('10.0.0'), vibe.versionSupported('3.1.4'), vibe.versionSupported('2.99.99'), vibe.versionSupported(null)], [true, true, false, false, false]);
+  assert.deepEqual([vibe.versionSupported('3.2.1'), vibe.versionSupported('10.0.0'), vibe.versionSupported('3.2.0'), vibe.versionSupported('3.1.5'), vibe.versionSupported('2.99.99'), vibe.versionSupported(null)], [true, true, false, false, false, false]);
 });
 
 test('a failed Vibe attempt names the error export.json reports, else the end of stderr, and a mixed journal is unattributed', async t => {
@@ -523,13 +611,13 @@ function agent(options, { findings = [], closures, positions, dimensions, calls 
     const exportDirectory = path.join(options.artifacts, 'vibe');
     const state = path.join(exportDirectory, 'session', 'generations', '0000000000000000', 'runtime-state.json');
     fs.mkdirSync(path.dirname(state), { recursive: true });
-    fs.writeFileSync(path.join(exportDirectory, 'export.json'), JSON.stringify({ session_id: session, outcome: 'finished', vibe_version: '3.1.5' }));
+    fs.writeFileSync(path.join(exportDirectory, 'export.json'), JSON.stringify({ session_id: session, outcome: 'finished', vibe_version: '3.2.1' }));
     fs.writeFileSync(state, JSON.stringify({ session_metadata: { active_model: options.model } }));
     const entries = [{ type: 'message', role: 'assistant', content: [{ type: 'text', text: `Report:\n\`\`\`json\n${JSON.stringify(report)}\n\`\`\`` }] }];
     fs.writeFileSync(path.join(options.artifacts, 'events.jsonl'), entries.map(entry => JSON.stringify(entry)).join('\n') + '\n');
     // The recorded home is a well-shaped placeholder that is never created, so these receipts cannot resume; resume tests launch the
     // fake Vibe through the real launcher, which creates the home it records.
-    return { host: 'vibe', model: options.model, effort: vibe.effortLevel(options.model, options.effort), session, attributionVerified: true, status: 'complete', output: vibe.reportFromEntries(entries), tokens: 100, threadTokens: 100, vibe: { version: '3.1.5', home: '.nightshift/runs/v/00000000/home', uncomparedKeys: [], attributionFiles: [path.join(exportDirectory, 'export.json'), state] } };
+    return { host: 'vibe', model: options.model, effort: vibe.effortLevel(options.model, options.effort), session, attributionVerified: true, status: 'complete', output: vibe.reportFromEntries(entries), tokens: 100, threadTokens: 100, vibe: { version: '3.2.1', home: '.nightshift/runs/v/00000000/home', uncomparedKeys: [], attributionFiles: [path.join(exportDirectory, 'export.json'), state] } };
   }
   const events = options.host === 'codex'
     ? [{ id: 2, result: { thread: { id: session }, model: options.model } }, { method: 'item/completed', params: { threadId: session, item: { type: 'agentMessage', text: JSON.stringify(report) } } }, { method: 'turn/completed', params: { threadId: session, turn: { status: 'completed' } } }]
@@ -540,7 +628,7 @@ function agent(options, { findings = [], closures, positions, dimensions, calls 
 
 // A committed project with an uncommitted change and a run whose operations go through the runtime boundary, with Vibe's executable
 // and version stubbed so eligibility does not depend on the machine.
-function fixture(t, { tasks = [{ id: 'task', title: 'Work', agreement: { source: 'User', outcome: 'Change both paths correctly' } }], limits, version = '3.1.5' } = {}) {
+function fixture(t, { tasks = [{ id: 'task', title: 'Work', agreement: { source: 'User', outcome: 'Change both paths correctly' } }], limits, version = '3.2.1' } = {}) {
   const parent = path.resolve(__dirname, '../.tmp/vibe-tests');
   fs.mkdirSync(parent, { recursive: true });
   const root = fs.mkdtempSync(path.join(parent, 'run-'));
@@ -586,7 +674,7 @@ for (const kind of ['code', undefined]) {
     assert.equal(lead.receipt.host, 'vibe');
     assert.equal(lead.receipt.kind, 'code');
     assert.equal(lead.receipt.strength, 'strong');
-    assert.equal(lead.receipt.vibeVersion, '3.1.5');
+    assert.equal(lead.receipt.vibeVersion, '3.2.1');
     assert.match(calls[0].prompt, /run_typescript sandbox can load project files through read_file, but the runtime neither records nor checks what runs there, so a sandbox run is not execution evidence of the project, even of project code it loaded: a deciding claim that needs execution goes through a probe request/);
     assert.ok(calls[0].prompt.includes(`Your working directory is ${calls[0].cwd}: read context/diff.patch`));
     assert.match(calls[0].prompt, /Search with your bash tool, such as grep -rn <pattern> project or find project -name <glob>, by relative path, one search per call: Vibe runs only read-only commands inside your working directory and refuses any write, redirection, command substitution or xargs, and any path outside it\./);
@@ -666,6 +754,8 @@ test('an ineligible Vibe candidate is dropped before reservation, consuming no d
   const dropped = await f.dispatch({ kind: 'code', candidates: [later, SOL], substitutionReason: 'GLM first, Sol as fallback' }, { calls });
   const old = fixture(t, { version: '2.9.0' });
   const oldRefused = await old.dispatch({ kind: 'code', candidates: [GLM] }).then(() => null, error => error);
+  const previousFloor = fixture(t, { version: '3.1.5' });
+  const previousFloorRefused = await previousFloor.dispatch({ kind: 'code', candidates: [GLM] }).then(() => null, error => error);
   const unreadable = fixture(t, { version: null });
   const unreadableRefused = await unreadable.dispatch({ kind: 'code', candidates: [GLM] }).then(() => null, error => error);
 
@@ -677,6 +767,8 @@ test('an ineligible Vibe candidate is dropped before reservation, consuming no d
   assert.deepEqual(dropped.receipt.ineligible, [{ host: 'vibe', model: 'glm-5-4', code: 'vibe-model-unknown', reason: 'The Vibe launcher has no entry for glm-5-4' }]);
   assert.equal(dropped.receipt.substitution, 'GLM first, Sol as fallback');
   assert.deepEqual([oldRefused.code, old.store.read().workers.length], ['vibe-version-unsupported', 0]);
+  assert.deepEqual([previousFloorRefused?.code, previousFloor.store.read().workers.length], ['vibe-version-unsupported', 0]);
+  assert.match(previousFloorRefused.message, /Vibe 3\.1\.5 is below the supported floor 3\.2\.1/);
   assert.deepEqual([unreadableRefused.code, unreadable.store.read().workers.length], ['vibe-version-unsupported', 0]);
 });
 
@@ -719,7 +811,7 @@ test('time is reserved only for the eligible candidates, as the dispatch reserve
   // Arrange
   const root = scratch(t, 'reserve');
   const context = { operationDeadlineUtc: new Date(Date.now() + OPERATION_EXIT_MARGIN_MS + 150000).toISOString() };
-  const stubs = { vibeExecutable: () => 'vibe.exe', readVibeVersion: () => '3.1.5' };
+  const stubs = { vibeExecutable: () => 'vibe.exe', readVibeVersion: () => '3.2.1' };
   const reserve = async candidates => requireDispatchFits({ limits: {} }, context, (await vibe.eligibleCandidates(candidates, root, stubs)).eligible.length, 100000);
 
   // Act and Assert
@@ -738,13 +830,13 @@ test('a Vibe candidate whose throwaway isolation the filesystem keeps is still e
     if (path.dirname(String(target)) === parent) throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${target}'`), { code: 'EBUSY' });
     return rmSync.call(fs, target, ...rest);
   });
-  const stubs = { vibeExecutable: () => 'vibe.exe', readVibeVersion: () => '3.1.5' };
+  const stubs = { vibeExecutable: () => 'vibe.exe', readVibeVersion: () => '3.2.1' };
 
   // Act
   const { eligible, dropped, versions } = await vibe.eligibleCandidates([GLM], root, stubs);
 
   // Assert
-  assert.deepEqual([eligible, dropped, versions], [[GLM], [], ['3.1.5']]);
+  assert.deepEqual([eligible, dropped, versions], [[GLM], [], ['3.2.1']]);
   assert.equal(fs.readdirSync(parent).length, 1);
 });
 
@@ -816,7 +908,7 @@ function dispatched(f, result) {
 
 // A lead reviewer through the real launcher that raised one finding, validated, disposed, repaired and checked, so its closure is owed.
 async function repairedLead(f) {
-  const lead = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', candidates: [GLM] } }, { runAgent: options => launchedVibe(options, '3.1.5', {}, { findings: [finding('boundary')] }) });
+  const lead = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', candidates: [GLM] } }, { runAgent: options => launchedVibe(options, '3.2.1', {}, { findings: [finding('boundary')] }) });
   await f.act({ action: 'review', receipt: f.receipt(lead) });
   const findings = f.task().findings;
   const skeptic = await f.dispatch({ kind: 'skeptic', candidates: [OPUS], findings }, { findings: findings.map(item => verdict(item.id)) });
@@ -835,7 +927,7 @@ test('a Vibe lineage resumes in its refreshed copy from the retained stores, clo
   const before = dispatched(f, lead);
   const route = f.brief().review.resumeTargets.map(item => [item.requestId, item.continue]);
   const prompts = [];
-  const resumedVibe = options => { prompts.push(options.prompt); return launchedVibe(options, '3.1.5', { calls: CALLS }); };
+  const resumedVibe = options => { prompts.push(options.prompt); return launchedVibe(options, '3.2.1', { calls: CALLS }); };
 
   // Act
   const resumed = await f.act({ action: 'dispatch', review: { ...f.base, rules: 'Rules that changed since the first dispatch.', kind: 'code', resume: lead.receipt.requestId } }, { runAgent: resumedVibe });
@@ -848,7 +940,7 @@ test('a Vibe lineage resumes in its refreshed copy from the retained stores, clo
   await f.act({ action: 'dialogue', receipt: f.receipt(dialogue) });
   const lost = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', resume: dialogue.receipt.requestId } }, { runAgent: options => { options.onProcess(1); throw Object.assign(new Error('Fixture session context exhausted'), { code: 'unusable-review', descendantsReclaimed: true }); } }).then(() => null, error => error);
   const routeAfterLoss = closureRoute(f.root, f.store.read(), dialogue.receipt.requestId);
-  const replacement = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', replaces: dialogue.receipt.requestId, candidates: [GLM] } }, { runAgent: options => launchedVibe(options, '3.1.5') });
+  const replacement = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', replaces: dialogue.receipt.requestId, candidates: [GLM] } }, { runAgent: options => launchedVibe(options, '3.2.1') });
 
   // Assert
   assert.deepEqual(route, [[lead.receipt.requestId, 'resume']]);
@@ -900,7 +992,7 @@ test('a Vibe receipt from an earlier release, which records no home, resumes fro
   const route = closureRoute(f.root, f.store.read(), lead.receipt.requestId);
 
   // Act
-  const resumed = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', resume: lead.receipt.requestId } }, { runAgent: options => launchedVibe(options, '3.1.5') });
+  const resumed = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', resume: lead.receipt.requestId } }, { runAgent: options => launchedVibe(options, '3.2.1') });
 
   // Assert
   const after = dispatched(f, resumed);
@@ -918,7 +1010,7 @@ test('a Vibe resume is refused before any worker when its retained source cannot
   const lead = async () => (await repairedLead(f)).lead;
   const refusal = async requestId => {
     const workers = f.store.read().workers.length;
-    const error = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', resume: requestId } }, { runAgent: options => launchedVibe(options, '3.1.5') }).then(() => null, error => error);
+    const error = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', resume: requestId } }, { runAgent: options => launchedVibe(options, '3.2.1') }).then(() => null, error => error);
     return { code: error?.code, message: error?.message, registered: f.store.read().workers.length - workers, route: closureRoute(f.root, f.store.read(), requestId) };
   };
   const held = await lead();
@@ -967,7 +1059,7 @@ for (const mode of ['journal', 'callback', 'frozen-callback', 'non-error-callbac
         const error = new Error('Fixture post-exit callback failed');
         throw mode === 'frozen-callback' ? Object.freeze(error) : error;
       };
-      return launchedVibe({ ...options, ...(mode === 'journal' ? {} : { onSession }) }, '3.1.5', { generationsFile: mode === 'journal' });
+      return launchedVibe({ ...options, ...(mode === 'journal' ? {} : { onSession }) }, '3.2.1', { generationsFile: mode === 'journal' });
     };
 
     // Act
@@ -994,8 +1086,8 @@ test('post-exit failures never invent missing job proof', async t => {
 
 test('the CLI Vibe preflight rejects a supported version change before accepting an assessment', async t => {
   // Arrange
-  const f = fixture(t, { version: '3.1.5' });
-  const runAtNewVersion = options => launchedVibe(options, '3.1.6');
+  const f = fixture(t, { version: '3.2.1' });
+  const runAtNewVersion = options => launchedVibe(options, '3.2.2');
 
   // Act
   const failure = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', candidates: [GLM] } }, { runAgent: runAtNewVersion }).then(() => null, error => error);
@@ -1003,22 +1095,22 @@ test('the CLI Vibe preflight rejects a supported version change before accepting
   // Assert
   assert.equal(failure?.code, 'unusable-review');
   assert.match(failure.message, /version/);
-  assert.match(failure.message, /3[.]1[.]5/);
-  assert.match(failure.message, /3[.]1[.]6/);
+  assert.match(failure.message, /3[.]2[.]1/);
+  assert.match(failure.message, /3[.]2[.]2/);
 });
 
 test('Vibe preflight observations fail closed when absent or malformed and accept an unchanged version', async t => {
   // Arrange
-  const invalid = [null, {}, [], '3.1.5', { version: null }, { version: 'not-a-version' }, { version: '2.9.0' }];
+  const invalid = [null, {}, [], '3.2.1', { version: null }, { version: 'not-a-version' }, { version: '2.9.0' }];
 
   // Act
   const refused = [];
   for (const preflight of invalid) refused.push(await launch(t, { preflight }));
-  refused.push(await launch(t, { installed: null, preflight: { version: '3.1.5' } }));
-  refused.push(await launch(t, { installed: '2.9.0', preflight: { version: '3.1.5' } }));
-  const unchanged = await launch(t, { preflight: { version: '3.1.5' } });
-  const changedAtLaunch = await launch(t, { installed: '3.1.6', preflight: { version: '3.1.5' }, control: { vibeVersion: '3.1.5' } });
-  const changedInExport = await launch(t, { preflight: { version: '3.1.5' }, control: { vibeVersion: '3.1.6' } });
+  refused.push(await launch(t, { installed: null, preflight: { version: '3.2.1' } }));
+  refused.push(await launch(t, { installed: '2.9.0', preflight: { version: '3.2.1' } }));
+  const unchanged = await launch(t, { preflight: { version: '3.2.1' } });
+  const changedAtLaunch = await launch(t, { installed: '3.2.2', preflight: { version: '3.2.1' }, control: { vibeVersion: '3.2.1' } });
+  const changedInExport = await launch(t, { preflight: { version: '3.2.1' }, control: { vibeVersion: '3.2.2' } });
 
   // Assert
   for (const result of refused) {
@@ -1027,7 +1119,7 @@ test('Vibe preflight observations fail closed when absent or malformed and accep
   }
   assert.equal(unchanged.result.status, 'complete');
   assert.equal(changedAtLaunch.error?.code, 'unusable-review');
-  assert.match(changedAtLaunch.error.message, /3[.]1[.]6/);
+  assert.match(changedAtLaunch.error.message, /3[.]2[.]2/);
   assert.equal(changedInExport.error?.code, 'unusable-review');
 });
 
@@ -1038,19 +1130,19 @@ test('CLI Vibe preflight observations retain filtered and repeated candidate pos
   let observations = 0;
   const fallback = options => {
     if (options.host === 'claude') throw Object.assign(new Error('Fixture host unavailable'), { code: 'unusable-review' });
-    return launchedVibe(options, '3.1.5');
+    return launchedVibe(options, '3.2.1');
   };
 
   // Act
   const afterFiltering = await filtered.act({ action: 'dispatch', review: { ...filtered.base, kind: 'code', candidates: [{ ...GLM, model: 'glm-5-4' }, OPUS, GLM], substitutionReason: 'Drop the unknown model and use GLM when the fixture Opus host is unavailable' } }, { runAgent: fallback });
-  const firstRepeated = await repeated.act({ action: 'dispatch', review: { ...repeated.base, kind: 'code', candidates: [GLM, GLM], substitutionReason: 'Each repeated candidate keeps its own eligibility observation' } }, { readVibeVersion: () => ++observations === 1 ? '3.1.5' : '3.1.6', runAgent: options => launchedVibe(options, '3.1.5') });
+  const firstRepeated = await repeated.act({ action: 'dispatch', review: { ...repeated.base, kind: 'code', candidates: [GLM, GLM], substitutionReason: 'Each repeated candidate keeps its own eligibility observation' } }, { readVibeVersion: () => ++observations === 1 ? '3.2.1' : '3.2.2', runAgent: options => launchedVibe(options, '3.2.1') });
 
   // Assert
   assert.equal(afterFiltering.receipt.host, 'vibe');
-  assert.equal(afterFiltering.receipt.vibeVersion, '3.1.5');
+  assert.equal(afterFiltering.receipt.vibeVersion, '3.2.1');
   assert.deepEqual(afterFiltering.receipt.attempts.map(attempt => attempt.host), ['claude', 'vibe']);
   assert.equal(afterFiltering.receipt.ineligible[0].model, 'glm-5-4');
-  assert.equal(firstRepeated.receipt.vibeVersion, '3.1.5');
+  assert.equal(firstRepeated.receipt.vibeVersion, '3.2.1');
   assert.equal(firstRepeated.receipt.attempts.length, 1);
 });
 
@@ -1091,9 +1183,9 @@ test('the pre-launch check admits a conforming Vibe candidate through the record
   const checks = checkWorkers(f);
   assert.equal(lead.receipt.host, 'vibe');
   assert.equal(lead.receipt.ineligible, undefined);
-  assert.equal(calls[0].vibePreflight.version, '3.1.5');
+  assert.equal(calls[0].vibePreflight.version, '3.2.1');
   assert.equal(checks.length, 1);
-  assert.deepEqual([checks[0].role, checks[0].status, checks[0].phase, checks[0].terminationEvidence.descendantsReclaimed, checks[0].evidence], ['operation', 'complete', 'terminated', true, 'Passed on Vibe 3.1.5']);
+  assert.deepEqual([checks[0].role, checks[0].status, checks[0].phase, checks[0].terminationEvidence.descendantsReclaimed, checks[0].evidence], ['operation', 'complete', 'terminated', true, 'Passed on Vibe 3.2.1']);
   assert.equal(f.store.read().dispatches, 1);
   assert.deepEqual(isolations(f), []);
 });
@@ -1105,7 +1197,7 @@ test('the pre-launch check refuses every outcome but the refused-credential stop
   const cases = [
     ['a differing key', { config: outsidePaths }, /differs from the launcher's at outside_workdir$/],
     ['a missing export', { noExport: true }, /wrote no readable export\.json$/],
-    ['a version mismatch', { vibeVersion: '3.1.6' }, /recorded version 3\.1\.6; eligibility read 3\.1\.5$/],
+    ['a version mismatch', { vibeVersion: '3.2.2' }, /recorded version 3\.2\.2; eligibility read 3\.2\.1$/],
     ['another stop', { outcome: 'finished', error: undefined }, /outcome finished and error code none, not the refused-credential stop$/],
     ['a strict-config stop', { error: { message: 'Config refused because strict_config is on' } }, /outcome config_error and error code none, not the refused-credential stop$/],
     ['usage above zero', { usage: { total_tokens: 12 } }, /usage \{"total_tokens":12\}, not zero$/],

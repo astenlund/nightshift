@@ -447,7 +447,7 @@ async function runVibe(options) {
       if (summary.vibe_version !== version || launchVersion !== version) throw new RunError('unusable-review', `Vibe recorded version ${summary.vibe_version ?? 'none'} after launching as ${launchVersion}; expected version ${version}`);
       const { differing, uncompared } = vibe.configurationDifferences(summary.config ?? null, options.model, level);
       record.uncomparedKeys = uncompared;
-      if (differing.length > 0) throw new RunError('unusable-review', `Vibe's effective configuration differs from the launcher's at ${differing.join(', ')}`);
+      if (differing.length > 0) throw new RunError('unusable-review', `Vibe's effective configuration differs from the launcher's at ${differing.join(', ')}${vibe.versionGap(version)}`);
     }
 
     return { host: 'vibe', model: options.model, effort: level, session, attributionVerified: session !== null && continuedSession && vibe.journalModel(states) === options.model, status: finished ? 'complete' : 'failed', output: vibe.reportFromEntries(entries), tokens, threadTokens: tokens, hostFailure: finished ? null : hostFailure, exit, vibe: record };
