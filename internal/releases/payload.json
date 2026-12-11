@@ -1,17 +1,17 @@
 {
   "schema": 1,
   "name": "nightshift",
-  "version": "3.3.52",
+  "version": "3.3.53",
   "files": [
     {
       "path": ".claude-plugin/plugin.json",
       "bytes": 641,
-      "sha256": "d5747290cbe94162d8d137462974cbc0a1c29702ccef8db9a37b3ae88424e9a4"
+      "sha256": "7db1a2572450e9c503431594d3a29661a7c6c15f7084e948dc7ae66b64485d28"
     },
     {
       "path": ".codex-plugin/plugin.json",
       "bytes": 1161,
-      "sha256": "bde9ca72136d16343db566b3e067fa71fc25ef9c20d422b0b1f0d074cb0b9b3b"
+      "sha256": "0eadba3bb25caf4bdb37597fbfb9304280a8f277e2328a5965970c79a9d1f7f1"
     },
     {
       "path": "LICENSE",
@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 220000,
-      "sha256": "6599e2fe1f4bfe1faef1847b6a57e6efa48b08be905593f2608ce8fbddc15060"
+      "bytes": 220315,
+      "sha256": "2f3497b7db2828e33d007665048da99f8a9fde422013640efafaa9d775596bf1"
     },
     {
       "path": "internal/runtime/actions.js",
@@ -300,8 +300,8 @@
     },
     {
       "path": "internal/runtime/hosts.js",
-      "bytes": 28430,
-      "sha256": "61e7c108a5affc751dd9f13e14def71d13a33cd165f292f518b8981a69faf4c5"
+      "bytes": 28457,
+      "sha256": "4145ab86426b538b7f5ba06398d8c6d2fe2d4653be7edd8adda53bcc61bebb58"
     },
     {
       "path": "internal/runtime/legacy-approval-v1.js",
@@ -505,18 +505,18 @@
     },
     {
       "path": "internal/runtime/vibe-check.js",
-      "bytes": 7901,
-      "sha256": "1a8f34c68e371f453803b8f8db73dd3a236b92207ed858c5f162124b6f0c22ff"
+      "bytes": 8117,
+      "sha256": "c98d1fd18a4e45dcadff648c5644fea0bfb064761bea3c1ac2474232b08031e9"
     },
     {
       "path": "internal/runtime/vibe-config.js",
-      "bytes": 6295,
-      "sha256": "b2acb8c0a5668ab3654a17367620e3a2f1a503bd500b84d88d1edd604d96133b"
+      "bytes": 6739,
+      "sha256": "de843cc419dc9906a899ee5f6bb3568650cce04bc024b7b1517fc791da905cab"
     },
     {
       "path": "internal/runtime/vibe.js",
-      "bytes": 24332,
-      "sha256": "11706f931489e08452c7f3caa5da073f5ac8ad3e27910a06cb108d8ab7958e80"
+      "bytes": 24887,
+      "sha256": "0d5410aa5f66f26ac94afdb2787e240c31ff0e1197b62049087a477865873600"
     },
     {
       "path": "internal/runtime/wait.js",
