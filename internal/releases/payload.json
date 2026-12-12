@@ -1,17 +1,17 @@
 {
   "schema": 1,
   "name": "nightshift",
-  "version": "3.3.54",
+  "version": "3.3.55",
   "files": [
     {
       "path": ".claude-plugin/plugin.json",
       "bytes": 641,
-      "sha256": "cc07e39e690a3d23032e5ff7bd55e3ad6b326001ea47319856a7f47e4349421d"
+      "sha256": "2e97d70366d3f6f930883c4579da6812c8aa5efb4420800674884624f4b221b6"
     },
     {
       "path": ".codex-plugin/plugin.json",
       "bytes": 1161,
-      "sha256": "c6d378978acd3560d6ace802e5ad8f36ca3e4f1c076863e605f0fa9f592d774f"
+      "sha256": "5cca9a3a50a3919fd9dbf533643657bf842dc8e36a2dd4a877191c37c30a647c"
     },
     {
       "path": "LICENSE",
@@ -539,14 +539,19 @@
       "sha256": "843831e2a9f955de31b16a13d06dc6fbe0078e78c1129fb1b7a500fb1092fef2"
     },
     {
+      "path": "internal/setup-inbox.js",
+      "bytes": 9327,
+      "sha256": "fbd2e7658a7813838921f97f098f4d00ca81dda07f8c257671f849f51b94e7b9"
+    },
+    {
       "path": "internal/setup-review-model.js",
       "bytes": 7038,
       "sha256": "c68d7fbd8ef47d346dcc4e64ebc9452c222d6bb79a2d1c4deef454b7ad994199"
     },
     {
       "path": "internal/setup.js",
-      "bytes": 33214,
-      "sha256": "621334254fa2bc0802dcbab85abcb354332af72d1c223351e2ff80d4a1483e7b"
+      "bytes": 33398,
+      "sha256": "12d3314d109d747a51dd224cc18d6c985c3a2c757bad7d682b92e31eb4f43449"
     },
     {
       "path": "internal/template-text/certificates.js",
@@ -600,8 +605,8 @@
     },
     {
       "path": "internal/workflow.md",
-      "bytes": 48748,
-      "sha256": "5f464166ab84ffcbd6f3ff77e25083238f05c28b8f8f352eb1d692caa6ddbcdc"
+      "bytes": 50504,
+      "sha256": "3821427961c5b294afa071df2d68892c49a7770533412f764346c1f9c06e4b89"
     },
     {
       "path": "skills/exploring/SKILL.md",
@@ -615,13 +620,13 @@
     },
     {
       "path": "skills/init-backlog/SKILL.md",
-      "bytes": 12076,
-      "sha256": "4f098ed232634d8f78c6cace186f9771d58c08a0aeb508473da3fabf177f46b6"
+      "bytes": 13714,
+      "sha256": "fbffc09367a3fb0504b1e55e155d680cb5a0eb97cd20f6c1141099aa4726946d"
     },
     {
       "path": "skills/init-backlog/init-backlog.js",
-      "bytes": 1899,
-      "sha256": "3fee09d42ec81a21365460a2a55320a41e05a171bdea28c10317a3df27683d49"
+      "bytes": 1996,
+      "sha256": "36fa372c80ea441aeda871016bf9597d713c5414b5553651303c0217bf92a7c5"
     },
     {
       "path": "skills/init-backlog/retired-guidance.json",
@@ -675,13 +680,13 @@
     },
     {
       "path": "skills/ready/SKILL.md",
-      "bytes": 10153,
-      "sha256": "97493ba80301fe278aeb62b3fe74b0e8f9c09cbcd4810974f746ee7ec5cb0586"
+      "bytes": 12715,
+      "sha256": "8c1f34950441e9bdb740527d90f241618ea960a7ce15541723f8cae9054a75f9"
     },
     {
       "path": "skills/ready/ready.js",
-      "bytes": 85196,
-      "sha256": "1e64210d851be7e4919fd2db06373113e8601594225fc54d595109fd8fde760f"
+      "bytes": 86487,
+      "sha256": "0725c2c04978e141c07d502132c3027ab5ae7ba93638033be5b325dd02fc3b54"
     },
     {
       "path": "skills/revise-code/SKILL.md",
