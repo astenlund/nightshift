@@ -1,17 +1,17 @@
 {
   "schema": 1,
   "name": "nightshift",
-  "version": "3.3.53",
+  "version": "3.3.54",
   "files": [
     {
       "path": ".claude-plugin/plugin.json",
       "bytes": 641,
-      "sha256": "7db1a2572450e9c503431594d3a29661a7c6c15f7084e948dc7ae66b64485d28"
+      "sha256": "cc07e39e690a3d23032e5ff7bd55e3ad6b326001ea47319856a7f47e4349421d"
     },
     {
       "path": ".codex-plugin/plugin.json",
       "bytes": 1161,
-      "sha256": "0eadba3bb25caf4bdb37597fbfb9304280a8f277e2328a5965970c79a9d1f7f1"
+      "sha256": "c6d378978acd3560d6ace802e5ad8f36ca3e4f1c076863e605f0fa9f592d774f"
     },
     {
       "path": "LICENSE",
@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 220315,
-      "sha256": "2f3497b7db2828e33d007665048da99f8a9fde422013640efafaa9d775596bf1"
+      "bytes": 225924,
+      "sha256": "64d3a9f6e63f185c191c4979d458e75c71619ed5f0ff0ad86e37c783092e4373"
     },
     {
       "path": "internal/runtime/actions.js",
@@ -210,8 +210,8 @@
     },
     {
       "path": "internal/runtime/cli.js",
-      "bytes": 30119,
-      "sha256": "0ed9710c3f92579d146a8a91871b3f4340e7c94cbded056f2d688879aefabb9a"
+      "bytes": 35004,
+      "sha256": "8ce41f8d18457574b5a02a93ce0abb89efd2bd8de015444d16dd367c297f4473"
     },
     {
       "path": "internal/runtime/close.js",
@@ -235,8 +235,8 @@
     },
     {
       "path": "internal/runtime/continuation.js",
-      "bytes": 15737,
-      "sha256": "2aa266e878823679ad77f5fed87a52c9f917275cde3c29740123af16c77dd551"
+      "bytes": 16250,
+      "sha256": "f0580afe8dd719fbb11f7e218c7b4aadc997c838194c19a51ff2282c5bc4da50"
     },
     {
       "path": "internal/runtime/copies.js",
@@ -280,8 +280,8 @@
     },
     {
       "path": "internal/runtime/finding-scope.js",
-      "bytes": 9051,
-      "sha256": "3e1aa131f8fe844174d35b829139675dd68555e84ba41f37bb7ed332d5755774"
+      "bytes": 19763,
+      "sha256": "04d995803535cee75dfdc8261076edf49e6faa3223078a70d5f9e2fc36b5abf0"
     },
     {
       "path": "internal/runtime/history-compaction.js",
@@ -340,8 +340,8 @@
     },
     {
       "path": "internal/runtime/lifecycle.js",
-      "bytes": 205583,
-      "sha256": "fe60a42b593b87fc83c5bacc6dd3f687204c040650912c7e715070b3e01b9166"
+      "bytes": 209360,
+      "sha256": "85114f9fda9a90878782d152f31ce23098b8f8ca34a9fe58b433005eac1265b6"
     },
     {
       "path": "internal/runtime/limits.js",
@@ -460,8 +460,8 @@
     },
     {
       "path": "internal/runtime/review.js",
-      "bytes": 81560,
-      "sha256": "ad92318be041b18a3b253afc765af9c320382427cfbdf74602eb73484db2d0b7"
+      "bytes": 82631,
+      "sha256": "f04b5f0054f8575b1ba8858ea76e3108db411ef092369903a40f05cec06aa8c0"
     },
     {
       "path": "internal/runtime/run-overview.js",
@@ -600,8 +600,8 @@
     },
     {
       "path": "internal/workflow.md",
-      "bytes": 48442,
-      "sha256": "157dfbd43a8d54686e74ca8276f694c4156d89e6cd0ca7db7b1098178478772d"
+      "bytes": 48748,
+      "sha256": "5f464166ab84ffcbd6f3ff77e25083238f05c28b8f8f352eb1d692caa6ddbcdc"
     },
     {
       "path": "skills/exploring/SKILL.md",
