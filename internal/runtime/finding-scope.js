@@ -1,8 +1,9 @@
 'use strict';
 
+const fs = require('node:fs');
 const { isDeepStrictEqual } = require('node:util');
 const { requireCondition } = require('./errors');
-const { fresh, hash } = require('./evidence');
+const { fresh, hash, projectFile, snapshotAdmits } = require('./evidence');
 const { differences } = require('./applicability');
 
 const SURFACE_VERDICTS = Object.freeze(['confirmed', 'refuted', 'unverified']);
@@ -153,6 +154,174 @@ function currencyRefusal(subject, result) {
   return `${subject} no longer match their files; changed: ${named}. Restore those files' reviewed content, or obtain new evidence on current inputs`;
 }
 
+const RAISING_REQUEST = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// The dispatch whose saved assignment holds the inputs a finding was raised on: the raising review, until a later dispatch of its lineage
+// answers the finding on changed inputs, which its closure records, and becomes its baseline. The finding itself gains no field, so its
+// recorded identity, which closing accounting fingerprints, stays as import left it.
+function raisingRequest(finding) {
+  const answered = Array.isArray(finding?.closures) ? finding.closures.findLast(closure => closure?.inputsChanged === true) : undefined;
+  const requestId = answered?.requestId ?? finding?.raisedBy?.requestId;
+
+  return typeof requestId === 'string' && RAISING_REQUEST.test(requestId) ? requestId : null;
+}
+
+// What a finding was raised on, from its baseline dispatch's saved assignment: the recorded files of the paths it names, or for a finding a
+// spec review raised its scope, the deciding inputs; and for a finding without a scope, of any kind, the whole inventory that dispatch
+// copied, compared with additions and removals. A governing spec is left out of a finding that no spec review raised, since changing it
+// changes commitments rather than what the finding concerns. A baseline that was never saved, as for a finding imported without a dispatch
+// record, is unavailable; one saved but unreadable, damaged or missing a path the finding names is not established.
+function raisedInputs(root, finding) {
+  const requestId = raisingRequest(finding);
+  if (!requestId) return { available: false, requestId: null };
+  const file = projectFile(root, `.nightshift/runs/reviews/${requestId}/request.json`);
+  if (!fs.existsSync(file)) return { available: false, requestId };
+  let assignment;
+  try {
+    assignment = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    // A saved assignment that cannot be read cannot show what the finding was raised on.
+    return { available: true, established: false, requestId };
+  }
+  const context = assignment?.contextSnapshot ?? assignment?.snapshot;
+  const carried = [assignment?.snapshot, context].filter(Boolean);
+  if (carried.length === 0 || !carried.every(intactSnapshot)) return { available: true, established: false, requestId };
+  const governing = finding.reviewKind === 'spec' ? new Set() : new Set(Object.values(assignment.commitments ?? {}).map(value => value?.agreement?.spec).filter(nonempty));
+  const scope = scopeOf(finding);
+  if (!scope) return { available: true, established: true, requestId, inventory: context, governing };
+  const recorded = new Map([...context.files, ...assignment.snapshot.files].map(entry => [entry.path, entry]));
+  const paths = finding.reviewKind === 'spec' ? scope : namedPaths(finding);
+  if (!paths.every(entry => recorded.has(entry))) return { available: true, established: false, requestId };
+
+  return { available: true, established: true, requestId, files: [...new Set(paths)].map(entry => recorded.get(entry)) };
+}
+
+// Whether a finding's own inputs changed since it was raised. Without a saved baseline nothing can be compared, so the finding keeps the
+// checks it had before baselines were compared; a baseline that cannot be read or compared counts as changed, with its paths unknown.
+function raisedDrift(root, finding) {
+  const inputs = raisedInputs(root, finding);
+  const result = changedPaths => ({ changed: changedPaths === null || changedPaths.length > 0, established: changedPaths !== null, changedPaths, requestId: inputs.requestId });
+  if (!inputs.available) return { changed: false, established: false, changedPaths: [], requestId: inputs.requestId };
+  if (!inputs.established) return result(null);
+  if (inputs.inventory) {
+    const changed = differences(root, inputs.inventory);
+    return result(changed === null ? null : changed.filter(entry => !inputs.governing.has(entry)));
+  }
+  if (inputs.files.length === 0 || fresh(root, { files: inputs.files, digest: hash(JSON.stringify(inputs.files)) })) return result([]);
+
+  return result(changedFiles(root, inputs.files));
+}
+
+// A finding's baseline dispatch's saved assignment, or null when it cannot be read.
+function baselineAssignment(root, finding) {
+  const requestId = raisingRequest(finding);
+  if (!requestId) return null;
+  try {
+    return JSON.parse(fs.readFileSync(projectFile(root, `.nightshift/runs/reviews/${requestId}/request.json`), 'utf8'));
+  } catch {
+    // Without a readable baseline there is nothing to carry or route by; the comparison itself reports the baseline as unreadable.
+    return null;
+  }
+}
+
+// The files that a finding's baseline dispatch selected explicitly, beyond the project's ordinary inventory.
+function baselineIncludedPaths(root, finding) {
+  const included = baselineAssignment(root, finding)?.contextSnapshot?.includedPaths;
+
+  return Array.isArray(included) ? included.filter(nonempty) : [];
+}
+
+// What a dispatch that judges a finding copies so that its copy holds the finding's baseline, which follows the comparison: the paths of its
+// scope for a scoped finding, and for a finding without a scope, whose baseline is the whole copy, the files that copy selected explicitly,
+// an ignored or removed file among them.
+function baselineSelection(root, finding) {
+  return scopeOf(finding) ?? baselineIncludedPaths(root, finding);
+}
+
+// The paths that a copy judging a finding may not exclude, since its baseline copy held them: the scope of a scoped finding, and for one
+// without a scope every path its baseline copy recorded.
+function baselineHeld(root, finding) {
+  return scopeOf(finding) ?? (baselineAssignment(root, finding)?.contextSnapshot?.files ?? []).map(entry => entry?.path).filter(nonempty);
+}
+
+// Whether a continued review's copy covers a finding's current baseline, so that it can stand as the finding's baseline in its place: for a
+// scoped finding it recorded every path the finding names, and for one without a scope it carried every file the baseline selected
+// explicitly and excluded nothing the baseline did not. Judged before the continued review's closure is recorded, so the baseline is still
+// the earlier one.
+function recordsNamedPaths(root, review, finding) {
+  const context = review.contextSnapshot ?? review.snapshot ?? { files: [] };
+  const scope = scopeOf(finding);
+  if (scope) {
+    const recorded = new Set([...context.files, ...(review.snapshot?.files ?? [])].map(entry => entry.path));
+    return (finding.reviewKind === 'spec' ? scope : namedPaths(finding)).every(entry => recorded.has(entry));
+  }
+  const carried = new Set(context.includedPaths ?? []);
+  const baselineExcluded = new Set(baselineAssignment(root, finding)?.contextSnapshot?.excludedPaths ?? []);
+
+  return baselineIncludedPaths(root, finding).every(entry => carried.has(entry)) && (context.excludedPaths ?? []).every(entry => baselineExcluded.has(entry));
+}
+
+// Whether a finding a spec review raised lost one of its deciding inputs, its scope or, without one, its baseline's deciding snapshot: a
+// missing file, or one that can no longer be read as a regular project file, such as a hard link. A spec review cannot run without it, so
+// only restoring it can recover the finding. Judging never throws.
+function lostDecidingInput(root, finding) {
+  if (finding?.reviewKind !== 'spec') return false;
+  const deciding = scopeOf(finding) ?? (baselineAssignment(root, finding)?.snapshot?.files ?? []).map(entry => entry?.path).filter(nonempty);
+  const lost = entry => {
+    try {
+      return !fs.existsSync(projectFile(root, entry)) || !snapshotAdmits(root, entry);
+    } catch {
+      // A path the project refuses to read as a regular file, such as a hard link, cannot be a deciding input until it is restored.
+      return true;
+    }
+  };
+
+  return deciding.some(lost);
+}
+
+// The change to a finding's own inputs since it was raised, while it awaits validation and disposition, or null. A disposition authorizes
+// edits, so a disposed finding, its repair and closure included, is judged by the rules for disposed findings instead.
+function changedSinceRaised(root, finding) {
+  if (!finding || finding.disposition || finding.pendingClosure) return null;
+  const drift = raisedDrift(root, finding);
+
+  return drift.changed ? drift : null;
+}
+
+// Refuses a skeptic assignment or validation of findings whose own inputs changed after they were raised: a skeptic would judge other
+// content than its reviewer did, so a verdict would no longer test the claim as raised.
+function requireRaisedInputs(root, findings) {
+  const drifted = findings.map(finding => ({ finding, drift: changedSinceRaised(root, finding) })).filter(entry => entry.drift).map(entry => ({ ...entry, lost: lostDecidingInput(root, entry.finding) }));
+  const restore = 'restore the content its review saw, from context/diff.patch and context/manifest.json in that review\'s folder under .nightshift/runs/reviews';
+  requireCondition(drifted.length === 0, 'raised-inputs-changed', drifted.map(({ finding, drift, lost }) => {
+    const named = drift.established ? `changed since it was raised: ${drift.changedPaths.join(', ')}` : `its saved baseline in .nightshift/runs/reviews/${drift.requestId} could not be read, so whether its inputs changed is unknown`;
+    const route = lost ? `a spec review cannot run without the deciding input it lost, so only restoring it can recover it: ${restore}` : `${restore}, or resume or replace the reviewer that raised it, which then answers it on current inputs and makes them its new baseline`;
+    return `Finding ${finding.id}: ${named}; ${route}`;
+  }).join('. '));
+}
+
+// The paths that the findings of a target still lacking a disposition are bound to, which an edit would stale before those findings are
+// validated and disposed, and the findings without a resolved scope, for which any edit would; such a finding's named paths are still
+// listed, since they are the files it concerns.
+function heldPaths(targets) {
+  const paths = new Set();
+  const unscoped = [];
+  for (const target of targets) {
+    for (const finding of target.findings ?? []) {
+      if (finding.disposition) continue;
+      const scope = scopeOf(finding);
+      if (scope) scope.forEach(entry => paths.add(entry));
+      else {
+        unscoped.push(finding.id);
+        savedSurfaces(finding).forEach(surface => paths.add(surface.path));
+        savedBasis(finding).forEach(entry => paths.add(entry));
+      }
+    }
+  }
+
+  return { paths: [...paths].sort(), unscopedFindings: unscoped };
+}
+
 // The surface verdicts status names for a finding, or nothing before any were recorded.
 function surfaceVerdicts(finding) {
   const answers = finding.validation?.surfaces;
@@ -160,4 +329,4 @@ function surfaceVerdicts(finding) {
   return Array.isArray(answers) && answers.length > 0 ? answers.map(surface => ({ path: surface?.path, location: surface?.location, verdict: surface?.verdict })) : null;
 }
 
-module.exports = { claimSurfaces, consolidatedSurfaces, currencyRefusal, intactSnapshot, receiptCurrency, recordedSurfaces, changedFiles, savedBasis, savedSurfaces, scopeOf, singleFile, surfaceVerdicts, validateLeadSurfaces, validateSurfaceAnswers };
+module.exports = { baselineHeld, baselineSelection, changedSinceRaised, claimSurfaces, lostDecidingInput, consolidatedSurfaces, currencyRefusal, heldPaths, intactSnapshot, raisedDrift, receiptCurrency, recordsNamedPaths, recordedSurfaces, changedFiles, requireRaisedInputs, savedBasis, savedSurfaces, scopeOf, singleFile, surfaceVerdicts, validateLeadSurfaces, validateSurfaceAnswers };

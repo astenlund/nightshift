@@ -282,7 +282,8 @@ function validateClosures(report, request) {
     named.add(closure.id);
     requireCondition(typeof closure.closed === 'boolean', 'invalid-closure', 'A closure states whether the finding is closed');
     text(closure.evidence, 'closure.evidence');
-    if (!closure.closed && report.status === 'complete') requireCondition(report.findings.some(item => item.id === finding.localId), 'unmatched-closure', `A finding left open is reported again as finding ${finding.localId}`);
+    // A finding answered because its inputs changed before validation stays the record of its claim, so leaving it open repeats nothing.
+    if (!closure.closed && report.status === 'complete' && !finding.inputsChanged) requireCondition(report.findings.some(item => item.id === finding.localId), 'unmatched-closure', `A finding left open is reported again as finding ${finding.localId}`);
   }
 }
 
@@ -320,7 +321,10 @@ function listing(title, items) {
 function continuationBrief(request) {
   const context = request.continuationContext ?? {};
   const closure = 'For each finding listed as pending closure, return exactly one closures entry {id, closed, evidence}, with id the full id of the finding verbatim: closed true when the repair resolves it or it no longer applies, with the deciding evidence; closed false when it does not, and then report the remaining problem again as a finding whose id is that finding\'s localId. Where a finding lists confirmedSurfaces, close it only when each of them is repaired; a surface listed under refutedSurfaces owes no repair. Besides closures, assess the complete supplied artifact and cumulative change across every dimension, as any lead does.\n';
+  const changed = (context.changedSinceRaised ?? []).length === 0 ? '' : 'For each finding listed as changed since it was raised, whose files listed in changedPaths were edited before a skeptic validated it, return exactly one closures entry {id, closed, evidence}, with id the full id of the finding verbatim, judged on the current inputs: closed true when it no longer holds, closed false when it still does. Do not report such a finding again; your answer makes the current inputs the ones a skeptic validates it against.\n';
   return listing('Findings pending closure: repaired since they were raised, and not yet verified by their reviewer.', context.pendingClosures ?? [])
+    + listing('Findings changed since they were raised: edited before validation, and not yet validated or disposed.', context.changedSinceRaised ?? [])
+    + changed
     + listing('Dispositions recorded since your last imported report.', context.dispositionsSince ?? [])
     + listing('The record of the reviewer you stand in for: its findings with their verdicts, dispositions and repair state.', context.replacedFindings ?? [])
     + closure;
@@ -471,7 +475,7 @@ function buildPrompt(request, { workspace, host, probeFiles = request.probeFiles
   const execution = `If a deciding claim needs execution unavailable in your read-only tools, request a bounded probe in probes, with its purpose, exact executable/args, the paths of every project file whose content its result depends on, timeout and ASCII fixture files. An empty paths list declares a probe about the host or tools alone, whose result stays available after any edit, so declare a file whenever the result depends on its content. ${PROBE_TIMEOUT_RULE} The controller executes it in a separate private copy and returns raw command/output evidence for your independent assessment. That copy's root, the probe's working directory, holds the project files at their project-relative paths, not under project/, with no context/ folder, and is a new Git repository; each fixture file is written at its path relative to that root, replacing a project file of the same path, so name every path in args and files relative to it. Remain incomplete/unverified until that evidence is sufficient. A probe never authorizes canonical project repairs. ${probeFiles.length ? `Returned probe evidence for this assessment: ${probeFiles.join(', ')}; each may come from an earlier assessment, and gives its purpose, command and declared paths, so judge whether it still bears on the claim before relying on it.` : 'No probe evidence has been returned for this assessment yet.'}${(request.probeLeftOut ?? []).length ? ` Eligible stored results left out of this assessment, which a finding may still cite: ${JSON.stringify(request.probeLeftOut)}; a null supersededBy means the attachment limit left it out.` : ''}\n`;
   // The report schema is the same for every dispatch of a kind, so the request id and the fields this dispatch fills are named here.
   const fields = ['requestId', 'status', 'coverage', 'findings', 'probes', 'summary', 'toolFailure', ...(skeptic ? [] : ['closures', 'positions', 'applicability'])];
-  const empties = skeptic ? '' : ' Leave closures empty unless findings are listed as pending closure, positions empty unless this is a dialogue turn, and applicability empty unless this is a relevance turn.';
+  const empties = skeptic ? '' : ' Leave closures empty unless findings are listed as pending closure or as changed since they were raised, positions empty unless this is a dialogue turn, and applicability empty unless this is a relevance turn.';
   // A resumed Vibe session runs under its predecessor's system prompt, so the dispatch's own rules reach it through the turn prompt.
   const carried = sameCopy && rules ? `Applicable rules for this turn, which govern this assessment as the system prompt of a fresh dispatch would:\n${rules}\n` : '';
   return common + reviewModelBrief(request.reviewModel) + (specScope ? specScope + '\n\n' : '') + definitions + '\n\n' + role + acknowledgementBrief(request) + carried + checkBrief(request) + execution + (host === 'vibe' ? vibeRules(workspace) : '') + TOOL_FAILURE_RULE + '\n' + `\nReturn the requested structured report for request ${request.id} with requestId set to that id verbatim, ${fields.slice(1, -1).join(', ')} and ${fields.at(-1)}. Use an empty probes array when no execution evidence is missing.${empties}\n`;
@@ -594,7 +598,10 @@ async function dispatchReview(root, options, dependencies = {}) {
       // A continued dispatch belongs to the lineage of the reviewer it continues; a fresh one starts its own.
       continues: continuesRecord(continuation),
       lineage: continuation?.lineage ?? id,
-      pendingClosures: (options.continuationContext?.pendingClosures ?? []).map(finding => ({ id: finding.id, localId: finding.localId })),
+      pendingClosures: [
+        ...(options.continuationContext?.pendingClosures ?? []).map(finding => ({ id: finding.id, localId: finding.localId })),
+        ...(options.continuationContext?.changedSinceRaised ?? []).map(finding => ({ id: finding.id, localId: finding.localId, inputsChanged: true })),
+      ],
       relevance: options.relevance ?? null, ...retention,
       ...(options.reviewModel ? { reviewModel: options.reviewModel } : {}),
       dialogue: options.dialogue ?? null, acknowledgements: options.acknowledgements ?? [], continuationContext: options.continuationContext ?? null,

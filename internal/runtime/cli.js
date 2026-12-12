@@ -14,7 +14,7 @@ const { DEFAULT_REVIEW_TIMEOUT_MS, dispatchReview, readReceipt, selectionMetadat
 const { exhaustedLimit, remainingTime, requireDispatchFits } = require('./limits');
 const { eligibleCandidates } = require('./vibe');
 const { prepareProbe, runProbe } = require('./probes');
-const { savedBasis, savedSurfaces, scopeOf } = require('./finding-scope');
+const { baselineHeld, baselineSelection, heldPaths, recordedSurfaces, requireRaisedInputs, savedBasis, savedSurfaces, scopeOf } = require('./finding-scope');
 const { scratchStatus } = require('./scratch');
 const { awaitWorker } = require('./wait');
 const { admitEntry, executionResources, savedResources } = require('../releases/entry');
@@ -104,6 +104,32 @@ function confirmCompletedReport(store, state, request, resources) {
   return obligationBrief(store.update(request.actor, state.revision, request.action, current => transition(current, request), { recipientConfirmation: true }));
 }
 
+// What a dispatch's findings hold until they are recorded, named with its result: importing, validating and disposing them compare their
+// inputs with current files, so an edit made first stales them. A lead's findings hold the scopes import will resolve for them; a skeptic's
+// verdicts hold the scopes of the recorded findings they judge, and for a finding not yet recorded the paths of the claim it was assigned,
+// whose lead receipt must be imported first. Null for a receipt that carries no findings.
+function beforeEditing(task, receipt, claims = []) {
+  if (!Array.isArray(receipt.findings) || receipt.findings.length === 0) return null;
+  const skeptic = receipt.kind === 'skeptic';
+  let held;
+  let unrecorded = [];
+  if (skeptic) {
+    const judged = receipt.findings.map(verdict => task.findings.find(saved => saved.id === verdict.id)).filter(Boolean);
+    unrecorded = receipt.findings.map(verdict => verdict.id).filter(id => !task.findings.some(saved => saved.id === id));
+    const assigned = unrecorded.map(id => claims.find(claim => claim?.id === id)).filter(Boolean);
+    held = heldPaths([{ findings: judged.map(finding => ({ ...finding, disposition: null })) }]);
+    held.paths = [...new Set([...held.paths, ...assigned.flatMap(claim => [...(claim.surfaces ?? []).map(surface => surface.path), ...(claim.basis ?? [])])])].sort();
+  } else {
+    const resolved = receipt.findings.map(finding => ({ id: finding.id, reviewKind: receipt.kind, surfaces: finding.surfaces, basis: finding.basis, ...recordedSurfaces(finding, receipt, receipt.kind === 'spec') }));
+    held = heldPaths([{ findings: resolved }]);
+  }
+  const steps = skeptic ? 'Record each verdict with validate and each disposition with dispose' : 'Import this receipt with review, then validate and dispose its findings,';
+  const anywhere = held.unscopedFindings.length > 0 ? `; findings without a resolved scope hold every file until then: ${held.unscopedFindings.join(', ')}` : '';
+  const first = unrecorded.length > 0 ? `; import the lead receipt with review first for findings not yet recorded: ${unrecorded.join(', ')}` : '';
+
+  return { ...held, message: `${steps} before editing ${held.paths.length > 0 ? held.paths.join(', ') : 'the files they concern'}${anywhere}${first}` };
+}
+
 async function execute(root, request, dependencies = {}) {
   requireRuntimeAction(request);
   const target = require('./targets').runtimeTarget(request);
@@ -187,8 +213,32 @@ async function execute(root, request, dependencies = {}) {
         const target = targetById(snapshot, request.taskId);
         const resolved = resolveContinuation(store.root, snapshot, target, request.review);
         const relevant = request.review.relevance ? require('./relevance').resolveRelevance(store.root, snapshot, target, request.review.relevance) : null;
-        const paths = relevant ? relevant.original.kind === 'spec' ? relevant.original.snapshot.files.map(file => file.path) : relevant.original.contextSnapshot?.includedPaths ?? [] : request.review.artifactPaths ?? (target.agreement?.spec ? [target.agreement.spec] : undefined);
+        const selected = relevant ? relevant.original.kind === 'spec' ? relevant.original.snapshot.files.map(file => file.path) : relevant.original.contextSnapshot?.includedPaths ?? [] : request.review.artifactPaths ?? (target.agreement?.spec ? [target.agreement.spec] : undefined);
+        // The recorded findings this dispatch judges: a skeptic's, fresh or in a dialogue turn, and those a continuation answers because they
+        // changed since they were raised.
+        const judgedIds = request.review.kind === 'skeptic' ? request.review.dialogue?.findingIds ?? (request.review.findings ?? []).map(finding => finding?.id) : (resolved?.continuationContext?.changedSinceRaised ?? []).map(summary => summary.id);
+        const judged = judgedIds.map(id => target.findings.find(saved => saved.id === id)).filter(Boolean);
+        // Its copy holds each judged finding's baseline selection, an ignored or a removed file included, so that the copy can stand beside
+        // the baseline, and it may not exclude a file the finding's baseline copy held.
+        // Paths compare by file identity, as the inventory that applies an exclusion does, so an alias such as a case variant matches; an
+        // entry whose identity cannot be read compares by its spelling.
+        const identity = file => {
+          try {
+            return require('./evidence').fileIdentity(store.root, file).key;
+          } catch {
+            // Without an identity the spelling is all there is to compare.
+            return `path:${file}`;
+          }
+        };
+        const excluded = new Set((request.review.excludedPaths ?? []).map(identity));
+        const conflicts = excluded.size === 0 ? [] : judged.map(finding => ({ finding, paths: baselineHeld(store.root, finding).filter(file => excluded.has(identity(file))) })).filter(entry => entry.paths.length > 0);
+        requireCondition(conflicts.length === 0, 'conflicting-review-paths', `This dispatch excludes files that the baselines of the findings it judges held: ${conflicts.map(entry => `${entry.finding.id} (${entry.paths.join(', ')})`).join('; ')}`);
+        const selection = judged.flatMap(finding => baselineSelection(store.root, finding));
+        const paths = selection.length > 0 ? [...new Set([...(selected ?? []), ...selection])] : selected;
         if (request.review.kind === 'spec') requireCondition(require('./applicability').hasGoverningInput(store.root, paths, target.agreement?.spec), 'missing-governing-spec', 'Spec deciding inputs must include the configured governing artifact');
+        // A skeptic judges a recorded finding only on the inputs it was raised on. Checked on every read, so the refusal comes before anything
+        // is registered or launched and again after a Vibe pre-launch check.
+        if (request.review.kind === 'skeptic') requireRaisedInputs(store.root, judged);
 
         return { task: target, continued: resolved, relevance: relevant, artifactPaths: paths };
       };
@@ -227,7 +277,7 @@ async function execute(root, request, dependencies = {}) {
       }
       const suppliedFindings = continued?.findings.length ? continued.findings : request.review.findings;
       const assigned = request.review.kind === 'skeptic' ? (suppliedFindings ?? []).map(finding => task.findings.find(saved => saved.id === finding?.id)) : [];
-      const relevantFindingIds = [...(request.review.dialogue?.findingIds ?? []), ...(continued?.continuationContext?.pendingClosures ?? []).map(finding => finding.id)];
+      const relevantFindingIds = [...(request.review.dialogue?.findingIds ?? []), ...[...(continued?.continuationContext?.pendingClosures ?? []), ...(continued?.continuationContext?.changedSinceRaised ?? [])].map(finding => finding.id)];
       const decidingFindings = [...assigned, ...task.findings.filter(finding => relevantFindingIds.includes(finding.id))];
       const originals = reviewModelsForFindings(store.root, state, decidingFindings);
       const governed = task.kind === 'spec' ? governedBy(state.tasks, resolveGovernance(store.root, state.tasks), task.id) : [];
@@ -291,7 +341,9 @@ async function execute(root, request, dependencies = {}) {
           timeoutMs: attemptTimeoutMs,
         }, dependencies);
         updateWorker({ host: result.receipt.host, model: result.receipt.model, effort: result.receipt.effort, session: result.receipt.session, status: 'complete', receipt: result.receiptFile });
-        return result;
+        const held = beforeEditing(task, result.receipt, skepticFindings ?? []);
+
+        return held ? { ...result, beforeEditing: held } : result;
       } catch (error) {
         updateWorker({ status: error.code === 'termination-unverified' ? 'unverified' : 'failed', evidence: error.message });
         throw error;

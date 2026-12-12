@@ -254,7 +254,10 @@ function delivery(t, tasks) {
   const agent = (findings, session, probes = []) => options => {
     const assigned = request(options);
     const positions = assigned.dialogue && assigned.kind !== 'skeptic' ? assigned.dialogue.findingIds.map(id => ({ id, position: 'maintain', evidence: 'Still holds' })) : [];
-    const report = { requestId: assigned.id, status: probes.length ? 'incomplete' : 'complete', coverage: (assigned.kind === 'skeptic' ? [] : DIMENSIONS[assigned.kind === 'spec' ? 'spec' : 'code']).map(dimension => ({ dimension, evidence: 'Assessed' })), findings: typeof findings === 'function' ? findings(assigned) : findings, probes, summary: 'Done', toolFailure: '', ...(assigned.kind === 'skeptic' ? {} : { closures: [], positions, applicability: [] }) };
+    // A findings function may return the report's findings, or an object that adds a lead's closures.
+    const produced = typeof findings === 'function' ? findings(assigned) : findings;
+    const reported = Array.isArray(produced) ? { findings: produced, closures: [] } : produced;
+    const report = { requestId: assigned.id, status: probes.length ? 'incomplete' : 'complete', coverage: (assigned.kind === 'skeptic' ? [] : DIMENSIONS[assigned.kind === 'spec' ? 'spec' : 'code']).map(dimension => ({ dimension, evidence: 'Assessed' })), findings: reported.findings, probes, summary: 'Done', toolFailure: '', ...(assigned.kind === 'skeptic' ? {} : { closures: reported.closures ?? [], positions, applicability: [] }) };
     const events = [{ type: 'assistant', session_id: session, message: { model: options.model, content: [] } }, { type: 'result', session_id: session, subtype: 'success', is_error: false, structured_output: report }];
     fs.mkdirSync(options.artifacts, { recursive: true });
     fs.writeFileSync(path.join(options.artifacts, 'events.jsonl'), events.map(event => JSON.stringify(event)).join('\n') + '\n');
@@ -301,7 +304,8 @@ test('an edit to a basis file refuses the validation', async t => {
   const [finding] = f.store.read().tasks[0].findings;
   const skeptic = await f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [finding] });
   fs.writeFileSync(path.join(f.root, 'b.txt'), 'moved\n');
-  await assert.rejects(f.act({ action: 'validate', receipt: f.receiptPath(skeptic), findingId: finding.id }), { code: 'invalid-receipt', message: /b\.txt/ });
+  // The finding's own baseline is compared first, so the refusal also names the way of resuming its reviewer.
+  await assert.rejects(f.act({ action: 'validate', receipt: f.receiptPath(skeptic), findingId: finding.id }), { code: 'raised-inputs-changed', message: /b\.txt/ });
 });
 
 test('a skeptic takes its surfaces from the record, and importing a verdict needs exactly those', async t => {
@@ -663,4 +667,323 @@ test('the docs gate names a closing record\'s check, while a spec hold leaves it
   const reading = specReadiness(state, work);
   assert.match(reading.cause, /spec task spec-task has no complete independent spec assessment/);
   assert.doesNotMatch(`${reading.cause} ${reading.next}`, /Spec check/);
+});
+
+const briefWays = state => require('../internal/runtime/lifecycle').obligationBrief(state).conditions.flatMap(entry => entry.ways);
+const skepticWayFor = (ways, id) => ways.some(way => way.operation === 'dispatch' && way.fields.review.kind === 'skeptic' && (way.about ?? []).includes(id));
+
+test('a lead dispatch result names the files its findings hold, and status holds them until each finding is disposed', async t => {
+  const f = delivery(t);
+  const reviewed = await f.dispatch('code', [lead({ id: 'one', surfaces: [surface('a.txt')] }), lead({ id: 'two', surfaces: [], basis: [] })], 'lead');
+  assert.deepEqual(reviewed.beforeEditing.paths, ['a.txt']);
+  assert.deepEqual(reviewed.beforeEditing.unscopedFindings, ['two']);
+  assert.match(reviewed.beforeEditing.message, /Import this receipt with review, then validate and dispose its findings, before editing a\.txt; findings without a resolved scope hold every file until then: two/);
+  const imported = await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  const [one, two] = f.store.read().tasks[0].findings;
+  assert.deepEqual(imported.heldPaths, { paths: ['a.txt'], unscopedFindings: [two.id] }, 'the import result names the held paths');
+  const skeptic = await f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [one, two] });
+  assert.deepEqual(skeptic.beforeEditing.paths, ['a.txt']);
+  assert.match(skeptic.beforeEditing.message, /^Record each verdict with validate and each disposition with dispose before editing a\.txt/);
+  await f.act({ action: 'validate', receipt: f.receiptPath(skeptic), findingId: one.id });
+  await f.act({ action: 'validate', receipt: f.receiptPath(skeptic), findingId: two.id });
+  assert.deepEqual(require('../internal/runtime/lifecycle').obligationBrief(f.store.read()).heldPaths, { paths: ['a.txt'], unscopedFindings: [two.id] }, 'a validation alone releases nothing');
+  await dispose(f.act, one.id);
+  const disposed = await dispose(f.act, two.id);
+  assert.deepEqual(disposed.heldPaths, { paths: [], unscopedFindings: [] });
+  const empty = await f.dispatch('code', [], 'second-lead');
+  assert.equal(empty.beforeEditing, undefined, 'a receipt without findings holds nothing');
+});
+
+test('a skeptic is refused for a finding whose own files changed after it was raised, and status routes to restoring them or resuming its reviewer', async t => {
+  const f = delivery(t);
+  const reviewed = await f.dispatch('code', [lead({ id: 'one', surfaces: [surface('a.txt')] }), lead({ id: 'two', surfaces: [surface('b.txt')] })], 'lead');
+  await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  const [one, two] = f.store.read().tasks[0].findings;
+  fs.writeFileSync(path.join(f.root, 'unrelated.txt'), 'elsewhere\n');
+  fs.writeFileSync(path.join(f.root, 'a.txt'), 'alpha repaired before validation\n');
+  const workers = f.store.read().workers.length;
+  await assert.rejects(f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [one, two] }), { code: 'raised-inputs-changed', message: new RegExp(`Finding ${one.id}: changed since it was raised: a\\.txt; restore .*resume or replace the reviewer that raised it`) });
+  assert.equal(f.store.read().workers.length, workers, 'the refusal registered no worker');
+  const ways = briefWays(f.store.read());
+  assert.ok(!skepticWayFor(ways, one.id), JSON.stringify(ways));
+  assert.ok(skepticWayFor(ways, two.id), 'a finding whose files are unchanged still takes a skeptic, an unrelated edit notwithstanding');
+  assert.ok(ways.some(way => way.outside && way.step.includes(`${one.id} (a.txt)`)), JSON.stringify(ways));
+  assert.ok(ways.some(way => way.operation === 'dispatch' && way.fields.review.kind === 'code' && way.fields.review.resume === reviewed.receipt.requestId), JSON.stringify(ways));
+  // Restoring the reviewed content admits the skeptic again.
+  fs.writeFileSync(path.join(f.root, 'a.txt'), 'alpha changed\n');
+  const skeptic = await f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [one, two] });
+  await f.act({ action: 'validate', receipt: f.receiptPath(skeptic), findingId: one.id });
+});
+
+test('validate refuses a verdict for a finding whose files changed after it was raised, even from a skeptic current on them', async t => {
+  const f = delivery(t);
+  const reviewed = await f.dispatch('code', [lead()], 'lead');
+  const id = `${reviewed.receipt.requestId}:claim`;
+  fs.writeFileSync(path.join(f.root, 'a.txt'), 'alpha repaired before import\n');
+  // A skeptic dispatched before its finding was recorded is not checked at dispatch, and it saw the edited file.
+  const early = await f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [{ id, evidence: 'x', consequence: 'y', surfaces: [surface('a.txt')], basis: [] }] });
+  await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  await assert.rejects(f.act({ action: 'validate', receipt: f.receiptPath(early), findingId: id }), { code: 'raised-inputs-changed', message: /a\.txt/ });
+  assert.ok(!briefWays(f.store.read()).some(way => way.operation === 'validate'), 'status never offers the import the command refuses');
+  assert.deepEqual(early.beforeEditing.paths, ['a.txt'], 'a verdict for a finding not yet recorded names the claim it was assigned');
+  assert.match(early.beforeEditing.message, /import the lead receipt with review first for findings not yet recorded/);
+});
+
+test('validate names both recovery routes when a skeptic dispatched before an edit to the finding\'s file is imported after it', async t => {
+  const f = delivery(t);
+  const reviewed = await f.dispatch('code', [lead()], 'lead');
+  await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  const [finding] = f.store.read().tasks[0].findings;
+  const skeptic = await f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [finding] });
+  fs.writeFileSync(path.join(f.root, 'a.txt'), 'alpha repaired before validation\n');
+  await assert.rejects(f.act({ action: 'validate', receipt: f.receiptPath(skeptic), findingId: finding.id }), { code: 'raised-inputs-changed', message: /a\.txt.*resume or replace the reviewer that raised it/ });
+});
+
+test('a skeptic dialogue turn on a finding whose files changed after it was raised is refused, and so is the import of a reply from before the edit', async t => {
+  const f = delivery(t);
+  const reviewed = await f.dispatch('code', [lead()], 'lead');
+  await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  const [finding] = f.store.read().tasks[0].findings;
+  const skeptic = await f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [finding] });
+  await f.act({ action: 'validate', receipt: f.receiptPath(skeptic), findingId: finding.id });
+  const turn = resume => f.dispatch('skeptic', f.verdicts, 'skeptic', { resume, candidates: undefined, dialogue: { findingIds: [finding.id], message: 'Does it still stand?' } });
+  const reply = await turn(skeptic.receipt.requestId);
+  fs.writeFileSync(path.join(f.root, 'a.txt'), 'alpha repaired before disposition\n');
+  await assert.rejects(f.act({ action: 'validate', receipt: f.receiptPath(reply), findingId: finding.id }), { code: 'raised-inputs-changed', message: /a\.txt/ });
+  await assert.rejects(turn(reply.receipt.requestId), { code: 'raised-inputs-changed', message: /a\.txt/ });
+});
+
+test('a finding without a scope is compared with its whole raising inventory, so an added file refuses its skeptic', async t => {
+  const f = delivery(t);
+  const reviewed = await f.dispatch('code', [lead({ surfaces: [], basis: [] })], 'lead');
+  await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  const [finding] = f.store.read().tasks[0].findings;
+  assert.equal(finding.scope, undefined);
+  fs.writeFileSync(path.join(f.root, 'added.txt'), 'new implementation\n');
+  await assert.rejects(f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [finding] }), { code: 'raised-inputs-changed', message: /added\.txt/ });
+});
+
+test('a resume answering a finding on an untracked file that the early edit removed records that file, so a skeptic is admitted afterwards', async t => {
+  const f = delivery(t);
+  fs.writeFileSync(path.join(f.root, 'new.txt'), 'untracked addition\n');
+  const reviewed = await f.dispatch('code', [lead({ surfaces: [surface('new.txt')] })], 'lead');
+  await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  const [finding] = f.store.read().tasks[0].findings;
+  fs.rmSync(path.join(f.root, 'new.txt'));
+  const answered = await f.dispatch('code', () => ({ findings: [], closures: [{ id: finding.id, closed: true, evidence: 'The file is gone, so the claim no longer holds' }] }), 'lead', { resume: reviewed.receipt.requestId, candidates: undefined });
+  await f.act({ action: 'review', receipt: f.receiptPath(answered) });
+  const rebased = f.store.read().tasks[0].findings.find(item => item.id === finding.id);
+  const skeptic = await f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [rebased] });
+  assert.equal(skeptic.receipt.kind, 'skeptic');
+});
+
+// A delivery whose project ignores ignored.txt, which a review can still select explicitly.
+function deliveryWithIgnored(t, tasks) {
+  const f = delivery(t, tasks);
+  fs.writeFileSync(path.join(f.root, '.gitignore'), 'ignored.txt\n');
+  fs.writeFileSync(path.join(f.root, 'ignored.txt'), 'selected on purpose\n');
+
+  return f;
+}
+
+const contextPaths = result => JSON.parse(fs.readFileSync(path.join(path.dirname(result.receiptFile), 'request.json'), 'utf8')).contextSnapshot.files.map(file => file.path);
+
+test('a skeptic copy holds every path its findings name, an explicitly selected ignored file included', async t => {
+  const f = deliveryWithIgnored(t);
+  const reviewed = await f.dispatch('code', [lead({ basis: ['ignored.txt'] })], 'lead', { artifactPaths: ['ignored.txt'] });
+  await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  const [finding] = f.store.read().tasks[0].findings;
+  assert.deepEqual(finding.scope, ['a.txt', 'ignored.txt']);
+  const skeptic = await f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [finding] });
+  assert.ok(contextPaths(skeptic).includes('ignored.txt'), JSON.stringify(contextPaths(skeptic)));
+});
+
+test('a resume answering an unscoped finding carries the raising review\'s explicit selection, so an edited ignored file stays compared', async t => {
+  const f = deliveryWithIgnored(t);
+  const reviewed = await f.dispatch('code', [lead({ surfaces: [], basis: [] })], 'lead', { artifactPaths: ['ignored.txt'] });
+  await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  const [finding] = f.store.read().tasks[0].findings;
+  fs.writeFileSync(path.join(f.root, 'ignored.txt'), 'edited before validation\n');
+  await assert.rejects(f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [finding] }), { code: 'raised-inputs-changed', message: /ignored\.txt/ });
+  const answered = await f.dispatch('code', () => ({ findings: [], closures: [{ id: finding.id, closed: false, evidence: 'Still holds' }] }), 'lead', { resume: reviewed.receipt.requestId, candidates: undefined });
+  assert.ok(contextPaths(answered).includes('ignored.txt'), JSON.stringify(contextPaths(answered)));
+  await f.act({ action: 'review', receipt: f.receiptPath(answered) });
+  const rebased = f.store.read().tasks[0].findings.find(item => item.id === finding.id);
+  const skeptic = await f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [rebased] });
+  assert.equal(skeptic.receipt.kind, 'skeptic');
+});
+
+test('a spec review finding whose deciding input was removed before validation is routed only to restoring it', async t => {
+  const f = delivery(t, [{ id: 'work', title: 'Spec', kind: 'spec', agreement: { source: 'User', outcome: 'Governed', spec: 'spec.md' } }]);
+  const reviewed = await f.dispatch('spec', [lead({ surfaces: [surface('spec.md')] })], 'lead', { artifactPaths: ['spec.md', 'b.txt'] });
+  await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  const [finding] = f.store.read().tasks[0].findings;
+  fs.rmSync(path.join(f.root, 'b.txt'));
+  const ways = briefWays(f.store.read());
+  assert.ok(ways.some(way => way.outside && way.step.includes(finding.id)), JSON.stringify(ways));
+  assert.ok(!ways.some(way => way.operation === 'dispatch' && way.fields.review.resume === reviewed.receipt.requestId), 'a spec review cannot run without its deciding input, so no resume is offered');
+  const refused = await f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [finding] }).then(() => null, error => error);
+  assert.equal(refused?.code, 'raised-inputs-changed');
+  assert.match(refused.message, /only restoring it can recover it/);
+  assert.doesNotMatch(refused.message, /resume or replace/, 'the refusal offers the same single route as status');
+});
+
+test('a spec review finding without a scope that lost only a surrounding file is still offered its reviewer\'s resume', async t => {
+  const f = delivery(t, [{ id: 'work', title: 'Spec', kind: 'spec', agreement: { source: 'User', outcome: 'Governed', spec: 'spec.md' } }]);
+  const reviewed = await f.dispatch('spec', [lead({ surfaces: [surface('spec.md')] })], 'lead', { artifactPaths: ['spec.md'] });
+  await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  // An earlier release saved this spec finding without a scope, so its baseline is the whole copy.
+  f.store.update(f.actor, f.store.read().revision, 'fixture-earlier-release', state => { delete state.tasks[0].findings[0].scope; });
+  const [finding] = f.store.read().tasks[0].findings;
+  fs.rmSync(path.join(f.root, 'a.txt'));
+  const ways = briefWays(f.store.read());
+  assert.ok(ways.some(way => way.outside && way.step.includes(`${finding.id} (a.txt)`)), JSON.stringify(ways));
+  assert.ok(ways.some(way => way.operation === 'dispatch' && way.fields.review.resume === reviewed.receipt.requestId), JSON.stringify(ways));
+});
+
+test('a skeptic dispatch may exclude a file the raising lead selected outside the finding\'s scope', async t => {
+  const f = deliveryWithIgnored(t);
+  const reviewed = await f.dispatch('code', [lead()], 'lead', { artifactPaths: ['ignored.txt'] });
+  await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  const [finding] = f.store.read().tasks[0].findings;
+  assert.deepEqual(finding.scope, ['a.txt']);
+  fs.writeFileSync(path.join(f.root, 'ignored.txt'), 'the user changed this unrelated file\n');
+  const skeptic = await f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [finding], excludedPaths: ['ignored.txt'] });
+  assert.ok(!contextPaths(skeptic).includes('ignored.txt'), JSON.stringify(contextPaths(skeptic)));
+});
+
+test('a dispatch judging an unscoped finding may not exclude a file its whole baseline copy held, a resume included', async t => {
+  const f = delivery(t);
+  const reviewed = await f.dispatch('code', [lead({ surfaces: [], basis: [] })], 'lead');
+  await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  const [finding] = f.store.read().tasks[0].findings;
+  await assert.rejects(f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [finding], excludedPaths: ['b.txt'] }), { code: 'conflicting-review-paths', message: /b\.txt/ });
+  fs.writeFileSync(path.join(f.root, 'b.txt'), 'beta edited before validation\n');
+  await assert.rejects(f.dispatch('code', () => ({ findings: [], closures: [{ id: finding.id, closed: false, evidence: 'Still holds' }] }), 'lead', { resume: reviewed.receipt.requestId, candidates: undefined, excludedPaths: ['b.txt'] }), { code: 'conflicting-review-paths', message: /b\.txt/ });
+});
+
+test('status offers a resume for a lineage when only some of its changed spec findings lost a deciding input', async t => {
+  const f = delivery(t, [{ id: 'work', title: 'Spec', kind: 'spec', agreement: { source: 'User', outcome: 'Governed', spec: 'spec.md' } }]);
+  const first = await f.dispatch('spec', [lead({ id: 'first', surfaces: [surface('spec.md')] })], 'lead', { artifactPaths: ['spec.md'] });
+  await f.act({ action: 'review', receipt: f.receiptPath(first) });
+  fs.writeFileSync(path.join(f.root, 'detail.md'), 'more requirements\n');
+  const second = await f.dispatch('spec', [lead({ id: 'second', surfaces: [surface('spec.md')] })], 'lead', { resume: first.receipt.requestId, candidates: undefined, artifactPaths: ['spec.md', 'detail.md'] });
+  await f.act({ action: 'review', receipt: f.receiptPath(second) });
+  const [kept, lost] = f.store.read().tasks[0].findings;
+  fs.writeFileSync(path.join(f.root, 'spec.md'), 'requirements edited before validation\n');
+  fs.rmSync(path.join(f.root, 'detail.md'));
+  const ways = briefWays(f.store.read());
+  assert.ok(ways.some(way => way.outside && way.step.includes(kept.id) && way.step.includes(lost.id)), JSON.stringify(ways));
+  assert.ok(ways.some(way => way.operation === 'dispatch' && way.fields.review.resume === second.receipt.requestId), JSON.stringify(ways));
+  let context;
+  await f.dispatch('spec', assigned => { context = assigned.continuationContext; return { findings: [], closures: [{ id: kept.id, closed: false, evidence: 'Still holds' }] }; }, 'lead', { resume: second.receipt.requestId, candidates: undefined });
+  assert.deepEqual(context.changedSinceRaised.map(item => item.id), [kept.id]);
+});
+
+test('a spec finding whose deciding input became a hard link is routed to restoring it, and status still reads', async t => {
+  const f = delivery(t, [{ id: 'work', title: 'Spec', kind: 'spec', agreement: { source: 'User', outcome: 'Governed', spec: 'spec.md' } }]);
+  const reviewed = await f.dispatch('spec', [lead({ surfaces: [surface('spec.md')] })], 'lead', { artifactPaths: ['spec.md'] });
+  await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  const [finding] = f.store.read().tasks[0].findings;
+  fs.linkSync(path.join(f.root, 'spec.md'), path.join(f.root, 'linked.md'));
+  const ways = briefWays(f.store.read());
+  assert.ok(ways.some(way => way.outside && way.step.includes(finding.id)), JSON.stringify(ways));
+  assert.ok(!ways.some(way => way.operation === 'dispatch' && way.fields.review.resume === reviewed.receipt.requestId), JSON.stringify(ways));
+  await assert.rejects(f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [finding] }), { code: 'raised-inputs-changed', message: /only restoring it can recover it/ });
+});
+
+test('the exclusion guard compares file identities, so a case variant of a baseline file is refused too', async t => {
+  const f = delivery(t);
+  if (!fs.existsSync(path.join(f.root, 'B.TXT'))) return t.skip('the filesystem is case-sensitive');
+  const reviewed = await f.dispatch('code', [lead({ surfaces: [], basis: [] })], 'lead');
+  await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  const [finding] = f.store.read().tasks[0].findings;
+  await assert.rejects(f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [finding], excludedPaths: ['B.TXT'] }), { code: 'conflicting-review-paths', message: /b\.txt/ });
+});
+
+test('a spec finding whose deciding input was replaced by a directory is routed only to restoring it', async t => {
+  const f = delivery(t, [{ id: 'work', title: 'Spec', kind: 'spec', agreement: { source: 'User', outcome: 'Governed', spec: 'spec.md' } }]);
+  const reviewed = await f.dispatch('spec', [lead({ surfaces: [surface('b.txt')] })], 'lead', { artifactPaths: ['spec.md', 'b.txt'] });
+  await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  const [finding] = f.store.read().tasks[0].findings;
+  fs.rmSync(path.join(f.root, 'b.txt'));
+  fs.mkdirSync(path.join(f.root, 'b.txt'));
+  const ways = briefWays(f.store.read());
+  assert.ok(ways.some(way => way.outside && way.step.includes(finding.id)), JSON.stringify(ways));
+  assert.ok(!ways.some(way => way.operation === 'dispatch' && way.fields.review.resume === reviewed.receipt.requestId), JSON.stringify(ways));
+  await assert.rejects(f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [finding] }), { code: 'raised-inputs-changed', message: /only restoring it can recover it/ });
+});
+
+test('a carried closing finding without a disposition keeps its paths held across a replaced closing record', async t => {
+  const f = delivery(t);
+  const carried = { id: 'carried', localId: 'c', severity: 'minor', consequence: 'c', evidence: 'e', reviewKind: 'docs', surfaces: [surface('a.txt')], basis: [], scope: ['a.txt'], validation: null, disposition: null };
+  f.store.update(f.actor, f.store.read().revision, 'fixture-carried', state => { state.closing = { ...(state.closing ?? {}), carriedFindings: [carried] }; });
+  assert.deepEqual(require('../internal/runtime/lifecycle').obligationBrief(f.store.read()).heldPaths, { paths: ['a.txt'], unscopedFindings: [] });
+});
+
+test('a lead dispatch result counts a finding naming a path outside its copy as unscoped, as import will', async t => {
+  const f = delivery(t);
+  const reviewed = await f.dispatch('code', [lead({ id: 'outside', surfaces: [surface('a.txt'), surface('gone.txt')] })], 'lead');
+  assert.deepEqual(reviewed.beforeEditing.unscopedFindings, ['outside']);
+  assert.deepEqual(reviewed.beforeEditing.paths, ['a.txt', 'gone.txt'], 'the warning still names the files an unscoped finding names');
+  assert.match(reviewed.beforeEditing.message, /findings without a resolved scope hold every file until then: outside/);
+  await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  const [finding] = f.store.read().tasks[0].findings;
+  assert.equal(finding.scope, undefined, 'import resolves the same finding to no scope');
+});
+
+test('a resumed reviewer answers a changed finding on current inputs without repeating it, and its answer becomes the finding\'s baseline', async t => {
+  const f = delivery(t);
+  const reviewed = await f.dispatch('code', [lead()], 'lead');
+  await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  const [finding] = f.store.read().tasks[0].findings;
+  fs.writeFileSync(path.join(f.root, 'a.txt'), 'alpha repaired before validation\n');
+  let context;
+  let pending;
+  const answered = await f.dispatch('code', assigned => {
+    context = assigned.continuationContext;
+    pending = assigned.pendingClosures;
+    return { findings: [], closures: [{ id: finding.id, closed: false, evidence: 'Still holds on the edited file' }] };
+  }, 'lead', { resume: reviewed.receipt.requestId, candidates: undefined });
+  assert.deepEqual(context.changedSinceRaised.map(item => [item.id, item.changedPaths]), [[finding.id, ['a.txt']]]);
+  assert.deepEqual(context.pendingClosures, []);
+  assert.deepEqual(pending, [{ id: finding.id, localId: 'claim', inputsChanged: true }]);
+  await f.act({ action: 'review', receipt: f.receiptPath(answered) });
+  const rebased = f.store.read().tasks[0].findings.find(item => item.id === finding.id);
+  assert.equal(Object.hasOwn(rebased, 'raisedInputsFrom'), false, 'the baseline moves through the closure, not a field on the finding');
+  assert.deepEqual(rebased.closures.map(item => [item.requestId, item.closed, item.inputsChanged]), [[answered.receipt.requestId, false, true]]);
+  assert.equal(f.store.read().tasks[0].findings.length, 1, 'an open answer repeats no finding');
+  const skeptic = await f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [rebased] });
+  await f.act({ action: 'validate', receipt: f.receiptPath(skeptic), findingId: finding.id });
+});
+
+test('a finding without a saved baseline keeps the checks it had, and a disposed finding is not held back by its repair', async t => {
+  const f = delivery(t);
+  const reviewed = await f.dispatch('code', [lead({ id: 'old' }), lead({ id: 'new', surfaces: [surface('b.txt')] })], 'lead');
+  await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  const [old, fresh] = f.store.read().tasks[0].findings;
+  // An earlier release's import recorded no raising dispatch.
+  f.store.update(f.actor, f.store.read().revision, 'fixture-earlier-release', state => { state.tasks[0].findings[0].raisedBy = { requestId: null, lineage: null }; });
+  fs.writeFileSync(path.join(f.root, 'a.txt'), 'alpha edited\n');
+  const skeptic = await f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: f.store.read().tasks[0].findings });
+  await f.act({ action: 'validate', receipt: f.receiptPath(skeptic), findingId: old.id });
+  await f.act({ action: 'validate', receipt: f.receiptPath(skeptic), findingId: fresh.id });
+  await f.act({ action: 'dispose', findingId: old.id, disposition: 'skip', reason: 'Accepted', obligation: { classification: 'optional', basis: 'x' } });
+  await dispose(f.act, fresh.id);
+  fs.writeFileSync(path.join(f.root, 'b.txt'), 'beta repaired\n');
+  await f.act({ action: 'repair', findingIds: [fresh.id] });
+  const ways = briefWays(f.store.read());
+  assert.ok(!ways.some(way => way.outside && way.step.includes(fresh.id)), JSON.stringify(ways));
+});
+
+test('an edit to the governing spec leaves a code finding\'s baseline current, while a spec review finding is bound to its deciding inputs', async t => {
+  const f = delivery(t, [{ id: 'work', title: 'Work', agreement: { source: 'User', outcome: 'Governed', spec: 'spec.md', specReviewed: true, specReviewModelSha256: fixtureReviewModelSha256 } }]);
+  const reviewed = await f.dispatch('code', [lead()], 'lead');
+  await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  const [finding] = f.store.read().tasks[0].findings;
+  assert.deepEqual(finding.scope, ['a.txt', 'spec.md']);
+  fs.writeFileSync(path.join(f.root, 'spec.md'), 'requirements amended\n');
+  assert.equal(require('../internal/runtime/finding-scope').changedSinceRaised(f.root, finding), null);
+  const specFinding = { ...finding, reviewKind: 'spec', scope: ['spec.md'] };
+  assert.deepEqual(require('../internal/runtime/finding-scope').changedSinceRaised(f.root, specFinding).changedPaths, ['spec.md']);
 });

@@ -2151,6 +2151,36 @@ test('a repaired minor finding of the closing record owes no closure and holds c
   assert.deepEqual({ pendingClosure: repaired.pendingClosure, route, beforeFresh, afterFresh }, { pendingClosure: undefined, route: { next: 'fresh-assessment', resumeTargets: [], freshDue: ['docs'] }, beforeFresh: 'closing-review-unresolved', afterFresh: 'complete' });
 });
 
+test('a raising docs reviewer answering an undisposed closing finding on changed inputs keeps the closing accounting current', t => {
+  // Arrange
+  const f = lifecycleFixture(t, [{ id: 'code', title: 'Code', agreement: { source: 'User', outcome: 'Accepted behavior' } }]);
+  f.check('code');
+  f.review('code', f.assessment('code', ['code']));
+  f.act({ action: 'advance', taskId: 'code' });
+  f.review('code', f.assessment('docs', ['code']));
+  f.act({ action: 'advance', taskId: 'code' });
+  f.act({ action: 'advance', taskId: 'code', evidence: 'Documented' });
+  f.act({ action: 'retrospective', evidence: 'Retrospective recorded' });
+  f.act({ action: 'triage', evidence: 'Follow-ups triaged' });
+  f.write('.nightshift/BUGS.md', '# Bugs\n\nTracked follow-up.\n');
+  f.review(CLOSING_TARGET, f.assessment('docs', ['code'], { findings: [finding('wording', 'minor')] }));
+  const raised = f.store.read().closing.docs.findings.at(-1);
+  const fingerprint = JSON.stringify(Object.keys(raised).sort());
+
+  // Act
+  f.write('.nightshift/BUGS.md', '# Bugs\n\nTracked follow-up, reworded early.\n');
+  const raising = raised.raisedBy.requestId;
+  f.review(CLOSING_TARGET, f.continued('docs', ['code'], { lineage: raised.raisedBy.lineage, continues: { kind: 'resumed', requestId: raising, session: `${raising}-session` }, closures: [{ id: raised.id, closed: false, evidence: 'Still holds on the edited entry' }] }));
+  const answered = f.store.read().closing.docs.findings.find(item => item.id === raised.id);
+
+  // Assert
+  assert.equal(f.store.read().progress?.status, 'current');
+  assert.equal(answered.closures.length, 1);
+  assert.equal(answered.closures[0].inputsChanged, true);
+  assert.ok(answered.closures[0].progressBinding, 'a closing closure carries its progress binding');
+  assert.equal(JSON.stringify(Object.keys(answered).filter(key => key !== 'closures').sort()), JSON.stringify(JSON.parse(fingerprint).filter(key => key !== 'closures')), 'the answer adds no other field to the finding');
+});
+
 test('a repaired minor closing finding is carried across a replaced closing record and still holds completion until a fresh closing review', t => {
   // Arrange
   // A run of one lore task has no docs gate, so only the closing record can require a docs-kind assessment of the repair.

@@ -7,6 +7,7 @@ const { hash, projectFile } = require('./evidence');
 const { isPrivateCopyDirectory } = require('./copies');
 const { workerIsActive } = require('./workers');
 const { requirePermittedEffort } = require('./models');
+const { changedSinceRaised, lostDecidingInput } = require('./finding-scope');
 const { AGENT, PLUGIN_STORE, recordedHome } = require('./vibe');
 
 // A reviewer's lineage: the request id of the fresh dispatch it began with. Resumed and replacement dispatches carry the lineage of
@@ -203,10 +204,13 @@ function resolveContinuation(root, state, target, review) {
     return { candidates, continuation, continuationContext: { dialogueFindings: named.map(findingSummary) }, findings: kind === 'skeptic' ? named : [] };
   }
   const lastReport = target.reviews.filter(review => !review.relevance && lineageOf(review) === lineage).at(-1)?.revision ?? -1;
+  // A spec finding that lost a deciding input recovers only by its restoration, so no answer is asked of it.
+  const changed = target.findings.filter(raised).map(finding => ({ finding, drift: changedSinceRaised(root, finding) })).filter(entry => entry.drift && !lostDecidingInput(root, entry.finding));
   return {
     candidates, continuation, findings: [],
     continuationContext: {
       pendingClosures: target.findings.filter(finding => finding.pendingClosure?.lineage === lineage).map(findingSummary),
+      changedSinceRaised: changed.map(({ finding, drift }) => ({ ...findingSummary(finding), changedPaths: drift.changedPaths })),
       dispositionsSince: target.findings.filter(finding => raised(finding) && (finding.dispositionRevision ?? -1) > lastReport).map(finding => ({ id: finding.id, localId: finding.localId, verdict: finding.validation?.verdict ?? null, disposition: finding.disposition, reason: finding.reason ?? null })),
       replacedFindings: resumed ? [] : target.findings.filter(raised).map(findingSummary),
     },

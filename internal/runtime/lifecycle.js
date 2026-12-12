@@ -18,7 +18,7 @@ const { latestDecision, missingInputs, relevanceCoversTask, applicability, asses
 const { BACKLOG_FILES, DOCUMENTATION_DIRECTORIES, governingArtifacts, ignoresDocumentationPaths, isDocumentationPath, isRootDocumentation, partitionDocumentationChanges } = require('./documentation-paths');
 const { validReportDelivery } = require('./report-delivery');
 const { invalidateContinuation, continuationForRequest } = require('./continuation-health');
-const { currencyRefusal, receiptCurrency, recordedSurfaces, savedSurfaces, scopeOf, surfaceVerdicts, validateSurfaceAnswers } = require('./finding-scope');
+const { changedSinceRaised, currencyRefusal, heldPaths, lostDecidingInput, receiptCurrency, recordedSurfaces, recordsNamedPaths, requireRaisedInputs, savedSurfaces, scopeOf, surfaceVerdicts, validateSurfaceAnswers } = require('./finding-scope');
 const { linkValues, resolveGovernance, specLink, specReadiness, specReadinessRefusal, specReadinessStatus, usableSpec } = require('./spec-readiness');
 const { CONDITION_ACTIONS, CONDITION_CODES, RUN, UNEVALUATED, collect, condition, deduplicated, operation, outside, refusal, refusalConditions, runWide, throwFirst } = require('./conditions');
 const { DECISION_KIND, applicabilityCall, codeCarriers, settlesHold, decidedCoveragePaths, decidedSnapshotPaths, decisionHoldsBaseline, decisionList, decisionStatus, holdRoute, listedPaths, outsideDocumentationBrief, outsideDocumentationHold, outsideDocumentationNext, outsideDocumentationRefusal, staleWayForward } = require('./closing-hold');
@@ -90,7 +90,10 @@ function admitReviewReceipt(root, state, taskId, receipt, originOf = () => null)
 // it returns with the receipt.
 function admitValidationReceipt(root, state, taskId, receipt, findingId) {
   const validated = targetById(state, taskId).findings.find(finding => finding.id === findingId);
-  const read = require('./review').readReceipt(root, receipt, state, taskId, { scopesFor: () => [validated ? require('./finding-scope').scopeOf(validated) : null] });
+  // A finding whose own inputs changed since it was raised takes no verdict, a dialogue reply's included, and that refusal, which names both
+  // ways forward, comes before the receipt's own currency check, which would name only the generic ones.
+  requireRaisedInputs(root, [validated].filter(Boolean));
+  const read =require('./review').readReceipt(root, receipt, state, taskId, { scopesFor: () => [validated ? require('./finding-scope').scopeOf(validated) : null] });
   requireCondition(read.kind === 'skeptic', 'skeptic-required', 'Validation needs a skeptic assignment');
   const verdict = read.findings.find(finding => finding.id === findingId);
   requireCondition(verdict, 'missing-validation', 'Skeptic report did not validate this finding');
@@ -852,14 +855,26 @@ const STALE_DOCS_REVIEW = 'The latest docs review is stale on current inputs';
 
 // Closures in a complete report of a continued lead end the pending closure of each finding of its lineage it records closed; an
 // incomplete report's closures are not recorded. Every recorded closure stays on its finding as evidence.
-function recordClosures(target, review, lineage, revision) {
+function recordClosures(root, target, review, lineage, revision) {
   if (!review.continues || review.status !== 'complete') return;
   for (const closure of review.closures ?? []) {
     const finding = target.findings.find(candidate => candidate.id === closure.id);
+    // A closure for a finding of this lineage that awaits no closure answered it on inputs changed before its validation, which the
+    // dispatch could ask only of an undisposed finding. Its inputsChanged mark makes the inputs that dispatch copied the ones a skeptic
+    // validates the finding against, provided that copy recorded every path the finding names.
+    if (finding && !finding.pendingClosure && !finding.disposition && finding.raisedBy?.lineage === lineage) {
+      finding.closures = [...(finding.closures ?? []), closureRecord(target, finding, review, closure, revision, recordsNamedPaths(root, review, finding) ? { inputsChanged: true } : {})];
+      continue;
+    }
     if (finding?.pendingClosure?.lineage !== lineage) continue;
-    finding.closures = [...(finding.closures ?? []), { requestId: review.requestId, closed: closure.closed, evidence: closure.evidence, revision, ...(target.kind === 'closing' ? { progressBinding: structuredClone(finding.progressBinding) } : {}) }];
+    finding.closures = [...(finding.closures ?? []), closureRecord(target, finding, review, closure, revision)];
     if (closure.closed) delete finding.pendingClosure;
   }
+}
+
+// A reviewer's closure as a finding records it, with the progress binding closing accounting validates on a closing-record finding.
+function closureRecord(target, finding, review, closure, revision, marks = {}) {
+  return { requestId: review.requestId, closed: closure.closed, evidence: closure.evidence, revision, ...marks, ...(target.kind === 'closing' ? { progressBinding: structuredClone(finding.progressBinding) } : {}) };
 }
 
 function latestByKind(owner, state) {
@@ -1205,8 +1220,12 @@ function routingWays(root, state, target, progress = reviewProgress(root, state,
       || !finding.disposition && !admitsDisposition(state, target, finding)
       || finding.disposition === 'implement' && !finding.repaired && !evidenceCommitmentsCurrent(state, target, finding.validation));
     const undisposed = target.findings.filter(finding => finding.validation && finding.validation.verdict !== 'unverified' && !finding.disposition);
+    // A finding whose own inputs changed after it was raised takes no skeptic until they are restored or its reviewer answers it again.
+    const drifted = unvalidated.filter(finding => changedSinceRaised(root, finding));
+    const validating = unvalidated.filter(finding => !drifted.includes(finding));
     return [
-      ...(unvalidated.length > 0 ? dispatchWays(state, { taskId, review: { kind: 'skeptic' } }, unvalidated.map(finding => finding.id)) : []),
+      ...driftWays(root, state, target, drifted),
+      ...(validating.length > 0 ? dispatchWays(state, { taskId, review: { kind: 'skeptic' } }, validating.map(finding => finding.id)) : []),
       ...undisposed.filter(finding => !unvalidated.includes(finding)).map(finding => operation('dispose', { taskId, findingId: finding.id })),
     ];
   }
@@ -1223,6 +1242,25 @@ function routingWays(root, state, target, progress = reviewProgress(root, state,
     return [...closures, ...(dispatching ? fresh.filter(way => way.operation !== 'review') : fresh)];
   }
   return progress.next === 'fresh-assessment' ? fresh : [];
+}
+
+// The ways for findings whose own inputs changed after they were raised, for each raising lineage: restore what its review saw, or resume or
+// replace that reviewer, whose continuation receives these findings to answer on current inputs, which become their new baseline.
+function driftWays(root, state, target, drifted) {
+  const lineages = [...new Set(drifted.map(finding => finding.raisedBy?.lineage ?? null))];
+  return lineages.flatMap(lineage => {
+    const findings = drifted.filter(finding => (finding.raisedBy?.lineage ?? null) === lineage);
+    const drifts = findings.map(finding => ({ finding, drift: changedSinceRaised(root, finding) }));
+    const changes = drifts.map(({ finding, drift }) => `${finding.id} (${drift.established ? drift.changedPaths.join(', ') : 'its saved baseline cannot be read'})`);
+    const restore = outside(`Restore the content these findings were raised on, from context/diff.patch and context/manifest.json in the raising review's folder under .nightshift/runs/reviews: ${changes.join('; ')}`);
+    const requestId = lineage ? latestDispatchOf(root, state, target, lineage) : null;
+    // A spec review cannot run without a deciding input, so a finding that lost one recovers only by restoring it; the continuation still
+    // answers the lineage's other changed findings, and leaves those out.
+    if (!requestId || drifts.every(({ finding }) => lostDecidingInput(root, finding))) return [restore];
+    const kind = findingKind(findings[0], target);
+
+    return [restore, ...continuationWays(root, state, { taskId: target.id, review: { kind, [closureRoute(root, state, requestId) === 'replace' ? 'replaces' : 'resume']: requestId } })];
+  });
 }
 
 // The ways that record the pending closures of a target, in the order the routing lists them: every closure import that needs no model
@@ -2050,7 +2088,7 @@ function closedBrief(state) {
     resourceMode: state.resourceMode ?? 'legacy', resources: state.resources ?? null, executionResources: require('../releases/entry').executionResources(state),
     // The closed record still shows what the user settled, each decision reading closed.
     ...(!isReviewContext(state) ? { userDecisions: decisionStatus(state.root, state) } : {}),
-    next: [], blockers: [], workers: [], followups: [],
+    next: [], blockers: [], heldPaths: { paths: [], unscopedFindings: [] }, workers: [], followups: [],
   };
 }
 
@@ -2115,6 +2153,8 @@ function buildObligationBrief(state, root, options) {
     // What the complete delivery holds back from the next handover, judged by the caller that can read the store's history.
     ...(!isReviewContext(state) && state.status === 'complete' && (options.handoverOutcome !== undefined || options.verifyFreshness === false) ? { handoverOutcome: options.verifyFreshness === false ? 'reconcile at acceptance' : options.handoverOutcome } : {}),
     blockers: active.filter(task => task.blocker).map(task => ({ id: task.id, blocker: task.blocker })),
+    // The files that the findings still lacking a disposition are bound to: editing one before they are validated and disposed stales them.
+    heldPaths: heldPaths([...state.tasks, ...(state.closing?.docs ? [state.closing.docs] : []), { findings: state.closing?.carriedFindings ?? [] }]),
     workers: state.workers.filter(workerIsActive),
     followups: state.followups.filter(item => item.status !== 'resolved'),
     // Every condition that holds the record back, with its cause and ways forward; a hook brief marks those it cannot evaluate.
@@ -2321,7 +2361,7 @@ function applyTransition(state, request, integration) {
         const relatedTo = task.findings.filter(existing => existing.localId === finding.id).map(existing => existing.id);
         task.findings.push({ ...reportedClaim(finding), ...recordedSurfaces(finding, review, kind === 'spec'), ...(closing ? { progressBinding: structuredClone(task.progressBinding) } : {}), id, localId: finding.id, relatedTo, reviewRevision: revision, reviewKind: kind, reviewer: review.session, raisedBy: { requestId: review.requestId ?? null, lineage }, validation: null, disposition: null, repaired: false });
       }
-      if (!review.relevance && !historical) recordClosures(task, review, lineage, revision);
+      if (!review.relevance && !historical) recordClosures(state.root, task, review, lineage, revision);
       if (closing || keepsClosing || (review.relevance || historical || superseded) && review.findings.length === 0) break;
       if (historical || review.relevance || superseded) resetClosing(state);
       delete task.docsExemption;

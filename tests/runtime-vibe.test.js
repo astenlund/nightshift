@@ -1190,6 +1190,31 @@ test('the pre-launch check admits a conforming Vibe candidate through the record
   assert.deepEqual(isolations(f), []);
 });
 
+test('a skeptic dispatch compares a finding\'s baseline again after a Vibe pre-launch check during which its file changed', async t => {
+  // Arrange
+  const f = fixture(t);
+  await f.check();
+  const raised = { ...finding('edited'), surfaces: [{ path: 'subject.txt', location: '', evidence: 'subject.txt shows it' }] };
+  const lead = await f.dispatch({ kind: 'code', candidates: [SOL] }, { findings: [raised] });
+  await f.act({ action: 'review', receipt: f.receipt(lead) });
+  const recorded = f.task().findings.find(item => item.localId === 'edited');
+  checkControl(f.root);
+  // The edit lands while the recorded pre-launch check runs, after the dispatch's first comparison.
+  const runContained = (file, args, options) => {
+    fs.writeFileSync(path.join(f.root, 'subject.txt'), 'edited during the check\r\n');
+
+    return processes.runContained(file, args, options);
+  };
+
+  // Act
+  const refused = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'skeptic', candidates: [GLM], findings: [recorded] } }, { ...REAL_CHECK, runContained, runAgent: () => assert.fail('no skeptic may start') }).then(() => null, error => error);
+
+  // Assert
+  assert.equal(refused?.code, 'raised-inputs-changed');
+  assert.match(refused.message, /subject\.txt/);
+  assert.equal(f.store.read().workers.filter(worker => worker.role === 'skeptic').length, 0);
+});
+
 test('the pre-launch check refuses every outcome but the refused-credential stop, before reservation and under its own code', async t => {
   // Arrange
   const outsidePaths = cleanConfig();
