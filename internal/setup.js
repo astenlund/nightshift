@@ -16,6 +16,7 @@ const { adjudicate, loadContext, preserveUnsafeLeftovers, requireReadableDecisio
 const { applyReviewModel, validateReviewModelDecision } = require('./setup-review-model');
 const { publicationLockMovedFrom } = require('./review-model-publication');
 const { REVIEW_MODEL_PATH } = require('./review-model');
+const { applyInbox, validateInboxChoice } = require('./setup-inbox');
 
 const BACKLOG_FILES = ['FEATURES.md', 'BUGS.md', 'QUICK_WINS.md', 'PATTERNS.md', 'FEATURES_HISTORY.md', 'BUGS_HISTORY.md', 'QUICK_WINS_HISTORY.md'];
 const OWNED_DIRECTORIES = ['features', 'bugs', 'patterns', 'inbox', 'plans', 'specs', 'runs'];
@@ -516,6 +517,7 @@ function currentBacklogStatus(root) {
 function initialize(root, options = {}) {
   requireCondition(options.unwrap === undefined || typeof options.unwrap === 'boolean', 'invalid-policy', 'unwrap must be true or false');
   validateReviewModelDecision(options.reviewModelDecision);
+  validateInboxChoice(options.inboxChoice);
   root = fs.realpathSync.native(root);
   assertQuiescent(root);
   // Decisions and the remembered-keeps file are refused before any write, migration included.
@@ -550,8 +552,9 @@ function initialize(root, options = {}) {
     const backlog = validateBacklog(setup.root, '.nightshift');
     requireValidBacklog(backlog, '.nightshift');
     const reviewModel = applyReviewModel(setup.root, options.reviewModelDecision);
+    const inbox = applyInbox(setup.root, options.inboxChoice);
 
-    return { migration, unwrapped, backlog, templates, reviewModel };
+    return { migration, unwrapped, backlog, templates, reviewModel, inbox };
   } catch (error) {
     error.completed = [...completed, ...templateWrites, ...(error.completed ?? [])];
     throw error;
