@@ -108,10 +108,18 @@ Follow-up decisions then come to you one at a time, each with a recommendation.
 | `revise-lore` | Session retrospective that draws lessons from the run and may propose improvements to your agent instructions |
 | `handover` | Creates delivery for an agreed task or queue, attempts continuation and carries the full lifecycle |
 | `init-backlog` | Sets up or migrates the project backlog under `.nightshift/` |
-| `ready` | Lists work whose dependencies are met and recommends what to take on |
+| `ready` | Lists work whose dependencies are met and recommends what to take on, lists the project inbox's reports, and triages them when you ask |
 | `exploring` | Shows unfinished drafts, kept apart from ready work |
 
 A plain "review" request does not trigger the plugin. "Revise" does.
+
+## Project inbox
+
+Every project with a `.nightshift` folder has an inbox, `.nightshift/inbox/`, for raw suggestions and reports about that project. A report belongs to the project it is about, wherever someone noticed the problem, so an agent working in one project files a report about another project in that project's inbox. Setup creates the inbox and asks whether Git should track it, ignore it or leave the choice for later.
+
+A report is one Markdown file named `YYYY-MM-DD-<slug>.md`, and a writer never overwrites an existing file. It says what was observed or suggested, where (the project, the operation and the version when known) and the evidence, and it marks what is uncertain. It leaves the design and the decision to triage, and it authorizes nothing. If your own agent instructions file reports from ordinary sessions, have them follow this format.
+
+Ready lists the inbox's reports in their own section, apart from backlog work. When you ask for triage, Ready's skill takes the reports one at a time. Once triage has finished and an independent check has confirmed each decision and its edits, it deletes the reports it decided. Backlog records may cite a report by its file name, but they never say whether it is still in the inbox.
 
 ## Evidence and limits
 
