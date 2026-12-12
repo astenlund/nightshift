@@ -851,6 +851,18 @@ Deferred in this repository's delivery `43a40cf9` for release 3.3.51 on 2026-12-
 
 Replace the order in the `freshTargets` paragraph with a pointer to the current rule. Instruction changes count as code for review. Tracking does not authorize implementation.
 
+### Say in the continued-reviewer brief what a null changedPaths means
+
+Deferred as minor in this repository's delivery `1fb9befa` for release 3.3.54 and tracked by the user's triage decision on 2026-12-12, from fresh code review `89b98f20` (finding `brief-null-changed-paths`), which skeptic `8256dc68` confirmed. The continuation brief that `internal/runtime/review.js` builds asks a resumed raising reviewer to answer each finding listed as changed since it was raised, "whose files listed in changedPaths were edited", but `changedPaths` is null when the finding's saved baseline could not be read or compared, and the brief does not say what null means. A reading trial with a fresh helper read the brief correctly but named the ambiguity.
+
+Say in the brief that a null `changedPaths` means the comparison could not be established, so the reviewer judges the finding on the whole current copy, and use the same wording in the `raised-inputs-changed` refusal of `requireRaisedInputs` in `internal/runtime/finding-scope.js` and in the status way that `driftWays` in `internal/runtime/lifecycle.js` builds, which today say that the saved baseline could not be read. Confirm the wording with a reading trial by a fresh reviewer. Runtime changes ship with a version increase. Tracking does not authorize implementation.
+
+### Cover an unreadable saved baseline in the finding-scope tests
+
+Deferred as minor in this repository's delivery `1fb9befa` for release 3.3.54 and tracked by the user's triage decision on 2026-12-12, from fresh code review `89b98f20` (finding `unreadable-baseline-fixture`), which skeptic `8256dc68` confirmed. No test in `tests/runtime-finding-scope.test.js` covers a finding whose saved baseline exists but cannot be read or compared, which `raisedDrift` in `internal/runtime/finding-scope.js` reports with `changedPaths` null: an unparseable `request.json`, which `raisedInputs` reports as not established, or a finding without a scope whose recorded file became a directory, which the whole-copy comparison cannot compare. A saved assignment with an intact `contextSnapshot` but no `snapshot` does not reach that outcome today: `raisedInputs` compares a finding without a scope against the `contextSnapshot` as usual, and it throws for a scoped finding when it reads the missing `snapshot`.
+
+Add a fixture for each of the two states that asserts the `raised-inputs-changed` refusal of a skeptic dispatch and of `validate`, with its wording for an unknown baseline. With them, require the saved `snapshot` in `raisedInputs`, as the skeptic proposed after `receiptCurrency`, so that a saved assignment without one counts as not established, and add a fixture for that state as well; the change also settles the same review's `baseline-shape-crash` finding, which the delivery skipped. Runtime changes ship with a version increase. Tracking does not authorize implementation.
+
 ## History
 
 Implemented quick wins are archived in [`QUICK_WINS_HISTORY.md`](QUICK_WINS_HISTORY.md), consulted only on demand so the active backlog above stays scannable. When a quick win lands or is retired, append its entry there rather than to this file.
