@@ -7,7 +7,7 @@ metadata:
 
 # Project inboxes
 
-Requested and clarified by the user on 2026-09-13. Extend the [inbox concept](nightshift-inbox.md) currently used by the Nightshift repository to every project using Nightshift. This feature is tracked in [the feature index](../FEATURES.md#project-inboxes).
+Requested and clarified by the user on 2026-09-13. Extend the [inbox concept](nightshift-inbox.md) that the Nightshift repository used to every project using Nightshift. Delivered in 3.3.55 under [its governing spec](../specs/project-inboxes.md), which settles the questions below that this delivery kept in scope; see [the feature history](../FEATURES_HISTORY.md#entries). At the user's choice on 2026-12-12, the delivery also took over the inbox's track, ignore or defer question from [Restore fresh-scaffold track, ignore or defer choice](setup-tracking-choice.md), and two open questions moved to their own Exploring drafts in [the feature index](../FEATURES.md#exploring): routing mid-run ideas to the inbox, and relating inbox reports to the ready entries they bear on. The rest of this record is kept as the design history.
 
 ## Agreed direction
 
