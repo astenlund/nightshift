@@ -408,7 +408,7 @@ Have the readback or governing spec for selected work state a rough expected siz
 
 ### Rename the init-backlog skill to setup
 
-Raised by the user on 2026-10-15: rename the public `init-backlog` skill to `setup`; the Nightshift namespace already supplies its context. Account for existing entry-point references and users of the old name when designing the rename. Tracking does not authorize implementation.
+Raised by the user on 2026-10-15: rename the public `init-backlog` skill to `setup`; the Nightshift namespace already supplies its context. The user raised the rename again on 2026-12-13, together with the candidate principle in [Design principles in a reference file and a run-time file](features/design-principles.md) that features needing project setup deliver it through this command. Account for existing entry-point references and users of the old name when designing the rename. Tracking does not authorize implementation.
 
 ### Keep each session's request files in its own scratch folder
 
