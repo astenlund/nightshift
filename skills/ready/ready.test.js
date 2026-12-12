@@ -28,6 +28,7 @@ const {
   createBreakoutLoader,
   readFileIfPresent,
   runCli,
+  readInbox,
   readRunState,
   scanUnlinkedBacklogFiles,
   scanDependencyLines,
@@ -41,11 +42,12 @@ const failures = [];
 
 const SQLITE_WARNING = /\(node:\d+\) ExperimentalWarning: SQLite is an experimental feature and might change at any time\r?\n\(Use `node --trace-warnings \.\.\.` to show where the warning was created\)\r?\n/;
 
-// A fixture project has no run stores, so the CLI's run state is empty, and it runs without an admitted context, so its release is
-// development mode; the catalog adapter has neither field to compare.
+// A fixture project has no run stores or inbox, so the CLI's run state is empty and its inbox null, and it runs without an admitted
+// context, so its release is development mode; the catalog adapter has none of these fields to compare.
 function withoutCliFields(report) {
-  const { runState, release, ...rest } = report;
+  const { runState, inbox, release, ...rest } = report;
   assert.deepStrictEqual(runState, { records: [], compaction: [], unavailable: [], notices: [] });
+  assert.strictEqual(inbox, null);
   assert.deepStrictEqual(release, { mode: 'development' });
 
   return rest;
@@ -319,6 +321,70 @@ test('the CLI passes its admitted context and canonical project root to the run 
   assert.deepStrictEqual(calls[0].options, { context });
   assert.deepStrictEqual(JSON.parse(output).runState.unavailable, [{ store: 'review', code: 'run-overview-busy', message: 'fixture' }]);
   assert.deepStrictEqual(JSON.parse(output).release, { mode: 'bound', version: null });
+});
+
+test('the inbox listing is null when absent and lists nothing for an empty inbox or one holding only its .gitignore', () => {
+  const tmpRoot = path.join(__dirname, '..', '..', '.tmp', `ready-inbox-empty-${process.pid}`);
+  const backlogDir = path.join(tmpRoot, '.nightshift');
+  fs.rmSync(tmpRoot, { recursive: true, force: true });
+  fs.mkdirSync(backlogDir, { recursive: true });
+  try {
+    assert.strictEqual(readInbox(backlogDir), null);
+    fs.mkdirSync(path.join(backlogDir, 'inbox'));
+    assert.deepStrictEqual(readInbox(backlogDir), { reports: [], others: [] });
+    fs.writeFileSync(path.join(backlogDir, 'inbox', '.gitignore'), '*\r\n');
+    assert.deepStrictEqual(readInbox(backlogDir), { reports: [], others: [] });
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('the inbox listing separates Markdown reports from every other entry and reaches the CLI report', () => {
+  const tmpRoot = path.join(__dirname, '..', '..', '.tmp', `ready-inbox-entries-${process.pid}`);
+  const backlogDir = path.join(tmpRoot, '.nightshift');
+  const inbox = path.join(backlogDir, 'inbox');
+  const write = process.stdout.write;
+  let output = '';
+  fs.rmSync(tmpRoot, { recursive: true, force: true });
+  fs.mkdirSync(path.join(inbox, 'attachments'), { recursive: true });
+  fs.writeFileSync(path.join(backlogDir, 'QUICK_WINS.md'), '# Quick wins\n\n## Current\n\n### Tidy\n\nA tidy-up.\n');
+  fs.writeFileSync(path.join(inbox, '2026-12-12-b-report.md'), '# B\n');
+  fs.writeFileSync(path.join(inbox, '2026-12-11-a-report.MD'), '# A\n');
+  fs.writeFileSync(path.join(inbox, 'notes.txt'), 'notes\n');
+  fs.writeFileSync(path.join(inbox, '.gitignore'), '*\r\n');
+  try {
+    const expected = { reports: ['2026-12-12-b-report.md'], others: ['2026-12-11-a-report.MD', 'attachments', 'notes.txt'] };
+    assert.deepStrictEqual(readInbox(backlogDir), expected);
+    process.stdout.write = (chunk) => { output += chunk; return true; };
+    runCli(backlogDir);
+    process.stdout.write = write;
+    const report = JSON.parse(output);
+    assert.deepStrictEqual(report.inbox, expected);
+    assert.ok(![...report.notices, ...report.structuralErrors.map((entry) => JSON.stringify(entry))].some((text) => /inbox|report\.md/i.test(text)));
+  } finally {
+    process.stdout.write = write;
+    process.exitCode = undefined;
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('an inbox that cannot be read gives an error, not an empty listing', () => {
+  const tmpRoot = path.join(__dirname, '..', '..', '.tmp', `ready-inbox-unreadable-${process.pid}`);
+  const backlogDir = path.join(tmpRoot, '.nightshift');
+  fs.rmSync(tmpRoot, { recursive: true, force: true });
+  fs.mkdirSync(backlogDir, { recursive: true });
+  fs.writeFileSync(path.join(backlogDir, 'inbox'), 'not a folder\n');
+  const original = fs.readdirSync;
+  try {
+    assert.match(readInbox(backlogDir).error, /is not a directory$/);
+    fs.rmSync(path.join(backlogDir, 'inbox'));
+    fs.mkdirSync(path.join(backlogDir, 'inbox'));
+    fs.readdirSync = () => { throw Object.assign(new Error('EACCES: permission denied, scandir'), { code: 'EACCES' }); };
+    assert.deepStrictEqual(readInbox(backlogDir), { error: 'EACCES: permission denied, scandir' });
+  } finally {
+    fs.readdirSync = original;
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });
 
 test('the CLI reports the version of the release its admitted context is bound to', () => {

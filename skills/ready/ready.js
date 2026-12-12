@@ -11,10 +11,12 @@
 // any dependency line on a quick win (quick wins are always ready), and
 // emits a JSON report on stdout:
 //
-//   { indexes, ready, blocked, external, exploring, structuralErrors, notices, runState, release }
+//   { indexes, ready, blocked, external, exploring, structuralErrors, notices, runState, inbox, release }
 //
 // runState is the project's open runs and run-store compaction state from
 // internal/runtime/run-overview.js; it never affects the other fields or --check.
+// inbox lists the project inbox's reports and other entries by name, or is null
+// when the inbox is absent; it never affects the other fields or --check either.
 // release names the release running this parser: the version of the session's
 // bound release when the launcher admitted it, or development mode without one.
 //
@@ -1835,6 +1837,29 @@ function readRunState(projectRoot, context) {
   }
 }
 
+// The project inbox rides beside the backlog result like the run state: Ready lists its reports by name, reading the folder directly so a
+// Git-ignored inbox is still listed, and never lets it affect the notices, errors or exit code.
+function readInbox(backlogDir) {
+  const inbox = path.join(backlogDir, 'inbox');
+  try {
+    const metadata = fs.lstatSync(inbox, { throwIfNoEntry: false });
+    if (!metadata) return null;
+    if (!metadata.isDirectory() || metadata.isSymbolicLink()) return { error: `${inbox} is not a directory` };
+    const reports = [];
+    const others = [];
+    for (const entry of fs.readdirSync(inbox, { withFileTypes: true })) {
+      if (entry.name === '.gitignore' && entry.isFile()) continue;
+      if (entry.isFile() && entry.name.endsWith('.md')) reports.push(entry.name);
+      else others.push(entry.name);
+    }
+    const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+    return { reports: reports.sort(byName), others: others.sort(byName) };
+  } catch (error) {
+    return { error: error?.message ?? String(error) };
+  }
+}
+
 // An admitted context carries the session binding's identity, `<version>-<manifest digest>`, which admission checks against the binding.
 function releaseOf(context) {
   if (context === null) return { mode: 'development' };
@@ -1920,6 +1945,7 @@ function runCli(argRoot, options = {}) {
     if (options.check === true && !isCleanParse(result)) process.exitCode = 1;
     delete result.breakoutTargets;
     result.runState = readRunState(path.dirname(backlogDir), options.context ?? null);
+    result.inbox = readInbox(backlogDir);
     result.release = releaseOf(options.context ?? null);
 
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
@@ -2099,6 +2125,7 @@ function formatCycle(cycle, cycleEdges, nodeToRec) {
 module.exports = {
   analyze,
   entryGrammar,
+  readInbox,
   readRunState,
   stripStable,
   normalizeSliceName,
