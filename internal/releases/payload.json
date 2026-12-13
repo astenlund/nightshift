@@ -1,17 +1,17 @@
 {
   "schema": 1,
   "name": "nightshift",
-  "version": "3.3.55",
+  "version": "3.3.56",
   "files": [
     {
       "path": ".claude-plugin/plugin.json",
       "bytes": 641,
-      "sha256": "2e97d70366d3f6f930883c4579da6812c8aa5efb4420800674884624f4b221b6"
+      "sha256": "190b3f425ec18410608c9a3244c4335612c48015ae5f6e59715279b784fb874a"
     },
     {
       "path": ".codex-plugin/plugin.json",
       "bytes": 1161,
-      "sha256": "5cca9a3a50a3919fd9dbf533643657bf842dc8e36a2dd4a877191c37c30a647c"
+      "sha256": "faeed17e700d3de78dee7a122b252b593d0d578b5db094c2922d8602622b9018"
     },
     {
       "path": "LICENSE",
@@ -305,8 +305,8 @@
     },
     {
       "path": "internal/runtime/hosts.js",
-      "bytes": 28457,
-      "sha256": "4145ab86426b538b7f5ba06398d8c6d2fe2d4653be7edd8adda53bcc61bebb58"
+      "bytes": 28890,
+      "sha256": "8c7447f50732270567583b06ef6a2fbcee40f5a0601bd8689a1b5b185739eaae"
     },
     {
       "path": "internal/runtime/legacy-approval-v1.js",
@@ -535,8 +535,8 @@
     },
     {
       "path": "internal/runtime/windows-job.js",
-      "bytes": 9620,
-      "sha256": "82b3c7710dba99fdcb83a8e632fb7fe0076ead14a93af1e60df61a5903edf360"
+      "bytes": 9754,
+      "sha256": "42a88b6ef05327a1cadb9bbbf6f2dc9a3b4d7e12296f375c6f075b8d65e02df4"
     },
     {
       "path": "internal/runtime/workers.js",
