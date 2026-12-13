@@ -1,6 +1,6 @@
 'use strict';
 
-// The closing outside-documentation hold, which holds completion after triage on changes outside the documentation paths, and the
+// The closing outside-documentation hold, which holds completion after triage on changes since the closing baseline outside the documentation paths, and the
 // applicability-call guidance that names each stale assessment's way forward around it. Lifecycle owns the gates that read them.
 
 const { changedPaths, compareOnce, fileIdentity, fileSha256, freshAll, hash, inventoryVisible, snapshot } = require('./evidence');
@@ -283,7 +283,7 @@ function outsideDocumentationStatus(root, state, hold) {
 function outsideDocumentationRefusal(root, state, hold, route = holdRoute(root, state, hold)) {
   if (route.kind === 'uncomputable') return closingCoverage(state, 'no-baseline');
   const settler = route.kind === 'decision' ? 'the user\'s recorded decision settles them' : route.kind === 'unreadable' ? 'they are replaced by regular files the user\'s decision can bind' : 'a fresh task assessment covers them';
-  return `Paths outside the documentation paths changed since triage and hold completion until ${settler} or they are reverted: ${listedPaths(hold.changedPaths)}. ${outsideDocumentationNext(root, state, hold, route)}`;
+  return `Paths outside the documentation paths changed since the closing baseline and hold completion until ${settler} or they are reverted: ${listedPaths(hold.changedPaths)}. ${outsideDocumentationNext(root, state, hold, route)}`;
 }
 
 // The outside-documentation part of the closing status: present only while the hold is unsettled, or, with freshness verification

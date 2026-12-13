@@ -140,7 +140,8 @@ function closingWorkerBelongs(record, worker, origin = null) {
   return isDeepStrictEqual(worker.progressBinding, record.progressBinding) && sameClosingRecord(record, worker, origin);
 }
 
-// The project inventory at triage, against which the changes since triage are judged: documentation changes need a closing review, and
+// The project inventory that a closing baseline records, at a task completion or at triage, against which the changes since the baseline
+// are judged: documentation changes need a closing review, and
 // changes outside the documentation paths hold completion until a fresh task assessment covers them or, where none can, the user's
 // recorded decision settles them. An empty inventory is an
 // empty baseline. When Git cannot inventory the project, only a project positively outside Git gets a baseline, read from its
@@ -460,7 +461,7 @@ function dischargeCauses(state, snapshotValid, options = {}) {
   if (closing) {
     for (const finding of closing.findings.filter(item => !settled(item))) add('work', 'finding', finding.id, `Closing finding ${finding.id} is unsettled`, findingNeeds(finding));
     checkCauses(closing, 'work', check => (check && options.closingCovered?.(check) ? ['closing', 'rerun'] : ['closing', 'rerun', 'dispatch', 'review']), 'The closing record');
-    if (!snapshotValid(closing.baseline, true)) add('evidence', 'evidence', null, 'The closing record has an invalid triage baseline');
+    if (!snapshotValid(closing.baseline, true)) add('evidence', 'evidence', null, 'The closing record has an invalid closing baseline');
     const review = latestClosingReview(closing, state);
     if (review && (!completeAssessment(review) || review.attributionVerified !== true || !DIMENSIONS.docs.every(dimension => review.dimensions?.includes(dimension)))) add('work', 'review', review.requestId ?? null, 'The latest closing review is incomplete, unattributed or missing a docs dimension', ['closing', 'dispatch', 'review']);
     else if (review && !snapshotValid(review.snapshot)) add('evidence', 'evidence', review.requestId ?? null, 'The latest closing review has an invalid snapshot');
@@ -516,7 +517,7 @@ function carriedFindings(state) {
 // Whether no complete closing review, fresh or continued, among the given ones of a finding's record could have seen its repair. A
 // repaired finding owing no pending closure, such as a repaired minor one, carries that obligation itself, also across a replaced record,
 // which has no review that saw it. Once a complete review could have seen the repair, the record's own gate, which accepts only a fresh
-// latest review, and the triage baseline's coverage decide the rest, as for a finding whose closure was recorded.
+// latest review, and the closing baseline's coverage decide the rest, as for a finding whose closure was recorded.
 function awaitsClosingReview(state, finding, reviews) {
   return repairRecorded(finding) && !reviews.some(review => !repairedAfter(state, finding, review));
 }
@@ -766,9 +767,9 @@ function closingRecordReasons(state) {
 }
 
 const CLOSING_COVERAGE = Object.freeze({
-  unreviewed: 'Changes since triage need a current, complete and resolved closing docs review',
-  'outside-git': 'Documentation changed after triage in a project outside Git, where no independent review can be dispatched; revert those tracking edits, or make them in a Git worktree where a closing docs review can cover them',
-  'no-baseline': 'The changes since triage cannot be established; obtain a fresh code assessment of the whole inventory, then record triage again once Git can inspect the project',
+  unreviewed: 'Changes since the closing baseline need a current, complete and resolved closing docs review',
+  'outside-git': 'Documentation changed since the closing baseline in a project outside Git, where no independent review can be dispatched; revert those tracking edits, or make them in a Git worktree where a closing docs review can cover them',
+  'no-baseline': 'The changes since the closing baseline cannot be established; obtain a fresh code assessment of the whole inventory, then record triage again once Git can inspect the project',
 });
 
 // Whether a stored baseline passes its own checks, its inventory flag and digest, in a project inside Git, so that only the comparison
@@ -783,7 +784,7 @@ function comparableGitBaseline(baseline) {
 function closingCoverageText(state, key, baseline) {
   if (key !== 'no-baseline' || codeCarriers(state).length > 0) return CLOSING_COVERAGE[key];
   const stands = comparableGitBaseline(baseline) ? ' The recorded baseline stands until the comparison can be made.' : '';
-  return `The changes since triage cannot be established, and no task of this run, all of them spec tasks, can carry the code assessment that would re-establish them, so this needs the user's decision: hold, stop or the administrative close.${stands}`;
+  return `The changes since the closing baseline cannot be established, and no task of this run, all of them spec tasks, can carry the code assessment that would re-establish them, so this needs the user's decision: hold, stop or the administrative close.${stands}`;
 }
 
 function latestClosingReview(record, state) {
@@ -795,7 +796,7 @@ function closingEntries(record) {
   return record.reviews.filter(review => !review.relevance).map(review => ({ review }));
 }
 
-// Why completion lacks closing coverage, as a CLOSING_COVERAGE key, or null when it holds. Anything changed since triage needs a
+// Why completion lacks closing coverage, as a CLOSING_COVERAGE key, or null when it holds. Anything changed since the closing baseline needs a
 // current resolved closing review, whether or not a task gate depends on it; on a complete run, where no task assessment can be
 // dispatched, a change outside the documentation paths is covered only where a decision recorded before completion settles it, while
 // an unfinished run holds such a change with the outside-documentation hold instead. A baseline read from disk belongs to a project outside Git, where no review can be dispatched,
@@ -824,13 +825,17 @@ function closingCoverageFailure(root, state) {
 // while the outside-documentation hold is unsettled, so no review that cannot settle it absorbs changes outside the documentation paths,
 // and while a recorded decision settles a path of that set, so no baseline absorbs paths only the user settled.
 // Otherwise those changes are reviewed once a current resolved closing review covers them, or once a complete cumulative task assessment
-// is fresh against the whole inventory, every path compared. The first triage, with no earlier closing record or carried baseline, takes
-// the inventory. A missing earlier baseline, which fails closed, stays missing unless a complete, fresh code assessment of a task, covering
-// its dimensions, is fresh against the whole inventory: the changes it could not establish may lie outside the documentation paths, which
-// only a code assessment settles, so no docs review absorbs them and a run of only spec tasks keeps the baseline missing.
+// is fresh against the whole inventory, every path compared. The first triage, with no earlier closing record or carried baseline, judges
+// the changes since the inventory recorded when a task last completed in the same way, so tracking edits made between that completion and
+// the first triage still need review; a run whose tasks completed under an earlier release, which recorded no such inventory, takes the
+// inventory at the first triage. A missing earlier baseline, which fails closed, stays missing unless a complete, fresh code assessment of
+// a task, covering its dimensions, is fresh against the whole inventory: the changes it could not establish may lie outside the
+// documentation paths, which only a code assessment settles, so no docs review absorbs them and a run of only spec tasks keeps the
+// baseline missing.
 function nextTriageBaseline(root, state) {
-  if (!state.closing.docs && state.closing.carriedBaseline === undefined) return triageBaseline(root, state);
-  const earlier = state.closing.docs ? state.closing.docs.baseline ?? null : state.closing.carriedBaseline;
+  const first = !state.closing.docs && state.closing.carriedBaseline === undefined;
+  if (first && state.completionInventory === undefined) return triageBaseline(root, state);
+  const earlier = state.closing.docs ? state.closing.docs.baseline ?? null : first ? state.completionInventory : state.closing.carriedBaseline;
   const reviewedBy = accepts => {
     try {
       return state.tasks.some(task => task.reviews.some(review => accepts(task, review) && review.snapshot?.inventory === true && completeAssessment(review) && inputChanges(root, review, reviewKind(review, task))?.length === 0));
@@ -1778,7 +1783,7 @@ function closingStepChecks(state, action, { verify = true } = {}) {
   ];
 }
 
-// The ways forward when the changes since triage cannot be established: Git's recovery is outside work, then a fresh code assessment of
+// The ways forward when the changes since the closing baseline cannot be established: Git's recovery is outside work, then a fresh code assessment of
 // the whole inventory on a task that can dispatch and triage again are runtime operations. A run with no code carrier needs the user's
 // decision. No revert is offered, since the paths that changed are unknown.
 function noBaselineWays(state, text) {
@@ -1798,7 +1803,7 @@ function noBaselineWays(state, text) {
 function holdWays(root, state, hold) {
   const route = holdRoute(root, state, hold);
   if (route.kind === 'uncomputable') return noBaselineWays(state, outsideDocumentationNext(root, state, hold, route));
-  const revert = outside('Revert the paths outside the documentation paths that changed since triage');
+  const revert = outside('Revert the paths outside the documentation paths that changed since the closing baseline');
   if (route.kind === 'decision') return [operation('record-decision', { condition: { kind: DECISION_KIND, identity: route.identity } }), revert];
   // Only a receipt the gate's own rule accepts is offered for import, so importing it settles the hold.
   const settles = taskId => review => settlesHold(root, state, targetById(state, taskId), review, hold.changedPaths);
@@ -1900,7 +1905,7 @@ function completeChecks(state, { verify = true } = {}) {
       const undocumented = state.tasks.map(candidate => ({ candidate, failure: docsGateFailure(root, candidate, state) })).filter(entry => entry.failure !== null);
       if (undocumented.length === 0) return null;
       const entryOf = candidate => latestReview(docsCandidates(candidate, state, false), state);
-      return refusal('docs-review-required', `Every code and docs task needs a current independent docs review or a fresh mechanical exemption; tracking edits after triage need a current closing docs review. Missing for: ${undocumented.map(entry => causeText(entry.candidate, docsCause(root, entry.candidate, state, entry.failure)) + (entry.failure === 'stale' ? ` (way forward: ${staleOpening(root, state, entry.candidate, 'docs', entryOf(entry.candidate))}${staleWayForward(root, state, entry.candidate, entryOf(entry.candidate))})` : '')).join('; ')}`, () => undocumented.flatMap(({ candidate }) => gateWays(root, state, candidate, 'docs', entryOf(candidate))));
+      return refusal('docs-review-required', `Every code and docs task needs a current independent docs review or a fresh mechanical exemption; tracking edits since the closing baseline need a current closing docs review. Missing for: ${undocumented.map(entry => causeText(entry.candidate, docsCause(root, entry.candidate, state, entry.failure)) + (entry.failure === 'stale' ? ` (way forward: ${staleOpening(root, state, entry.candidate, 'docs', entryOf(entry.candidate))}${staleWayForward(root, state, entry.candidate, entryOf(entry.candidate))})` : '')).join('; ')}`, () => undocumented.flatMap(({ candidate }) => gateWays(root, state, candidate, 'docs', entryOf(candidate))));
     },
     () => verificationGateRefusal(root, state.tasks, 'Every registered check must pass on current inputs before final acceptance', state),
     () => {
@@ -2206,16 +2211,16 @@ function assertClosingAction(state, request) {
   return record;
 }
 
-// Why a closing review cannot be imported, or null. Its difference from the triage baseline must be established with well-formed
+// Why a closing review cannot be imported, or null. Its difference from the closing baseline must be established with well-formed
 // selected-only provenance. On a complete run, where no task assessment can be dispatched, each changed path since the baseline, apart
 // from user-owned files the review excluded and paths a decision recorded before completion settles in the review's own snapshot, must
 // also be a documentation path; an unfinished run admits any change, which the outside-documentation hold then holds until a fresh task
 // assessment covers it, the user's recorded decision settles it where no task assessment can, or it is reverted.
 function closingScopeFailure(record, review, confineToDocumentation, state) {
-  if (!record.baseline) return 'This closing record has no triage baseline, so a closing review cannot establish that only documentation paths changed';
+  if (!record.baseline) return 'This closing record has no closing baseline, so a closing review cannot establish that only documentation paths changed';
   const excluded = new Set(review.contextSnapshot?.excludedPaths ?? []);
   const changed = require('./applicability').snapshotChanges(record.baseline, review.contextSnapshot ?? review.snapshot);
-  if (!changed) return 'The assessed difference from the triage baseline cannot be established';
+  if (!changed) return 'The assessed difference from the closing baseline cannot be established';
   const baselinePaths = new Set(record.baseline.files.map(file => file.path));
   const selectedOnly = review.contextSnapshot?.includedOnlyPaths;
   if (selectedOnly !== undefined && (!Array.isArray(selectedOnly) || new Set(selectedOnly).size !== selectedOnly.length
@@ -2227,7 +2232,7 @@ function closingScopeFailure(record, review, confineToDocumentation, state) {
   // A path a decision recorded before completion settles, judged by the content the review saw, is not refused.
   const decided = decidedSnapshotPaths(state, review.contextSnapshot ?? review.snapshot);
   const outside = changed.filter(file => !excluded.has(file) && !(contextOnly.has(file) && !baselinePaths.has(file)) && !decided.has(file) && !isDocumentationPath(file));
-  return outside.length === 0 ? null : `On a complete run, where no task assessment can be dispatched, a closing review covers edits to the backlog, .nightshift/reports and root Markdown other than host instruction files only; these paths changed outside them since triage: ${listedPaths(outside)}`;
+  return outside.length === 0 ? null : `On a complete run, where no task assessment can be dispatched, a closing review covers edits to the backlog, .nightshift/reports and root Markdown other than host instruction files only; these paths changed outside them since the closing baseline: ${listedPaths(outside)}`;
 }
 
 function checkAction(state, request) {
@@ -2344,7 +2349,7 @@ function applyTransition(state, request, integration) {
       const candidate = { ...review, revision };
       const kind = reviewKind(review, task);
       const superseded = supersededOnImport(state, task, candidate);
-      // The closing record reviews edits made after triage, so recording it must never clear the closing evidence it follows. An
+      // The closing record reviews edits made since the closing baseline, so recording it must never clear the closing evidence it follows. An
       // import is historical when its inputs no longer match, compared as its gate compares them.
       const historical = historicalImport(state, task, review);
       // After triage, a clean current import its gate accepts leaves a completed task complete with its exemption and the closing evidence.
@@ -2500,6 +2505,8 @@ function applyTransition(state, request, integration) {
       delete task.resumeStage;
       if (task.stage === 'complete') {
         task.status = 'complete';
+        // The first triage judges changes from here, so tracking edits made before it are not absorbed into its baseline.
+        if (state.docsGate) state.completionInventory = triageBaseline(state.root, state);
         if (!refreshingCompleted) resetClosing(state);
         if (!refreshingCompleted && task.kind === 'lore' && closingReady(state)) recordRetrospective(state, request.evidence);
       }
@@ -2694,7 +2701,7 @@ function applyTransition(state, request, integration) {
       // The route and its way forward are computed once; every not-settleable refusal below names that way forward.
       const route = holdRoute(state.root, state, hold);
       const next = route.kind === 'decision' ? null : outsideDocumentationNext(state.root, state, hold, route);
-      requireCondition(route.kind !== 'uncomputable', 'not-settleable', `The changes since triage cannot be established, and a recorded decision does not settle that: ${next}`);
+      requireCondition(route.kind !== 'uncomputable', 'not-settleable', `The changes since the closing baseline cannot be established, and a recorded decision does not settle that: ${next}`);
       requireCondition(route.kind !== 'assessment', 'not-settleable', `A task assessment can settle the closing hold, so it needs that evidence rather than a decision: ${next}`);
       requireCondition(route.kind !== 'unreadable', 'not-settleable', `The hold's paths cannot be read as regular files, so no decision can bind them: ${route.kind === 'unreadable' ? listedPaths(hold.changedPaths) : ''}. ${next}`);
       const inputs = snapshot(state.root, hold.changedPaths);

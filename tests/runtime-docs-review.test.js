@@ -722,8 +722,13 @@ for (const missing of [false, true]) {
     completeTask(f);
     f.act({ action: 'retrospective', evidence: 'Work assessed' });
     const triage = () => f.act({ action: 'triage', evidence: 'Tracking disposition recorded' });
-    if (missing) withEnvironment('GIT_DIR', path.join(f.root, 'temporarily-unavailable.git'), triage);
-    else triage();
+    if (missing) {
+      // Git was unavailable when the task completed, so no inventory was recorded for the first triage to judge from.
+      f.store.update(actor, f.store.read().revision, 'fixture-uncaptured-completion', state => { state.completionInventory = null; });
+      withEnvironment('GIT_DIR', path.join(f.root, 'temporarily-unavailable.git'), triage);
+    } else {
+      triage();
+    }
     const before = f.store.read().closing.docs.baseline?.digest ?? null;
     assert.equal(before === null, missing);
     f.write(model, 'Review supported imports only.');
@@ -800,6 +805,112 @@ test('tracking edits need a current closing review even when no task gate depend
   assert.equal(lost.act({ action: 'complete' }).status, 'complete');
 });
 
+test('tracking edits made before the first triage need a closing review on code, lore and spec runs', t => {
+  // Arrange
+  const specPath = '.nightshift/features/idea.md';
+  const shapes = {
+    code: () => {
+      const f = fixture(t);
+      completeTask(f);
+      return { f, covered: ['code'] };
+    },
+    lore: () => {
+      const f = fixture(t, [{ id: 'lessons', title: 'Retrospective', kind: 'lore', agreement: { source: 'User', outcome: 'Reflect without an instruction proposal' } }]);
+      f.act({ action: 'advance', taskId: 'lessons', evidence: 'Retrospective completed; no instruction proposal' });
+      return { f, covered: ['lessons'] };
+    },
+    spec: () => {
+      const f = fixture(t, [{ id: 'plan', title: 'Standalone spec', kind: 'spec', agreement: { source: 'User', outcome: 'Assessed plan', spec: specPath } }]);
+      f.review('plan', 'spec', ['plan'], [], { snapshot: snapshot(f.root, [specPath]) });
+      f.act({ action: 'advance', taskId: 'plan' });
+      f.act({ action: 'advance', taskId: 'plan', evidence: 'Spec documented' });
+      return { f, covered: [] };
+    }
+  };
+
+  for (const [shape, arrange] of Object.entries(shapes)) {
+    const { f, covered } = arrange();
+    if (shape !== 'lore') f.act({ action: 'retrospective', evidence: 'Retrospective recorded' });
+    f.write(BACKLOG, '# Bugs\n\nTracked before triage.\n');
+
+    // Act
+    f.act({ action: 'triage', evidence: 'Follow-ups triaged' });
+
+    // Assert
+    assert.equal(obligationBrief(f.store.read()).closing.docsReview.satisfied, false, shape);
+    assert.throws(() => f.act({ action: 'complete' }), { code: 'closing-review-required', message: /since the closing baseline/ }, shape);
+    f.act({ action: 'review', taskId: CLOSING_TARGET, review: f.assessment('docs', covered) });
+    assert.equal(f.act({ action: 'complete' }).status, 'complete', shape);
+  }
+});
+
+test('a run whose tasks completed without a recorded inventory, as under an earlier release, takes the inventory at its first triage', t => {
+  // Arrange
+  const f = fixture(t, [{ id: 'lessons', title: 'Retrospective', kind: 'lore', agreement: { source: 'User', outcome: 'Reflect without an instruction proposal' } }]);
+  f.act({ action: 'advance', taskId: 'lessons', evidence: 'Retrospective completed; no instruction proposal' });
+  f.store.update(actor, f.store.read().revision, 'fixture-earlier-release', state => { delete state.completionInventory; });
+  f.write(BACKLOG, '# Bugs\n\nTracked before triage.\n');
+
+  // Act
+  f.act({ action: 'triage', evidence: 'Follow-ups triaged' });
+
+  // Assert
+  assert.equal(obligationBrief(f.store.read()).closing.docsReview.satisfied, true);
+  assert.equal(f.act({ action: 'complete' }).status, 'complete');
+});
+
+test('a reopened task records the inventory again when it completes, so edits its new assessments saw need no closing review', t => {
+  // Arrange
+  const f = fixture(t);
+  completeTask(f);
+  const first = f.store.read().completionInventory.digest;
+  f.write(BACKLOG, '# Bugs\n\nTracked before the task reopened.\n');
+  f.write('src.js', 'module.exports = 2;\n');
+  f.check('code');
+  f.review('code', 'code');
+  assert.equal(f.task().status, 'active');
+
+  // Act
+  f.review('code', 'docs');
+  f.act({ action: 'advance', taskId: 'code', evidence: 'Documentation reconciled again' });
+  assert.equal(f.task().status, 'complete');
+  close(f);
+
+  // Assert
+  assert.notEqual(f.store.read().completionInventory.digest, first);
+  assert.equal(f.store.read().closing.docs.baseline.digest, f.store.read().completionInventory.digest);
+  assert.equal(obligationBrief(f.store.read()).closing.docsReview.satisfied, true);
+  assert.equal(f.act({ action: 'complete' }).status, 'complete');
+});
+
+test('a code edit between the last task completion and the first triage holds completion as one after triage does', t => {
+  // Arrange
+  const f = fixture(t);
+  completeTask(f);
+  f.write('src.js', 'module.exports = 2;\n');
+
+  // Act
+  close(f);
+
+  // Assert
+  assert.deepEqual(obligationBrief(f.store.read()).closing.docsReview.outsideDocumentation.changedPaths, ['src.js']);
+  assert.throws(() => f.act({ action: 'complete' }), { code: 'closing-review-required', message: /src\.js/ });
+});
+
+test('a Git failure at the first triage keeps the inventory recorded at the last task completion as its baseline', t => {
+  // Arrange
+  const f = fixture(t, [{ id: 'lessons', title: 'Retrospective', kind: 'lore', agreement: { source: 'User', outcome: 'Reflect without an instruction proposal' } }]);
+  f.act({ action: 'advance', taskId: 'lessons', evidence: 'Retrospective completed; no instruction proposal' });
+  f.write(BACKLOG, '# Bugs\n\nTracked before triage.\n');
+
+  // Act
+  withEnvironment('GIT_CONFIG_COUNT', 'invalid-count', () => f.act({ action: 'triage', evidence: 'Follow-ups triaged' }));
+
+  // Assert
+  assert.equal(f.store.read().closing.docs.baseline.digest, f.store.read().completionInventory.digest);
+  assert.throws(() => f.act({ action: 'complete' }), { code: 'closing-review-required' });
+});
+
 test('only a project with no .git entry on its discovery path and no Git redirection counts as outside Git', t => {
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'nightshift-discovery-'));
   t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
@@ -824,8 +935,8 @@ test('only a project with no .git entry on its discovery path and no Git redirec
 test('a Git failure never waives closing coverage, and outside Git any documentation change after triage refuses completion', t => {
   const lore = [{ id: 'lessons', title: 'Retrospective', kind: 'lore', agreement: { source: 'User', outcome: 'Reflect without an instruction proposal' } }];
   const broken = fixture(t, lore);
-  broken.act({ action: 'advance', taskId: 'lessons', evidence: 'Retrospective completed' });
   withEnvironment('GIT_CONFIG_COUNT', 'invalid-count', () => {
+    broken.act({ action: 'advance', taskId: 'lessons', evidence: 'Retrospective completed' });
     broken.act({ action: 'triage', evidence: 'Follow-ups triaged' });
     broken.write(BACKLOG, '# Bugs\n\nUnreviewed tracking edit.\n');
     assert.equal(broken.store.read().closing.docs.baseline, null);
@@ -1721,7 +1832,7 @@ test('a closing review is still refused for a missing baseline, an unestablished
   const provenance = { ...inventorySnapshot(malformed.root), includedOnlyPaths: ['src.js'] };
 
   // Act and Assert
-  assert.throws(() => missing.review(CLOSING_TARGET, 'docs', ['code']), { code: 'closing-scope', message: /no triage baseline/ });
+  assert.throws(() => missing.review(CLOSING_TARGET, 'docs', ['code']), { code: 'closing-scope', message: /no closing baseline/ });
   assert.throws(() => corrupt.review(CLOSING_TARGET, 'docs', ['code']), { code: 'closing-scope', message: /cannot be established/ });
   assert.throws(() => malformed.review(CLOSING_TARGET, 'docs', ['code'], [], { snapshot: provenance, contextSnapshot: provenance }), { code: 'closing-scope', message: /malformed selected-only/ });
 });

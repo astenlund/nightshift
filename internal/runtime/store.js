@@ -157,6 +157,7 @@ class RunStore {
     stashFindings(copy.closing?.carriedFindings ?? []);
     if (closing?.baseline) closing.baseline = stash(closing.baseline);
     if (copy.closing?.carriedBaseline) copy.closing.carriedBaseline = stash(copy.closing.carriedBaseline);
+    if (copy.completionInventory) copy.completionInventory = stash(copy.completionInventory);
     return copy;
   }
 

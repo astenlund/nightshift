@@ -4,7 +4,7 @@ const { fileIdentity, projectFile } = require('./evidence');
 
 // The documentation paths: the Nightshift backlog (the four indexes, their history files and the record directories), Nightshift's
 // durable reports, and Markdown files at the project root other than host instruction files. On a run created with the docs gate a
-// code assessment ignores changes to them, and a closing review alone covers edits to them after triage. Governing specs, operating
+// code assessment ignores changes to them, and a closing review alone covers edits to them since the closing baseline. Governing specs, operating
 // instructions, Markdown below the root and every other file stay code-assessment inputs.
 const BACKLOG_FILES = Object.freeze(['.nightshift/FEATURES.md', '.nightshift/BUGS.md', '.nightshift/QUICK_WINS.md', '.nightshift/PATTERNS.md', '.nightshift/FEATURES_HISTORY.md', '.nightshift/BUGS_HISTORY.md', '.nightshift/QUICK_WINS_HISTORY.md']);
 const DOCUMENTATION_DIRECTORIES = Object.freeze(['.nightshift/features/', '.nightshift/bugs/', '.nightshift/patterns/', '.nightshift/reports/']);

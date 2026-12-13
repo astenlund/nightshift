@@ -7,7 +7,7 @@ const RUNTIME_ACTIONS = new Set([
   'triage', 'followup', 'resolve-followup', 'invalidate-continuation', 'continuation', 'handover', 'worker', 'worker-finished', 'hold', 'stop', 'record-decision', 'complete',
 ]);
 
-// Tracking edits applied after triage are reviewed by a run-level record, which task operations address by this reserved identity.
+// Tracking edits applied since the closing baseline are reviewed by a run-level record, which task operations address by this reserved identity.
 const CLOSING_TARGET = '#closing';
 
 function isReadOnlyAction(action) { return READ_ONLY_ACTIONS.has(action); }
