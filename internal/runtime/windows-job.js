@@ -116,9 +116,10 @@ function spawnWindowsJob(executable, args, options) {
   runner.once('spawn', () => {
     try {
       send({ kind: 'start', executable, args, cwd: options.cwd, environment: options.env ?? process.env, reclaimAfterMs });
-      // Noninteractive commands can exit while process-observation callbacks run.
-      // Queue EOF before those callbacks, while the runner still owns its input pipe.
-      if (options.closeInput === true) child.stdin.end();
+      // Noninteractive commands can exit, and a host can stop waiting for its input, while process-observation callbacks run.
+      // Queue the input and EOF before those callbacks, while the runner still owns its input pipe.
+      if (options.input !== undefined) child.stdin.end(options.input);
+      else if (options.closeInput === true) child.stdin.end();
     }
     catch (error) { fail(error); }
   });

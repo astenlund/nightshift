@@ -91,6 +91,36 @@ test('Claude resumes the named session from the new copy and attributes only tha
   assert.equal(missing.status, 'failed');
 });
 
+// A review dispatch records the launched worker synchronously, inspecting the process and writing the run state, while the Claude CLI
+// gives up on a prompt that has not reached its stdin within a short wait.
+for (const directProcess of [true, false]) {
+  test(`Claude receives its prompt while a slow process callback still blocks (${directProcess ? 'direct spawn' : 'Windows job'})`, { skip: !directProcess && process.platform !== 'win32' }, async t => {
+    // Arrange
+    const options = fixture(t, 'claude');
+    const blockFor = milliseconds => {
+      const until = Date.now() + milliseconds;
+      while (Date.now() < until) { /* Blocks the event loop as a synchronous inspection does. */ }
+    };
+
+    // Act
+    const result = await runAgent({ ...options, directProcess, timeoutMs: 60000, env: { ...options.env, NIGHTSHIFT_TEST_HOST_STDIN_WAIT_MS: '1000' }, onProcess: () => blockFor(4000) });
+
+    // Assert
+    assert.deepEqual({ status: result.status, hostFailure: result.hostFailure ?? null }, { status: 'complete', hostFailure: null });
+  });
+}
+
+test('a Windows job that cannot start its host reports the start failure although a large prompt was queued', { skip: process.platform !== 'win32' }, async t => {
+  // Arrange
+  const options = fixture(t, 'claude');
+
+  // Act
+  const failure = await runAgent({ ...options, directProcess: false, timeoutMs: 60000, executable: path.join(options.cwd, 'missing.exe'), commandPrefix: [], prompt: 'x'.repeat(4 * 1024 * 1024) }).then(() => null, error => error);
+
+  // Assert
+  assert.equal(failure?.code, 'host-start-failed');
+});
+
 test('Codex resumes the thread in the new copy with the dispatch policy and charges only its own turn', async t => {
   // Arrange
   const options = fixture(t, 'codex');

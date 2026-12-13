@@ -37,7 +37,14 @@ else if (mode === 'descendant') {
 } else if (mode === 'timeout') setInterval(() => {}, 1000);
 else if (mode === 'early-close') process.exitCode = 0;
 else if (args.includes('--print')) {
-  process.stdin.resume();
+  // Like the Claude CLI's --print mode, give up when no prompt arrives on stdin within the wait.
+  const stdinWaitMs = Number(process.env.NIGHTSHIFT_TEST_HOST_STDIN_WAIT_MS ?? 0);
+  const stdinWait = stdinWaitMs > 0 ? setTimeout(() => {
+    process.stderr.write(`Warning: no stdin data received in ${stdinWaitMs}ms, proceeding without it\n`);
+    process.stderr.write('Error: Input must be provided either through stdin or as a prompt argument when using --print\n');
+    process.exit(1);
+  }, stdinWaitMs) : null;
+  process.stdin.on('data', () => clearTimeout(stdinWait));
   process.stdin.on('end', () => {
     record('claude-args.json', args);
     const resumed = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : null;

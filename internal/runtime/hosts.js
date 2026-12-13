@@ -107,13 +107,17 @@ function requireArtifactsWritten(execution, exit) {
   throw failure;
 }
 
-function startProcess(file, args, options) {
+// A given input is queued as soon as the process is created, before onProcess runs, because a host such as the Claude CLI waits
+// only briefly for it and onProcess can block for longer while it records the process.
+function startProcess(file, args, options, input) {
   fs.mkdirSync(options.artifacts, { recursive: true });
-  const launch = process.platform === 'win32' && !options.directProcess ? spawnWindowsJob : spawn;
+  const windowsJob = process.platform === 'win32' && !options.directProcess;
+  const launch = windowsJob ? spawnWindowsJob : spawn;
   const child = launch(file, [...(options.commandPrefix ?? []), ...args], {
     cwd: options.cwd, shell: false, windowsHide: true,
     protectedRoot: options.protectedRoot,
     stdio: ['pipe', 'pipe', 'pipe'], env: options.env ?? process.env,
+    ...(windowsJob && input !== undefined ? { input } : {}),
   });
   let failure = null;
   let artifactFailure = null;
@@ -144,6 +148,8 @@ function startProcess(file, args, options) {
   errors.on('error', failArtifact);
   child.stderr.pipe(errors);
   child.stderr.on('data', chunk => { stderrTail = (stderrTail + chunk.toString('utf8')).slice(-HOST_FAILURE_LIMIT); });
+  // A Windows job queues the input itself, behind the start request its runner must read first.
+  if (!windowsJob && input !== undefined) child.stdin.end(input);
   child.once('spawn', () => {
     try { options.onProcess?.(child.pid); } catch (error) { fail(error); }
     resolveReady();
@@ -176,7 +182,7 @@ async function runClaude(options) {
   const args = ['--print', '--model', options.model, '--effort', options.effort ?? 'high', '--safe-mode', '--strict-mcp-config', '--no-chrome', '--permission-mode', 'dontAsk', '--permission-prompts', 'none', '--output-format', 'stream-json', '--verbose', '--system-prompt-file', options.systemFile, '--tools', 'Read,Glob,Grep', '--allowedTools', 'Read,Glob,Grep'];
   if (options.session) args.push('--resume', options.session);
   if (options.schema) args.push('--json-schema', JSON.stringify(options.schema));
-  const execution = startProcess(options.executable ?? executable('claude', options.protectedRoot ?? options.cwd), args, options);
+  const execution = startProcess(options.executable ?? executable('claude', options.protectedRoot ?? options.cwd), args, options, options.prompt);
   const events = [];
   const log = eventLog(execution, options.artifacts);
   let malformed = false;
@@ -190,7 +196,6 @@ async function runClaude(options) {
   });
   await execution.ready;
   const startFailure = execution.failure();
-  if (!startFailure) execution.child.stdin.end(options.prompt);
   const exit = await execution.finish();
   await new Promise(resolve => log.end(resolve));
   const result = events.findLast(event => event.type === 'result');
