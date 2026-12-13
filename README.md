@@ -67,7 +67,7 @@ Then pick an entry point:
 
 Claude Code exposes the skills as `/nightshift:<skill>`. On Codex they take a leading dollar sign instead, as in `$nightshift:revise-code`. Ordinary chat agreement stays direct work. Explicit revision invokes its assurance machinery, and confirmed handover releases delivery. The workflow requires explicit authority before anything is pushed, released or deployed.
 
-The first time you invoke a skill, Nightshift prepares itself. It keeps a manifest-verified copy of the release outside the plugin cache and registers its SessionStart, PreCompact and Stop hooks in your user profile, leaving unrelated hooks alone. It tells you when the host needs an approval or a reopened session.
+The first time you invoke a skill other than `inbox`, Nightshift prepares itself. It keeps a manifest-verified copy of the release outside the plugin cache and registers its SessionStart, PreCompact and Stop hooks in your user profile, leaving unrelated hooks alone. It tells you when the host needs an approval or a reopened session.
 
 To update, run `claude plugin update nightshift@astenlund` on Claude Code and restart it. On Codex, `codex plugin marketplace upgrade astenlund` refreshes the marketplace snapshot; whether that alone moves an installed plugin to a newer release is not yet verified. An open session and a resumable run keep the release they started with, and new sessions can pick up the update. Uninstalling the plugin does not remove the hooks it registered. The [release reference](internal/releases/REFERENCE.md) describes the removal operation.
 
@@ -108,8 +108,9 @@ Follow-up decisions then come to you one at a time, each with a recommendation.
 | `revise-lore` | Session retrospective that draws lessons from the run and may propose improvements to your agent instructions |
 | `handover` | Creates delivery for an agreed task or queue, attempts continuation and carries the full lifecycle |
 | `init-backlog` | Sets up or migrates the project backlog under `.nightshift/` |
-| `ready` | Lists work whose dependencies are met and recommends what to take on, lists the project inbox's reports, and triages them when you ask |
+| `ready` | Lists work whose dependencies are met and recommends what to take on, and lists the project inbox's reports |
 | `exploring` | Shows unfinished drafts, kept apart from ready work |
+| `inbox` | Files a report in a project's inbox, this project's or another one's, and triages this project's inbox when you ask |
 
 A plain "review" request does not trigger the plugin. "Revise" does.
 
@@ -117,9 +118,11 @@ A plain "review" request does not trigger the plugin. "Revise" does.
 
 Every project with a `.nightshift` folder has an inbox, `.nightshift/inbox/`, for raw suggestions and reports about that project. A report belongs to the project it is about, wherever someone noticed the problem, so an agent working in one project files a report about another project in that project's inbox. Setup creates the inbox and asks whether Git should track it, ignore it or leave the choice for later.
 
-A report is one Markdown file named `YYYY-MM-DD-<slug>.md`, and a writer never overwrites an existing file. It says what was observed or suggested, where (the project, the operation and the version when known) and the evidence, and it marks what is uncertain. It leaves the design and the decision to triage, and it authorizes nothing. If your own agent instructions file reports from ordinary sessions, have them follow this format.
+A report is one Markdown file named `YYYY-MM-DD-<slug>.md`, and a writer never overwrites an existing file. It says what was observed or suggested, where (the project, the operation and the version when known) and the evidence, and it marks what is uncertain. It leaves the design and the decision to triage, and it authorizes nothing. The `inbox` skill carries these rules, so you can ask an agent in any session to file a report, and agents that your own instructions direct to file reports follow it as well.
 
-Ready lists the inbox's reports in their own section, apart from backlog work. When you ask for triage, Ready's skill takes the reports one at a time. Once triage has finished and an independent check has confirmed each decision and its edits, it deletes the reports it decided. Backlog records may cite a report by its file name, but they never say whether it is still in the inbox.
+To file into another project, the skill uses a location that you or your instructions name, and otherwise asks you. It never searches the disk. Once it knows a project's location, it remembers the location in Nightshift's per-user data folder on this machine, so later sessions can file into that project by name.
+
+Ready lists the inbox's reports in their own section, apart from backlog work. When you ask for triage, the `inbox` skill takes the reports one at a time. Once triage has finished and an independent check has confirmed each decision and its edits, it deletes the reports it decided. Backlog records may cite a report by its file name, but they never say whether it is still in the inbox.
 
 ## Evidence and limits
 

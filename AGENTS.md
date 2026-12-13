@@ -29,7 +29,7 @@ Exceptional implementation plans belong in ignored `.nightshift/plans` and are t
 
 ## Architecture
 
-The eight public skills are `exploring`, `handover`, `init-backlog`, `ready`, `revise-code`, `revise-docs`, `revise-lore` and `revise-spec`. Their instructions live under `skills`; shared operating rules live in `internal/workflow.md`.
+The nine public skills are `exploring`, `handover`, `inbox`, `init-backlog`, `ready`, `revise-code`, `revise-docs`, `revise-lore` and `revise-spec`. Their instructions live under `skills`; shared operating rules live in `internal/workflow.md`.
 
 - `internal/runtime/cli.js` exposes the operations documented in `internal/runtime/REFERENCE.md`; `internal/runtime/migration-cli.js` exposes the separate current-release administrative migration entry. Runtime modules separate SQLite storage, lifecycle gates, evidence and review, host dispatch, private probes and worker ownership.
 - `hooks/claude.json` and `hooks/codex.json` provide bundled setup notices. User hooks registered by `internal/releases` provide retained SessionStart, PreCompact and Stop integration through `internal/runtime/hook.js`. Hook configuration is not proof that continuation is loaded or trusted on a host.
