@@ -12,6 +12,7 @@ const { RunStore } = require('../internal/runtime/store');
 const { hash, snapshot, fresh, freshAll, verifyCommand } = require('../internal/runtime/evidence');
 const { DIMENSIONS, commitmentsFor, obligationBrief, reviewGate, transition } = require('../internal/runtime/lifecycle');
 const { execute } = require('../internal/runtime/cli');
+const { fixtureControllerClaim, executeWithFixtureController } = require('./fixtures/controller-claim');
 
 const scratch = path.resolve(__dirname, '../.tmp/runtime-tests');
 fs.mkdirSync(scratch, { recursive: true });
@@ -369,17 +370,80 @@ test('a line-ending renormalization that leaves Git content unchanged keeps evid
   assert.equal(fresh(root, evidence), false);
 });
 
-test('a blob Git reports for anything but a line-ending normalization of the bytes read is not recorded', t => {
+test('a rewrite that a clean filter removes from the committed content keeps evidence fresh', t => {
   const root = gitFixture(t);
-  fs.writeFileSync(path.join(root, 'mark.cjs'), "'use strict';\nconst chunks = [];\nprocess.stdin.on('data', chunk => chunks.push(chunk)).on('end', () => process.stdout.write(Buffer.concat([...chunks, Buffer.from('marked\\n')])));\n");
-  const filter = spawnSync('git', ['config', 'filter.mark.clean', `"${process.execPath.split(path.sep).join('/')}" mark.cjs`], { cwd: root, windowsHide: true, encoding: 'utf8' });
+  // The filter keeps what a project versions and drops the run state a running program writes into the same file.
+  fs.writeFileSync(path.join(root, 'strip.cjs'), "'use strict';\nconst chunks = [];\nprocess.stdin.on('data', chunk => chunks.push(chunk)).on('end', () => process.stdout.write(Buffer.concat(chunks).toString('utf8').split('\\n').filter(line => !line.startsWith('state:')).join('\\n')));\n");
+  const filter = spawnSync('git', ['config', 'filter.strip.clean', `"${process.execPath.split(path.sep).join('/')}" strip.cjs`], { cwd: root, windowsHide: true, encoding: 'utf8' });
   assert.equal(filter.status, 0, filter.stderr);
-  fs.writeFileSync(path.join(root, '.gitattributes'), '*.txt text eol=lf filter=mark\n');
+  fs.writeFileSync(path.join(root, '.gitattributes'), '*.txt filter=strip\n');
+  fs.writeFileSync(path.join(root, 'subject.txt'), 'job: a\nstate: 1\n');
+  const committed = spawnSync('git', ['hash-object', '--path=subject.txt', '--stdin'], { cwd: root, windowsHide: true, encoding: 'utf8', input: 'job: a\n' });
+  assert.equal(committed.status, 0, committed.stderr);
   const evidence = snapshot(root, ['subject.txt']);
-  assert.equal(evidence.files[0].blob, undefined);
-  assert.equal(fresh(root, evidence), true);
-  fs.writeFileSync(path.join(root, 'subject.txt'), 'original\nsecond\n');
-  assert.equal(fresh(root, evidence), false);
+  assert.equal(evidence.files[0].blob, committed.stdout.trim(), 'the recorded blob is the filtered content of the bytes read');
+
+  fs.writeFileSync(path.join(root, 'subject.txt'), 'job: a\nstate: 2\n');
+  assert.equal(fresh(root, evidence), true, 'a change the filter removes leaves the committed content unchanged');
+  fs.writeFileSync(path.join(root, 'subject.txt'), 'job: b\nstate: 2\n');
+  assert.equal(fresh(root, evidence), false, 'a change to the committed content is stale');
+
+  const lf = String.fromCharCode(10);
+  fs.writeFileSync(path.join(root, 'subject.txt'), ['job: a', 'state: 1', ''].join(lf));
+  const evidencePath = JSON.stringify(path.resolve(__dirname, '../internal/runtime/evidence.js'));
+  const race = [
+    "'use strict';",
+    "const fs = require('node:fs');",
+    "const path = require('node:path');",
+    "const cp = require('node:child_process');",
+    'const spawnSync = cp.spawnSync;',
+    "const subject = path.join(__dirname, 'subject.txt');",
+    'cp.spawnSync = (executable, args, options) => {',
+    "  if (executable === 'git' && args[0] === 'hash-object' && args[1] === '--stdin-paths') {",
+    "    fs.writeFileSync(subject, ['job: b', 'state: 2', ''].join(String.fromCharCode(10)));",
+    '  }',
+    '  return spawnSync(executable, args, options);',
+    '};',
+    `const { snapshot, fresh } = require(${evidencePath});`,
+    "const evidence = snapshot(__dirname, ['subject.txt']);",
+    'process.stdout.write(JSON.stringify({ file: evidence.files[0], current: fresh(__dirname, evidence) }));',
+  ].join(lf) + lf;
+  fs.writeFileSync(path.join(root, 'race.cjs'), race);
+
+  const raced = spawnSync(process.execPath, ['race.cjs'], { cwd: root, windowsHide: true, encoding: 'utf8' });
+
+  assert.equal(raced.status, 0, raced.stderr);
+  assert.deepEqual(JSON.parse(raced.stdout), { file: evidence.files[0], current: false }, 'the snapshot binds the first read and a change to committed content is stale');
+});
+
+test('blob ids are verified in batches of bounded content', t => {
+  const root = gitFixture(t);
+  const lf = String.fromCharCode(10);
+  fs.writeFileSync(path.join(root, 'other.txt'), 'third' + String.fromCharCode(13) + lf);
+  const evidencePath = JSON.stringify(path.resolve(__dirname, '../internal/runtime/evidence.js'));
+  const count = [
+    "'use strict';",
+    "const cp = require('node:child_process');",
+    'const spawnSync = cp.spawnSync;',
+    'let batches = 0;',
+    'cp.spawnSync = (executable, args, options) => {',
+    "  if (executable === 'git' && args[0] === 'hash-object' && args[1] === '--stdin-paths') batches++;",
+    '  return spawnSync(executable, args, options);',
+    '};',
+    `const evidence = require(${evidencePath});`,
+    "const whole = evidence.snapshot(__dirname, ['other.txt', 'subject.txt']);",
+    'const wholeBatches = batches;',
+    'batches = 0;',
+    'if (evidence.LIMITS) evidence.LIMITS.batchBytes = 1;',
+    "const split = evidence.snapshot(__dirname, ['other.txt', 'subject.txt']);",
+    'process.stdout.write(JSON.stringify({ same: JSON.stringify(split) === JSON.stringify(whole), blobs: whole.files.filter(file => file.blob).length, wholeBatches, splitBatches: batches }));',
+  ].join(lf) + lf;
+  fs.writeFileSync(path.join(root, 'count.cjs'), count);
+
+  const result = spawnSync(process.execPath, ['count.cjs'], { cwd: root, windowsHide: true, encoding: 'utf8' });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { same: true, blobs: 2, wholeBatches: 1, splitBatches: 2 }, 'narrow batches record the same ids as one batch');
 });
 
 test('a line-ending rewrite between the raw read and Git hashing binds no second content', t => {
@@ -410,6 +474,51 @@ test('a line-ending rewrite between the raw read and Git hashing binds no second
     const result = spawnSync(process.execPath, ['race.cjs'], { cwd: root, windowsHide: true, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(result.stdout), { blob: null, freshRewritten: false, freshOriginal: true }, `attributes ${JSON.stringify(attributes)}`);
+  }
+});
+
+test('both check entry points keep byte identity when a command changes the clean filter', async t => {
+  const root = gitFixture(t);
+  const lf = String.fromCharCode(10);
+  fs.writeFileSync(path.join(root, 'subject.txt'), ['job: a', 'state: 1', ''].join(lf));
+  fs.writeFileSync(path.join(root, '.gitattributes'), 'subject.txt filter=strip' + lf);
+  fs.writeFileSync(path.join(root, 'strip.cjs'), [
+    "const fs = require('node:fs');",
+    "const text = fs.readFileSync(0, 'utf8');",
+    'const lf = String.fromCharCode(10);',
+    'process.stdout.write(text.split(lf).filter(line => !line.startsWith(process.argv[2])).join(lf));',
+  ].join(lf) + lf);
+  const command = `"${process.execPath.split(path.sep).join('/')}" strip.cjs`;
+  const filter = spawnSync('git', ['config', 'filter.strip.clean', `${command} state:`], { cwd: root, windowsHide: true, encoding: 'utf8' });
+  assert.equal(filter.status, 0, filter.stderr);
+  const before = snapshot(root, ['subject.txt']);
+
+  const request = { name: 'Reconfigure clean filter', executable: 'git', args: ['config', 'filter.strip.clean', `${command} job:`], paths: ['subject.txt'] };
+  const assertPassed = check => {
+    assert.equal(check.exitCode, 0, check.output);
+    assert.equal(check.snapshot.files[0].sha256, before.files[0].sha256);
+    assert.ok(before.files[0].blob);
+    assert.ok(check.snapshot.files[0].blob);
+    assert.notEqual(check.snapshot.files[0].blob, before.files[0].blob);
+    assert.equal(check.inputsUnchanged, true);
+    assert.equal(check.passed, true);
+  };
+  assertPassed(verifyCommand(root, request));
+
+  const restored = spawnSync('git', ['config', 'filter.strip.clean', `${command} state:`], { cwd: root, windowsHide: true, encoding: 'utf8' });
+  assert.equal(restored.status, 0, restored.stderr);
+  const store = new RunStore(root, { create: true });
+  const taskId = 'subject';
+  try {
+    const state = store.create({
+      mechanism: fixtureContinuation(), controller: actor, controllerClaim: fixtureControllerClaim(actor),
+      authority: 'Fixture request', objective: 'Record a check whose input bytes stay the same',
+      tasks: [{ id: taskId, title: 'Verify the subject', agreement: { source: 'Fixture request', outcome: 'The check passes' } }],
+    });
+    await executeWithFixtureController(root, { action: 'check', actor, revision: state.revision, taskId, check: request });
+    assertPassed(store.read().tasks[0].checks.at(-1));
+  } finally {
+    store.close();
   }
 });
 

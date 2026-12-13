@@ -11,7 +11,7 @@ const { PROBE_TIMEOUT_CAP_MS, PROBE_TIMEOUT_FLOOR_MS, prepareProbe, runProbe } =
 const { OPERATION_EXIT_MARGIN_MS, remainingTime } = require('../internal/runtime/limits');
 const { reservedOperation } = require('../internal/runtime/operations');
 const { buildPrompt, schemaFor } = require('../internal/runtime/review');
-const { snapshot } = require('../internal/runtime/evidence');
+const { fresh, inventorySnapshot, snapshot } = require('../internal/runtime/evidence');
 const { fixtureControllerClaim, executeWithFixtureController } = require('./fixtures/controller-claim');
 const { RunStore } = require('../internal/runtime/store');
 const { DIMENSIONS } = require('../internal/runtime/lifecycle');
@@ -52,6 +52,53 @@ function committedProject() {
   git(['add', 'answer.cjs']);
   git(['-c', 'user.name=Nightshift fixture', '-c', 'user.email=a.stenlund@gmail.com', 'commit', '--quiet', '-m', 'test(fixture): establish probe input']);
   return { root, baseSha: git(['rev-parse', 'HEAD']) };
+}
+
+for (const declared of [false, true]) {
+  test(`probe preparation refuses a filtered rewrite during copying with declared inputs=${declared}`, t => {
+    const { root } = committedProject();
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const lf = String.fromCharCode(10);
+    const subject = path.join(root, 'answer.cjs');
+    const contents = state => ['module.exports = 41;', '// state: ' + state, ''].join(lf);
+    fs.writeFileSync(path.join(root, '.gitattributes'), 'answer.cjs filter=strip' + lf);
+    fs.writeFileSync(path.join(root, 'strip.cjs'), [
+      "const fs = require('node:fs');",
+      'const lf = String.fromCharCode(10);',
+      "process.stdout.write(fs.readFileSync(0, 'utf8').split(lf)[0] + lf);",
+    ].join(lf) + lf);
+    const command = `"${process.execPath.split(path.sep).join('/')}" strip.cjs`;
+    const configured = spawnSync('git', ['config', 'filter.strip.clean', command], { cwd: root, windowsHide: true, encoding: 'utf8' });
+    assert.equal(configured.status, 0, configured.stderr);
+    fs.writeFileSync(subject, contents(1));
+    const receipt = { requestId: randomUUID(), runId: 'fixture', taskId: 'work', snapshot: inventorySnapshot(root) };
+    const probe = {
+      id: 'copy-drift', purpose: 'Read captured input', executable: process.execPath, args: ['--version'],
+      files: [], timeoutMs: 10000, ...(declared ? { paths: ['answer.cjs'] } : {}),
+    };
+    fs.writeFileSync(subject, contents(2));
+    let launches = 0;
+    const runner = project => {
+      launches++;
+      return { exitCode: 0, error: null, output: fs.readFileSync(path.join(project, 'answer.cjs'), 'utf8') };
+    };
+
+    const reference = runProbe(root, receipt, probe, runner);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(root, reference.path), 'utf8')).output, contents(2));
+
+    const copyFileSync = fs.copyFileSync;
+    t.mock.method(fs, 'copyFileSync', (source, destination, flags) => {
+      if (path.relative(subject, source) === '') fs.writeFileSync(subject, contents(3));
+      return copyFileSync(source, destination, flags);
+    });
+
+    assert.throws(() => runProbe(root, receipt, probe, runner), {
+      code: 'stale-probe', message: 'Probe copy differs from the captured input for answer.cjs',
+    });
+    assert.equal(launches, 1);
+    assert.equal(fs.readFileSync(subject, 'utf8'), contents(3));
+    assert.equal(fresh(root, receipt.snapshot), true, 'the race did not change what Git would commit');
+  });
 }
 
 function assessment(options, given) {

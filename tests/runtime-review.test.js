@@ -593,6 +593,44 @@ for (const scoped of [true, false]) {
   });
 }
 
+test('dispatch refuses a filter-equivalent rewrite during copying before launching a reviewer', async t => {
+  const f = fixture(t);
+  const lf = String.fromCharCode(10);
+  const subject = path.join(f.root, 'subject.txt');
+  const first = ['job: a', 'state: 1', ''].join(lf);
+  const second = ['job: a', 'state: 2', ''].join(lf);
+  fs.writeFileSync(path.join(f.root, '.gitattributes'), 'subject.txt filter=strip' + lf);
+  fs.writeFileSync(path.join(f.root, 'strip.cjs'), [
+    "const fs = require('node:fs');",
+    "const text = fs.readFileSync(0, 'utf8');",
+    'const lf = String.fromCharCode(10);',
+    "process.stdout.write(text.split(lf).filter(line => !line.startsWith('state:')).join(lf));",
+  ].join(lf) + lf);
+  git(f.root, ['config', 'filter.strip.clean', `"${process.execPath.split(path.sep).join('/')}" strip.cjs`]);
+  fs.writeFileSync(subject, first);
+  const firstBlob = git(f.root, ['hash-object', 'subject.txt']);
+  const copyFileSync = fs.copyFileSync;
+  let rewrote = false;
+  let launched = false;
+  t.mock.method(fs, 'copyFileSync', (source, destination, flags) => {
+    if (!rewrote && path.relative(subject, source) === '') {
+      fs.writeFileSync(subject, second);
+      rewrote = true;
+    }
+    return copyFileSync(source, destination, flags);
+  });
+
+  await assert.rejects(dispatchReview(f.root, f, { runAgent: options => {
+    launched = true;
+    return mockAgent(options);
+  } }), { code: 'snapshot-drift', message: 'Private copy differs from the assignment for subject.txt' });
+
+  assert.equal(rewrote, true);
+  assert.equal(launched, false);
+  assert.equal(fs.readFileSync(subject, 'utf8'), second);
+  assert.equal(git(f.root, ['hash-object', 'subject.txt']), firstBlob);
+});
+
 for (const kind of ['code', 'spec']) {
   test(`review input writes and stale inputs are rejected without restoring another writer over their changes: ${kind}`, async t => {
     const f = fixture(t);

@@ -8,7 +8,7 @@ const { CLOSING_TARGET } = require('./actions');
 const { resolveTrustedExecutable } = require('../filesystem-primitives');
 const { assertAction, sameClosingRecord, targetById } = require('./lifecycle');
 const { timeLeft } = require('./limits');
-const { projectFile, snapshot } = require('./evidence');
+const { projectFile, sameSnapshotBytes, snapshot } = require('./evidence');
 const { verificationEnvironment } = require('../releases/entry');
 const processes = require('../releases/processes');
 
@@ -142,7 +142,7 @@ async function reservedCheck(store, request, dependencies) {
   return reservedOperation(store, request, async run => {
     const result = await run(store.root, check);
     const after = snapshot(store.root, check.paths);
-    const inputsUnchanged = before.digest === after.digest;
+    const inputsUnchanged = sameSnapshotBytes(before, after);
 
     return { ...result, snapshot: after, inputsUnchanged, passed: !result.error && result.exitCode === 0 && inputsUnchanged };
   }, dependencies);

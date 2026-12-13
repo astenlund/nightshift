@@ -5,7 +5,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { requireCondition, text } = require('./store');
-const { executeCommand, fresh, hash, inventorySnapshot, projectFile } = require('./evidence');
+const { executeCommand, fileSha256, fresh, hash, inventorySnapshot, projectFile, snapshot } = require('./evidence');
 const { writeJson } = require('./artifacts');
 const { prepareCommand } = require('./operations');
 const { createPrivateCopyDirectory } = require('./copies');
@@ -50,8 +50,10 @@ function runProbe(root, receipt, probe, runner) {
   if (declared) requireDeclaredCurrent(root, declared, 'The requested probe no longer targets its declared files');
   else requireCondition(fresh(root, inputs), 'stale-probe', 'The requested probe no longer targets current reviewed inputs');
   requireCondition(Array.isArray(probe.files), 'invalid-probe', 'Probe must declare its isolated fixture files');
-  // A declared probe runs on the project's current files under the receipt's recorded selection; execution integrity watches all of them.
-  const baseline = declared ? inventorySnapshot(root, inputs.excludedPaths ?? [], inputs.includedPaths ?? []) : inputs;
+  // Capture the current bytes for copying. A probe with declared paths uses the full inventory under the receipt's recorded selection.
+  const baseline = declared
+    ? inventorySnapshot(root, inputs.excludedPaths ?? [], inputs.includedPaths ?? [])
+    : { ...inputs, ...snapshot(root, inputs.files.map(file => file.path)) };
   const directory = projectFile(root, `.nightshift/runs/reviews/${receipt.requestId}/probes/${randomUUID()}`);
   fs.mkdirSync(directory, { recursive: true });
   const project = createPrivateCopyDirectory(root);
@@ -60,6 +62,7 @@ function runProbe(root, receipt, probe, runner) {
     const destination = projectFile(project, file.path);
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     fs.copyFileSync(projectFile(root, file.path), destination, fs.constants.COPYFILE_EXCL);
+    requireCondition(fileSha256(project, file.path) === file.sha256, 'stale-probe', `Probe copy differs from the captured input for ${file.path}`);
   }
   for (const file of probe.files) {
     text(file.path, 'probe file path');
@@ -69,6 +72,7 @@ function runProbe(root, receipt, probe, runner) {
     fs.writeFileSync(destination, file.content.endsWith('\n') ? file.content : file.content + '\n');
   }
   if (declared) requireDeclaredCurrent(root, declared, 'Declared files changed while preparing the fixture');
+  else requireCondition(fresh(root, inputs), 'stale-probe', 'Reviewed inputs changed while preparing the fixture');
   requireCondition(fresh(root, baseline), 'stale-probe', 'Canonical inputs changed while preparing the fixture');
   const initialized = spawnSync('git', ['init', '--quiet'], { cwd: project, windowsHide: true, encoding: 'utf8', timeout: 30000 });
   requireCondition(!initialized.error && initialized.status === 0, 'probe-git-boundary', 'Could not establish an independent Git repository for the probe');

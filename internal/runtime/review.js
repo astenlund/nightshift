@@ -7,7 +7,7 @@ const { spawnSync } = require('node:child_process');
 const { isDeepStrictEqual } = require('node:util');
 const { DIMENSIONS, commitmentsFor, latestChecks } = require('./lifecycle');
 const { requireCondition, safeDirectory, text } = require('./store');
-const { privateInputsCurrent, fileIdentity, fresh, freshAll, hash, inventorySnapshot, projectFile, snapshot } = require('./evidence');
+const { privateInputsCurrent, fileIdentity, fileSha256, fresh, freshAll, hash, inventorySnapshot, projectFile, snapshot } = require('./evidence');
 const { boundedHostText, codexModelContradiction, runAgent } = require('./hosts');
 const { writeJson, writeText } = require('./artifacts');
 const { PROBE_TIMEOUT_CAP_MS, PROBE_TIMEOUT_FLOOR_MS, loadProbeEvidence } = require('./probes');
@@ -572,6 +572,7 @@ async function dispatchReview(root, options, dependencies = {}) {
       const destination = path.join(project, file.path);
       fs.mkdirSync(path.dirname(destination), { recursive: true });
       fs.copyFileSync(projectFile(canonical, file.path), destination, fs.constants.COPYFILE_EXCL);
+      requireCondition(fileSha256(project, file.path) === file.sha256, 'snapshot-drift', `Private copy differs from the assignment for ${file.path}`);
     }
     requireCondition(fresh(canonical, contextSnapshot), 'snapshot-drift', 'Project changed while preparing the review');
     // The reviewer reads its own copy; the one beside the receipt survives clearing the disposable copies.

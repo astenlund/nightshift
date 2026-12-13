@@ -36,6 +36,9 @@ function projectFile(root, relative) {
 
 const GIT_OPTIONS = { windowsHide: true, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 30000 };
 
+// Finish a batch once its captured content reaches this threshold. Fixtures can lower the threshold.
+const LIMITS = { batchBytes: 64 * 1024 * 1024 };
+
 const gitObjectId = (bytes, format) => createHash(format).update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
 
 // The Git object ids these exact bytes would have as committed content: as read, and with CRLF line endings converted to LF.
@@ -51,7 +54,7 @@ function writeStamp(target) {
   return metadata ? `${metadata.size}:${metadata.mtimeNs}:${metadata.ctimeNs}` : null;
 }
 
-// With an object format, each existing file also carries its normalized candidates, computed from the same bytes as its raw hash, and the write stamp taken before those bytes were read.
+// With an object format, keep the bytes used for each file's raw hash and normalized candidates, and the write stamp taken before the read.
 function readIdentities(root, paths, format = null) {
   return [...new Set(paths)].sort().map(relative => {
     const target = projectFile(root, relative);
@@ -59,7 +62,7 @@ function readIdentities(root, paths, format = null) {
     requireCondition(fs.statSync(target).isFile(), 'unsafe-path', `Unsupported reviewed entry ${relative}: snapshots require regular files; submodule directories need explicit reconciliation`);
     const stamp = format ? writeStamp(target) : null;
     const bytes = fs.readFileSync(target);
-    return format ? { path: relative, sha256: hash(bytes), candidates: normalizedCandidates(bytes, format), target, stamp } : { path: relative, sha256: hash(bytes) };
+    return format ? { path: relative, sha256: hash(bytes), candidates: normalizedCandidates(bytes, format), target, stamp, bytes } : { path: relative, sha256: hash(bytes) };
   });
 }
 
@@ -87,25 +90,65 @@ function gitObjectFormat(root) {
   return inside === 'true' && ['sha1', 'sha256'].includes(format) ? format : null;
 }
 
-// Git rereads each file from disk, so its id can describe other content than the bytes read here. Keep it only when the file's write stamp shows no write between the two reads and the id is one of that file's own candidates.
-function verifiedBlobs(root, files) {
+const OBJECT_ID = { sha1: /^[0-9a-f]{40}$/, sha256: /^[0-9a-f]{64}$/ };
+
+// Hash the captured bytes through the path's attributes. Omit the id if Git cannot report one.
+function transformedBlob(root, file, format) {
+  const result = spawnSync('git', ['hash-object', '--stdin', `--path=${file.path}`], { ...GIT_OPTIONS, cwd: root, encoding: 'buffer', input: file.bytes });
+  if (result.error || result.status !== 0) return null;
+  const id = result.stdout.toString('utf8').trim();
+  return OBJECT_ID[format].test(id) ? id : null;
+}
+
+// Git reads the files from disk in the batch. When an id matches a candidate, keep it only if the write stamp still matches.
+// When the id falls outside the candidates, hash the captured bytes through the path's attributes in a separate Git process.
+function verifiedBlobs(root, files, format) {
   const verified = new Map();
   if (files.length === 0 || files.some(file => file.path.includes('\n'))) return verified;
   const result = spawnSync('git', ['hash-object', '--stdin-paths'], { ...GIT_OPTIONS, cwd: root, input: files.map(file => file.path).join('\n') + '\n' });
   if (result.error || result.status !== 0) return verified;
   const ids = result.stdout.split('\n').map(line => line.trim()).filter(Boolean);
   if (ids.length !== files.length) return verified;
-  files.forEach((file, index) => { if (file.candidates.includes(ids[index]) && writeStamp(file.target) === file.stamp) verified.set(file.path, ids[index]); });
+  files.forEach((file, index) => {
+    if (file.candidates.includes(ids[index])) {
+      if (writeStamp(file.target) === file.stamp) verified.set(file.path, ids[index]);
+      return;
+    }
+    const id = transformedBlob(root, file, format);
+    if (id) verified.set(file.path, id);
+  });
   return verified;
+}
+
+// Read each path's raw identity and verify blob ids in batches. Release each batch's buffers before reading the next batch.
+function blobIdentities(root, paths, format) {
+  if (!format) return { read: readIdentities(root, paths), blobs: new Map() };
+  const read = [];
+  const blobs = new Map();
+  let batch = [];
+  let size = 0;
+  const verify = () => {
+    for (const [file, id] of verifiedBlobs(root, batch, format)) blobs.set(file, id);
+    batch = [];
+    size = 0;
+  };
+  for (const relative of [...new Set(paths)].sort()) {
+    const [file] = readIdentities(root, [relative], format);
+    read.push({ path: file.path, sha256: file.sha256 });
+    if (file.sha256 === null) continue;
+    batch.push(file);
+    size += file.bytes.length;
+    if (size >= LIMITS.batchBytes) verify();
+  }
+  verify();
+  return { read, blobs };
 }
 
 // The digest covers each recorded blob id, so evidence cannot gain a normalized identity that its dispatch did not record.
 function snapshot(root, paths) {
   requireCondition(Array.isArray(paths) && paths.length > 0, 'empty-evidence', 'Snapshot requires artifact paths');
-  const format = gitObjectFormat(root);
-  const read = readIdentities(root, paths, format);
-  const blobs = format ? verifiedBlobs(root, read.filter(file => file.sha256 !== null)) : new Map();
-  const files = read.map(({ candidates, target, stamp, ...file }) => blobs.has(file.path) ? { ...file, blob: blobs.get(file.path) } : file);
+  const { read, blobs } = blobIdentities(root, paths, gitObjectFormat(root));
+  const files = read.map(file => (blobs.has(file.path) ? { ...file, blob: blobs.get(file.path) } : file));
   return { digest: hash(JSON.stringify(files)), files };
 }
 
@@ -134,16 +177,16 @@ function byteChanges(root, files, current = currentSha256(root, files)) {
   return { changed, candidates: changed.filter(file => file.sha256 !== null && typeof current.get(file.path) === 'string' && typeof file.blob === 'string') };
 }
 
-// The blob id Git would commit for each candidate's current content, established with one object-format query and one batched
-// hash however many files changed. A file whose id cannot be verified is left out, never counted as unchanged.
+// Verify the blob ids for the changed files with one object-format query and one hash per batch. Run a separate hash for each file
+// whose batched id falls outside its candidates. A file whose id cannot be verified stays out of the result.
 function currentBlobs(root, candidates) {
   if (candidates.length === 0) return new Map();
   const format = gitObjectFormat(root);
   if (!format) return new Map();
-  return verifiedBlobs(root, readIdentities(root, [...new Set(candidates.map(file => file.path))], format).filter(file => file.sha256 !== null));
+  return blobIdentities(root, candidates.map(file => file.path), format).blobs;
 }
 
-// The candidates Git would commit with their recorded content, as after a line-ending renormalization.
+// The candidates Git would commit with their recorded content, as after a line-ending renormalization or a rewrite a clean filter removes.
 function renormalizedPaths(root, candidates) {
   const blobs = currentBlobs(root, candidates);
   return new Set(candidates.filter(file => blobs.get(file.path) === file.blob).map(file => file.path));
@@ -176,14 +219,15 @@ function outsideGitWorktree(root) {
   return !result.error && result.status === 128 && NO_REPOSITORY.test(result.stderr ?? '');
 }
 
-// Unchanged bytes are fresh. Changed bytes are fresh only when Git would commit the same content, as after a line-ending renormalization.
+// Unchanged bytes are fresh. Changed bytes are fresh only when Git would commit the same content, as after a line-ending renormalization
+// or a rewrite a clean filter removes.
 function fresh(root, evidence) {
   return freshAll(root, [evidence])[0];
 }
 
-// Whether each snapshot still matches current inputs, as fresh decides for one, judged together: one byte comparison of each distinct
-// file serves every snapshot, and the renormalization candidates of all of them are then verified with one object-format query and
-// one batched hash rather than two Git processes per snapshot.
+// Apply the same freshness rule to several snapshots. One byte comparison per distinct file serves every snapshot.
+// Verify the candidates together with one object-format query and one hash per batch. Run a separate hash for each file whose batched
+// id falls outside its candidates.
 // Judging never throws: an inventory or entry that cannot be read leaves its snapshot not fresh and the others unaffected, so a
 // status brief can name the stale evidence instead of failing, while every gate that needs fresh evidence still refuses.
 function freshAll(root, evidences) {
@@ -343,12 +387,19 @@ function executeCommand(root, request) {
   return { name: request.name, executable: request.executable, args: request.args, resourceMode, startedAt, finishedAt: new Date().toISOString(), exitCode: result.status, error: result.error?.message ?? null, output: (result.stdout ?? '') + (result.stderr ?? '') };
 }
 
+function sameSnapshotBytes(before, after) {
+  return before.files.length === after.files.length && before.files.every((file, index) => {
+    const current = after.files[index];
+    return file.path === current.path && file.sha256 === current.sha256;
+  });
+}
+
 function verifyCommand(root, request) {
   const before = snapshot(root, request.paths);
   const result = executeCommand(root, request);
   const after = snapshot(root, request.paths);
-  const inputsUnchanged = before.digest === after.digest;
+  const inputsUnchanged = sameSnapshotBytes(before, after);
   return { ...result, snapshot: after, inputsUnchanged, passed: !result.error && result.exitCode === 0 && inputsUnchanged };
 }
 
-module.exports = { withEvidenceComparisons, compareOnce, privateInputsCurrent, changedPaths, executeCommand, fileIdentity, fileSha256, fresh, freshAll, hash, inventorySnapshot, inventoryVisible, outsideGitWorktree, projectFile, projectInventory, relativeParts, snapshot, snapshotAdmits, verifyCommand };
+module.exports = { withEvidenceComparisons, compareOnce, privateInputsCurrent, changedPaths, executeCommand, fileIdentity, fileSha256, fresh, freshAll, hash, inventorySnapshot, inventoryVisible, LIMITS, outsideGitWorktree, projectFile, projectInventory, relativeParts, sameSnapshotBytes, snapshot, snapshotAdmits, verifyCommand };
