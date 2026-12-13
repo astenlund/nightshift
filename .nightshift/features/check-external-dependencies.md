@@ -19,7 +19,7 @@ Agreed on 2026-09-06, in [V3-MIGRATION.md](../../V3-MIGRATION.md#identity-and-ev
 
 Checked on 2026-09-29:
 
-- Carried: the shared snapshot and freshness helpers in `internal/runtime/evidence.js` identify the reviewed or validated material from the captured content, byte differences that matter are kept (only line-ending normalization is tolerated), and approval and ownership rest on attribution and controller identity, not on a digest.
+- Carried: the shared snapshot and freshness helpers in `internal/runtime/evidence.js` identify the reviewed or validated material from the captured content, byte differences that matter are kept (only line-ending normalization is tolerated; since 3.3.58 the helpers also accept changed bytes if Git applies the path's attributes and returns the recorded blob id), and approval and ownership rest on attribution and controller identity, not on a digest.
 - Missing: a check stays current as long as the digests of its covered project files match, and records only the resolved executable path. Nothing states that a matching digest says nothing about external dependencies such as a changed toolchain or environment outside the project, and nothing tells the controller to run a check again after such a change. [The runtime reference](../../internal/runtime/REFERENCE.md) states comparable limits only for probes.
 - Whether the clause binds how check currency is judged is a matter of reading: taken only as a warning against treating a digest as approval, the row would be delivered. The audit read it as binding.
 
