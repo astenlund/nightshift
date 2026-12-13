@@ -1,5 +1,5 @@
 {
-  "rule": "settled-record-verdict-2",
-  "digest": "299044be255b1a4c6aba4f11a6ece8cec76713464be5afccbddae30daa2ef39c",
-  "statement": "The first triage of a running delivery normally takes its closing baseline from the inventory recorded at the latest task completion, and the closing coverage refusal texts changed; the checks a verdict vouches for read a settled record's stored closing baseline and never the completion inventory or those texts, so what they accept and refuse is unchanged."
+  "rule": "settled-record-verdict-3",
+  "digest": "91d65842e796bb0ed04c94c0f230f67331576b34d4d4d7560b678005a25fe545",
+  "statement": null
 }
