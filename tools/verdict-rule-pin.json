@@ -1,5 +1,5 @@
 {
   "rule": "settled-record-verdict-2",
-  "digest": "3bac42f46c8fc44d1ae04eb73cd3e85b73b05911fc6a022393e8d17b272b599e",
-  "statement": "3.3.54 adds a comparison of an undisposed finding with its raising baseline at skeptic dispatch and validate, held paths in the status brief and closures that move such a finding's baseline; the checks a verdict vouches for read only recorded identity, shape, state, settled findings, pending closures and certificates, none of which these change, so what they accept and refuse is unchanged."
+  "digest": "299044be255b1a4c6aba4f11a6ece8cec76713464be5afccbddae30daa2ef39c",
+  "statement": "The first triage of a running delivery normally takes its closing baseline from the inventory recorded at the latest task completion, and the closing coverage refusal texts changed; the checks a verdict vouches for read a settled record's stored closing baseline and never the completion inventory or those texts, so what they accept and refuse is unchanged."
 }
