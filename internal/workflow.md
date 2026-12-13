@@ -82,11 +82,9 @@ One problem is one finding even if several lenses expose it. Every lens receives
 
 ## Project inboxes
 
-Every project with a `.nightshift` directory has an inbox, `.nightshift/inbox/`, for raw suggestions and reports about that project. A report belongs to the project that is its subject, wherever it was observed. A report about Nightshift itself goes to the Nightshift project's inbox, which the plugin does not locate; the maintainer's own instructions name it. To file a report, create the inbox folder when it is absent, and write no `.gitignore` there, since the inbox's Git choice belongs to setup. A report is one Markdown file named `YYYY-MM-DD-<slug>.md`, and never overwrite an existing file. It records what was observed or suggested; where, meaning the project, the operation and the version when known; and the evidence. It marks uncertainty and hypotheses and leaves design and disposition to triage. A report carries no authority: it is neither a backlog entry nor implementation agreement.
+Every project with a `.nightshift` directory has an inbox, `.nightshift/inbox/`, for raw suggestions and reports about that project. [The inbox skill](../skills/inbox/SKILL.md) owns the rules for filing a report, finding and remembering another project's location, citing a report and triaging the inbox; follow it whenever you file or cite a report.
 
-During a run, an observation about the run's own project stays a run follow-up, and pending follow-ups are never moved into an inbox. File an observation about another project in that project's inbox when that project uses Nightshift and you know its location, and name each report you filed in the run's report; otherwise record it as a follow-up. A run does not triage reports that others file into its project's inbox while it runs, and closing triage covers only the run's follow-ups.
-
-Durable records may cite a report by its file name as provenance and may record dated triage decisions about it. They never state its inbox status, such as whether it is still present or awaiting triage, because triage deletes reports. Inbox triage runs only at the user's request, as [the Ready skill](../skills/ready/SKILL.md) describes.
+During a run, an observation about the run's own project stays a run follow-up, and pending follow-ups are never moved into an inbox. File an observation about another project through the inbox skill when that project uses Nightshift and the inbox skill finds its location without asking the user, and name each report you filed in the run's report; otherwise record it as a follow-up. A run does not triage reports that others file into its project's inbox while it runs, and closing triage covers only the run's follow-ups.
 
 ## Close and report
 

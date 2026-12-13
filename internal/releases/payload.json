@@ -65,8 +65,8 @@
     },
     {
       "path": "internal/releases/REFERENCE.md",
-      "bytes": 40073,
-      "sha256": "b97a3867910df063c248c85c21ee2d5bcce07b89c8e54e3eba95abc606eac831"
+      "bytes": 40216,
+      "sha256": "bc4eac82617a49f46e4bc98cf7814ec2087432d420041e7d2f116e0125a47371"
     },
     {
       "path": "internal/releases/administration.js",
@@ -125,8 +125,8 @@
     },
     {
       "path": "internal/releases/manifest.js",
-      "bytes": 5830,
-      "sha256": "2cb44af114bee70f65bc3cc954e6af937b11e4e5a6a3e5557e211210599d4b72"
+      "bytes": 5839,
+      "sha256": "073016d053758df33ed27a86a0b3aba61ca65da660ec06bbf0eff5b222a03f18"
     },
     {
       "path": "internal/releases/native-host.js",
@@ -160,13 +160,18 @@
     },
     {
       "path": "internal/releases/service.js",
-      "bytes": 73907,
-      "sha256": "d311e54aa7ca01e36ecaa1ba1604950ce163202d52aa6ba244c2d39c211e351b"
+      "bytes": 73796,
+      "sha256": "f8ca8dc2f331b85f6b827af850af310fe983e6da6279823b37aae93ff243d491"
     },
     {
       "path": "internal/releases/settings-write.ps1",
       "bytes": 3089,
       "sha256": "55a779a52fdeb04ac6e9487924dc3413ba98d9565dd31751d60cdc272bed7cc4"
+    },
+    {
+      "path": "internal/releases/store-location.js",
+      "bytes": 363,
+      "sha256": "836721772400c9b6be97fbabbcbb2556d2216e11758c8ab00b748e971822d35d"
     },
     {
       "path": "internal/review-model-move.ps1",
@@ -605,8 +610,8 @@
     },
     {
       "path": "internal/workflow.md",
-      "bytes": 50504,
-      "sha256": "3821427961c5b294afa071df2d68892c49a7770533412f764346c1f9c06e4b89"
+      "bytes": 49647,
+      "sha256": "8e26654988a9d93326239c1608081661265fe6defd81aac7b4ed5ba0ae2de1a8"
     },
     {
       "path": "skills/exploring/SKILL.md",
@@ -617,6 +622,16 @@
       "path": "skills/handover/SKILL.md",
       "bytes": 13270,
       "sha256": "4908aa6e30400995fd7ee99837563e2260561f4ed1e58d02d6c3b0afd44a92b9"
+    },
+    {
+      "path": "skills/inbox/SKILL.md",
+      "bytes": 5132,
+      "sha256": "d29fbfa8abd5f65d5078cef252df12ca5d428e705aac47aedaf7709a0038f343"
+    },
+    {
+      "path": "skills/inbox/locations.js",
+      "bytes": 5001,
+      "sha256": "8e857c36e20d36b025727dad4f2c73891c96bb2d04a05bc3e410afc38da0f11e"
     },
     {
       "path": "skills/init-backlog/SKILL.md",
@@ -680,8 +695,8 @@
     },
     {
       "path": "skills/ready/SKILL.md",
-      "bytes": 12715,
-      "sha256": "8c1f34950441e9bdb740527d90f241618ea960a7ce15541723f8cae9054a75f9"
+      "bytes": 11022,
+      "sha256": "06f478dbc502f3535d8200e4c99999bbb635d32178200305e7f66a16e41371c6"
     },
     {
       "path": "skills/ready/ready.js",

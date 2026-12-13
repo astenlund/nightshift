@@ -7,7 +7,7 @@ const { spawnSync } = require('node:child_process');
 const test = require('node:test');
 
 const root = path.resolve(__dirname, '..');
-const publicSkills = ['exploring', 'handover', 'init-backlog', 'ready', 'revise-code', 'revise-docs', 'revise-lore', 'revise-spec'];
+const publicSkills = ['exploring', 'handover', 'inbox', 'init-backlog', 'ready', 'revise-code', 'revise-docs', 'revise-lore', 'revise-spec'];
 
 test('both packages expose the same intentional public skill surface', () => {
   const claude = JSON.parse(fs.readFileSync(path.join(root, '.claude-plugin/plugin.json'), 'utf8'));
