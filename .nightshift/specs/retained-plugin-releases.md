@@ -8,7 +8,7 @@ The [automatic preparation design](automatic-plugin-preparation.md) amends first
 
 ## Outcome and scope
 
-An installed-plugin update must not remove the workflow resources needed by an active Nightshift operation, controller, worker or resumable delivery run. New work may adopt the newly installed release; already-started work keeps the complete release against which it began. The fix covers both supported Windows hosts, all eight public skills, runtime operations, review receipt collection, and SessionStart, PreCompact and Stop integration.
+An installed-plugin update must not remove the workflow resources needed by an active Nightshift operation, controller, worker or resumable delivery run. New work may adopt the newly installed release; already-started work keeps the complete release against which it began. The fix covers both supported Windows hosts, every public skill that binds a release (all of them except the inbox skill, which binds none since 3.3.55), runtime operations, review receipt collection, and SessionStart, PreCompact and Stop integration.
 
 The governing bug is "Installed plugin-cache replacement disrupts active runs" in the [active bug index](../BUGS.md), moved to [bug history](../BUGS_HISTORY.md) when fixed. On 2026-09-13, Codex session `01a09c60-dd6e-7d42-b8a0-7333fd211d92` read the 3.0.11 Ready skill, then failed to execute its script after that cache disappeared and 3.0.12 became available. The bug record carries this incident alongside the earlier active-review and receipt-import reports. The separate Ready recommendation bug is outside this implementation.
 

@@ -11,7 +11,7 @@ Raised by the user on 2026-09-25 while revising the global review-loop and publi
 
 ## Problem
 
-Handover and the four revise skills link to [the operating brief](../../internal/workflow.md) and [the runtime interface](../../internal/runtime/REFERENCE.md), and all eight public skills link to [the retained resource interface](../../internal/releases/REFERENCE.md); agents read these files while operating a run. The two REFERENCE files both describe the implementation and direct agents. The user's global review rules now review behavior-changing files (code, skills, instructions and anything an agent follows while working) separately from descriptive documentation, and a file that mixes the two counts as code until it is split. As long as they mix, a factual edit to a reference gets a full behavioral review, and what agents follow is not kept separately reviewable as behavior.
+Handover and the four revise skills link to [the operating brief](../../internal/workflow.md) and [the runtime interface](../../internal/runtime/REFERENCE.md), and every public skill except the inbox skill links to [the retained resource interface](../../internal/releases/REFERENCE.md); agents read these files while operating a run. The two REFERENCE files both describe the implementation and direct agents. The user's global review rules now review behavior-changing files (code, skills, instructions and anything an agent follows while working) separately from descriptive documentation, and a file that mixes the two counts as code until it is split. As long as they mix, a factual edit to a reference gets a full behavioral review, and what agents follow is not kept separately reviewable as behavior.
 
 ## Agreed direction
 
