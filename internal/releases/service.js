@@ -2,7 +2,6 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
 const { randomUUID } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const { HOOK_LOCK_WAIT_MS, Registry, registrationKey, sessionKey } = require('./registry');
@@ -21,13 +20,12 @@ const { parseRunState, runDatabase } = require('../runtime/run-overview');
 const { referenceId, reviewId, requestedReferenceId, readReviewStore, readReviewReference } = require('../runtime/review-inventory');
 const { acceptsRuntimeAction, continuationOptional, admitReady, admitResolved } = require('./admission');
 const { digest, directory, hostProfile, normalizeRuntimeTarget, parseJson, processAlive, projectRoot, readBytes, replaceFile, requireConsistentRunId, requireValue, text, writeNew } = require('./io');
+const { defaultStore } = require('./store-location');
 
 const ENTRIES = Object.freeze({ ready: 'skills/ready/ready.js', unwrap: 'skills/init-backlog/unwrap.js', setup: 'skills/init-backlog/init-backlog.js', runtime: 'internal/runtime/cli.js', migration: 'internal/runtime/migration-cli.js' });
 const MAINTENANCE = new Set(['worker-finished', 'review', 'validate', 'dialogue', 'stop']);
 const ENTRY_CHOICE = 'Choose ready, unwrap, setup, runtime or migration';
 const MISSING_ACTIVATION = 'This native session has not observed the current Nightshift hook generation; open or reopen it before protected work';
-
-function defaultStore() { return path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local'), 'Nightshift'); }
 
 function readRun(root, id, waitMs = RUN_STORE_WAIT_MS) {
   if (id !== undefined) requireValue(typeof id === 'string' && id.length > 0, 'run-resource-state-unavailable', 'Record selection cannot be empty or null');
