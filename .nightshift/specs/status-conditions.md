@@ -18,7 +18,7 @@ The refusals at `advance`, `complete`, `retrospective`, `report`, `report-delive
 
 - [Name the fresh assessment first when a repair already requires it](../QUICK_WINS_HISTORY.md#name-the-fresh-assessment-first-when-a-repair-already-requires-it).
 - [Name a stale docs review as a fresh target after a docs repair elsewhere or say why not](../QUICK_WINS_HISTORY.md#name-a-stale-docs-review-as-a-fresh-target-after-a-docs-repair-elsewhere-or-say-why-not).
-- The refusal texts of [Name the actual cause in refusals that follow controller slips](../QUICK_WINS.md#name-the-actual-cause-in-refusals-that-follow-controller-slips).
+- The refusal texts of [Name the actual cause in refusals that follow controller slips](../QUICK_WINS_HISTORY.md#name-the-actual-cause-in-refusals-that-follow-controller-slips).
 - The refusal half of [A resumed reviewer's still-open finding is imported as a new finding](../BUGS.md#a-resumed-reviewers-still-open-finding-is-imported-as-a-new-finding).
 
 ## Commitments
@@ -54,7 +54,7 @@ The refusals at `advance`, `complete`, `retrospective`, `report`, `report-delive
 
 - No gate changes which states it admits. This spec changes what status and the refusals say, not what passes. A change that would alter a verdict of a settled record is out of scope. The modules that `tools/verdict-rule-pin.js` lists, among them `lifecycle.js`, `closing-hold.js` and `spec-readiness.js`, still get the rule-identity decision and a re-pin.
 - `next`, `blockers`, `workers` and `followups` keep their shape, because the Stop hook's idleness test reads them and the store cut of step 5 rewrites that hook.
-- Request validation and the guards before dispatch stay as they are, with one exception that changes only a message: when a skeptic's findings assignment holds finding ids instead of the saved finding records, the refusal says that the assignment needs the saved finding records. The refusal of a resume when no finding is pending closure stays with [Name the actual cause in refusals that follow controller slips](../QUICK_WINS.md#name-the-actual-cause-in-refusals-that-follow-controller-slips), and [Refuse a malformed findings assignment before any model attempt](../QUICK_WINS.md#refuse-a-malformed-findings-assignment-before-any-model-attempt) keeps its own checks. The import half of the still-open-finding bug also stays with that bug.
+- Request validation and the guards before dispatch stay as they are, with one exception that changes only a message: when a skeptic's findings assignment holds finding ids instead of the saved finding records, the refusal says that the assignment needs the saved finding records. [Refuse a malformed findings assignment before any model attempt](../QUICK_WINS.md#refuse-a-malformed-findings-assignment-before-any-model-attempt) owns the refusal of a resume when no finding is pending closure and the other dispatch checks that quick win lists. The import half of the still-open-finding bug also stays with that bug.
 - Provenance, ownership and safety refusals keep their messages. Only standing state, such as an active worker, appears as a condition.
 - The reference file that status names as due waits for step 6. A run keeps its exact release for life, so runs bound to earlier releases keep their release's status.
 - No new stored state and no store migration.
