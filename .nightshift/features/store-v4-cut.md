@@ -23,6 +23,7 @@ A release that adds a dependency on a slated module records here what the cut mu
 - 2026-11-09, the user: a run settled in a store older than v4 does not reopen across the cut, and a defect found in its work goes to a new run.
 - 2026-11-17, the user: the v4 delivery creation gate keeps the property [Settled-record verdicts at delivery creation](../specs/settled-record-verdicts.md) gives the current store, that its work follows what changed since it last ran rather than the project's whole history.
 - 2026-11-23, the user: step 3b of [the assessment worklist](../reports/assessment-worklist-20261018.md), the session-close sequence with its publication choice and completion stamp, acceptance of unmet obligations at the final gate and the intermediate stage barriers, follows this cut and is built on the v4 store.
+- 2026-12-16, the user, after reading [Rethinking Claude Code best practices](https://claude.dev/blog/rethinking-claude-code-best-practices/): the cut's first deliverable is a small acceptance suite that the user approves before any code is deleted. The suite includes a differential test that runs the same operation sequences against 3.3.58 and the v4 candidate, and any difference outside a short list of intended ones fails. The governing spec, not yet written, carries both commitments.
 
 ## Open
 
