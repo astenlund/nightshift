@@ -854,6 +854,12 @@ Tracked by the user's triage decision of 2026-12-13 in this repository's deliver
 
 Add a helper under `tools/` that extracts an agent's ordered actions (skill loads, commands with their folders, and file paths) from saved Claude and Codex event files, with fixture tests built from real event shapes, for installed-host campaigns to judge from. It is repository tooling and needs no version increase. Tracking does not authorize implementation.
 
+### Report when a run changes the review model that judges it
+
+Tracked by the user's decision on 2026-12-16, after reading [Rethinking Claude Code best practices](https://claude.dev/blog/rethinking-claude-code-best-practices/), whose reviewer reads the merged REVIEW.md so that a pull request cannot change its own rules. In Nightshift, `captureReviewModel` in `internal/runtime/review-model.js` reads `.nightshift/REVIEW.md` from the working files at each dispatch, and [the review model spec](specs/review-model.md) says that an updated model governs new assessments and that the file stays user-owned throughout delivery. A run that edits the file is therefore judged by its own edit in every new assessment from the next dispatch on, although a skeptic that tests an earlier finding still uses the model recorded with that finding. The edit makes earlier assessments stale and appears in the reviewed change, but neither status nor the dispatch says that the run changed its own review rules, so a loosened model can pass unnoticed.
+
+Have status report a condition when the project model differs from the one at the run's base, and have a dispatch tell its reviewer, with the earlier text. Settle first whether the report is enough or the base model should keep governing the run until the user approves the change, which would amend the spec. Runtime changes ship with a version increase. Tracking does not authorize implementation.
+
 ## History
 
 Implemented quick wins are archived in [`QUICK_WINS_HISTORY.md`](QUICK_WINS_HISTORY.md), consulted only on demand so the active backlog above stays scannable. When a quick win lands or is retired, append its entry there rather than to this file.
