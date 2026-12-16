@@ -36,7 +36,7 @@ Observed on 2026-11-07 in disco-elysium-companion delivery `319473ef-d1c4-4a85-b
 
 Either attach the sibling tasks' passing checks to the assessment as context, or say in the assessment prompt that checks of tasks the assessment does not cover are not attached and that their absence is not by itself a gap. Runtime or review-prompt changes ship with a version increase. Tracking does not authorize implementation.
 
-Related: an Open item of [the store v4 cut](features/store-v4-cut.md#open) decides whether one fresh assessment of a cumulative change covers every open task it implements; a broader coverage rule there would retire this entry.
+Related: a question that [the store v4 cut](features/store-v4-cut.md#after-the-cut) leaves for later decides whether one fresh assessment of a cumulative change covers every open task it implements; a broader coverage rule there would retire this entry.
 
 ### Tell reviewers that probe copies hold no ignored or external runtime
 

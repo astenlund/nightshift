@@ -418,7 +418,7 @@ Moved from the Ring-O-Meter-Private backlog through the maintainer inbox report 
 
 ### [Cut store v4 and reduce the release system](features/store-v4-cut.md)
 
-One breaking release that cuts a new store version refusing older ones, deletes legacy migration and the provenance tables and reduces the release system, covering the assessment worklist's Remove 1, 2 and 4 and Add 12. The user decided on 2026-11-09 that `close`, `close-manifest` and `compact-history` move to an administrative entry that survives the cut and that a run settled before v4 does not reopen across it. The store design is open. Runtime changes ship with a version increase. Tracking does not authorize implementation.
+One breaking release that starts each project on a new store file, reads an older store only to report what it left unfinished, deletes legacy migration and the provenance tables and reduces the release system, covering the assessment worklist's Remove 1, 2 and 4 and Add 12. The user decided on 2026-11-09 that a run settled before v4 does not reopen across the cut, and that `close` and `close-manifest` survive in a small administrative entry. [The governing spec](specs/store-v4-cut.md) holds the commitments agreed on 2026-12-16 and 17. Runtime changes ship with a version increase. Tracking does not authorize implementation.
 
 **Requires:** none.
 
