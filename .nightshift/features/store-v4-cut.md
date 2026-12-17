@@ -34,6 +34,14 @@ A release that adds a dependency on a slated module records here what the cut mu
   - `compact-history` goes, since a v4 store starts compact.
   - Evidence that the Stop hook protects a run is recorded per session and never refuses work.
 
+## For the acceptance suite
+
+The last review pass of the governing spec left these minor points, which a skeptic confirmed. The user deferred them on 2026-12-17 to the acceptance suite that the user approves before any code is deleted.
+
+- Cover three outcomes that no acceptance line names: a Codex controller still attempts and records its native goal, the next new run after an update uses the updated release, and the `compact-history` action and its offers in Ready are gone.
+- Cover what the report of unfinished work in an old store tells the user. It offers to leave the work, and it should also say that the work can be continued only on 3.3.x. The code suggests a manual way back after v4's setup, through the old launcher and registration, which nobody has tried.
+- Cover a session that loaded the skills of one release and starts a run after an update. The run uses the installed release, and the spec does not say which release's instructions the controller then follows.
+
 ## After the cut
 
 These questions were open for the cut until the user moved them past it on 2026-12-16.
