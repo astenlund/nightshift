@@ -1,0 +1,63 @@
+'use strict';
+
+// Acceptance evidence, "Releases" (commitments 13 to 17). These cases fail until the cut lands, except where a case notes that 3.3.58
+// already behaves as v4 must.
+
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { builds, candidateFacts, expected, requireTranscript, runScenario, workFolder } = require('./builds');
+const contract = require('./v4-contract.cjs');
+
+const MODULE = 'scenarios/releases.cjs';
+
+test('an update during a running run changes neither the run\'s release nor its hook text', async t => {
+  const facts = await candidateFacts(t, MODULE, 'updateDuringRun', { host: 'claude' });
+  assert.ok(facts.release.before, `SETUP: inspect named no release for the run before the update: ${JSON.stringify(facts.release)}`);
+  assert.ok(facts.hooks.before.length > 0, `SETUP: setup registered no hook command in the profile: ${JSON.stringify(facts.hooks)}`);
+  assert.equal(facts.release.after, facts.release.before, expected('the run keeps the release that created it', facts.release));
+  assert.deepEqual(facts.hooks.after, facts.hooks.before, expected('the registered hook commands stay the same across the update', facts.hooks));
+  assert.equal(facts.work.ok, true, expected('the running session keeps working after the update', facts.work));
+  assert.equal(facts.work.release, facts.release.before, expected(`the run's own release ${facts.release.before} serves the work after the update`, facts.work));
+});
+
+test('a session with another release takes over a stalled run and works with the run\'s release', async t => {
+  const facts = await candidateFacts(t, MODULE, 'takeoverOtherRelease');
+  assert.ok(facts.release.run, `SETUP: inspect named no release for the run before the takeover: ${JSON.stringify(facts.release)}`);
+  assert.ok(facts.adopterRelease && facts.adopterRelease !== facts.release.run, `SETUP: the new session did not use another release than the run's before the takeover: ${JSON.stringify(facts)}`);
+  assert.equal(facts.takeover.ok, true, expected('the session that used the newer release takes the run over', facts.takeover));
+  assert.equal(facts.release.afterTakeover, facts.release.run, expected('the run keeps its own release after the takeover', facts.release));
+  for (const [label, served] of [['resume', facts.resume], ['work', facts.continued]]) {
+    assert.equal(served.ok, true, expected(`the ${label} after the takeover proceeds`, served));
+    assert.equal(served.release, facts.release.run, expected(`the run's own release ${facts.release.run} serves the ${label} after the takeover`, served));
+  }
+});
+
+test('a later release closes a run that its own release cannot close (3.3.58 already does)', async t => {
+  const facts = await candidateFacts(t, MODULE, 'laterReleaseCloses');
+  assert.equal(facts.close.close?.ok, true, expected('the installed release closes the run', facts.close));
+});
+
+test('setup replaces the hooks of 3.3.x, leaves its records and copies unchanged, and keeps a copy that no run uses', async t => {
+  const work = workFolder(t, 'replace3x');
+  const shared = { shared: 'shared', host: 'claude' };
+  requireTranscript(await runScenario(builds.baseline(), { module: MODULE, name: 'install3x' }, work, shared));
+  const facts = requireTranscript(await runScenario(builds.candidate(), { module: MODULE, name: 'replace3x' }, work, shared)).facts;
+  assert.ok(facts.hooks.before.length > 0, `SETUP: 3.3.58 registered no hook command in the profile: ${JSON.stringify(facts.hooks)}`);
+  assert.ok(facts.usedCopy.release === facts.usedCopy.installed && facts.usedCopy.copies > 0, `SETUP: the first candidate run did not complete on the retained copy of its own release after the update: ${JSON.stringify(facts.usedCopy)}`);
+  assert.ok(facts.hooks.after.length > 0, expected('setup registers hook commands of its own', facts.hooks));
+  assert.deepEqual(facts.hooks.after.filter(command => facts.hooks.before.includes(command)), [], expected('no hook command of 3.3.x stays in the host settings', facts.hooks));
+  assert.deepEqual(facts.changed3x, [], expected('the registry and copies of 3.3.x keep their bytes', facts.changed3x));
+  assert.equal(facts.copiesKept, true, expected('the copy of a run that outlasted an update and then completed, which no run uses any more, is still there after later operations', facts.copiesKept));
+});
+
+test('with the plugin disabled, the registered hooks do nothing', async t => {
+  const facts = await candidateFacts(t, MODULE, 'disabledPlugin');
+  assert.deepEqual(facts.stop, {}, expected('the Stop hook of a running run\'s owner does nothing', facts.stop));
+  assert.deepEqual(facts.sessionStart, {}, expected('SessionStart does nothing', facts.sessionStart));
+  assert.ok(!facts.evidence.before?.refused && !facts.evidence.after?.refused, `SETUP: status did not answer around the disabled hooks: ${JSON.stringify(facts.evidence)}`);
+  assert.equal(facts.evidence.before?.state, contract.HOOK_UNCONFIRMED, expected('before the disabled hooks, status says "unconfirmed", since the owner has recorded no Stop', facts.evidence));
+  assert.deepEqual(facts.evidence.after, facts.evidence.before, expected('the disabled Stop leaves the owner\'s hook evidence unchanged', facts.evidence));
+  assert.equal(facts.takeover.ok, true, expected('the session that received the disabled SessionStart takes the stopped run over, since a missing activation refuses nothing', facts.takeover));
+  assert.equal(facts.otherEvidence?.state, contract.HOOK_UNCONFIRMED, expected('the session that received the disabled SessionStart reports "unconfirmed"', facts.otherEvidence));
+  assert.equal(facts.otherEvidence?.reason, contract.NO_SESSION_START, expected(`the disabled SessionStart recorded nothing, so the reason is ${contract.NO_SESSION_START}`, facts.otherEvidence));
+});
