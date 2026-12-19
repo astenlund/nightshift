@@ -42,6 +42,15 @@ The last review pass of the governing spec left these minor points, which a skep
 - Cover what the report of unfinished work in an old store tells the user. It offers to leave the work, and it should also say that the work can be continued only on 3.3.x. The code suggests a manual way back after v4's setup, through the old launcher and registration, which nobody has tried.
 - Cover a session that loaded the skills of one release and starts a run after an update. The run uses the installed release, and the spec does not say which release's instructions the controller then follows.
 
+## From the acceptance suite
+
+Delivery `eaf049f6-0d6f-4e53-9b64-9e6a1da7f88d` wrote the acceptance suite under `tests/acceptance/`. The suite covers the points of the section above, except the attempt of the Codex native goal, which the third decision below settles. The cut's handover readback carries the following.
+
+- 2026-12-19, the user: all 11 drafted entries in `tests/acceptance/intended-differences.json` are approved. The file keeps `approved: false` until the cut, because an approved entry fails the differential test while the candidate still ships the payload of 3.3.58. The cut sets `approved: true` on every entry as its first step. If the cut keeps the continuation action as a no-op, it drops `claude-continuation-action`, and if it keeps the hook-integration observation, it drops `hook-integration-observation`.
+- 2026-12-19, the user: the contract names that `tests/acceptance/v4-contract.cjs` proposes are adopted. The cut may change any of them in that file, and its own readback reports each change.
+- 2026-12-19, the user: the suite covers the record of the Codex native goal, and the attempt is covered by a temporary field evaluation that the cut registers in [the temporary evaluation index](../../internal/field-evaluations.md), with its instruction beside the native-goal step of the handover skill. The manual check in the suite's README stays as a fallback.
+- Four minor findings from the suite's review, which a skeptic confirmed, are deferred to the cut, since the cut revisits the suite: the README says that the suite takes several minutes, but it takes about 11 to 20 minutes or more; the README's list of what the differential compares for Ready omits the `unavailable` field, which the code compares; no case asserts that a Stop reminder prints the run's state; and the case that closes a run of a later release has no SETUP guard to show that the run's own release cannot close it.
+
 ## After the cut
 
 These questions were open for the cut until the user moved them past it on 2026-12-16.
