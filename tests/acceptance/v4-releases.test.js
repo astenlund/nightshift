@@ -25,6 +25,7 @@ test('a session with another release takes over a stalled run and works with the
   assert.ok(facts.release.run, `SETUP: inspect named no release for the run before the takeover: ${JSON.stringify(facts.release)}`);
   assert.ok(facts.adopterRelease && facts.adopterRelease !== facts.release.run, `SETUP: the new session did not use another release than the run's before the takeover: ${JSON.stringify(facts)}`);
   assert.equal(facts.takeover.ok, true, expected('the session that used the newer release takes the run over', facts.takeover));
+  assert.equal(facts.adoptedBy, facts.release.run, expected(`the run's own release ${facts.release.run} serves the takeover itself`, facts.adoptedBy));
   assert.equal(facts.release.afterTakeover, facts.release.run, expected('the run keeps its own release after the takeover', facts.release));
   for (const [label, served] of [['resume', facts.resume], ['work', facts.continued]]) {
     assert.equal(served.ok, true, expected(`the ${label} after the takeover proceeds`, served));
@@ -53,7 +54,7 @@ test('setup replaces the hooks of 3.3.x, leaves its records and copies unchanged
   requireTranscript(await runScenario(builds.baseline(), { module: MODULE, name: 'install3x' }, work, shared));
   const facts = requireTranscript(await runScenario(builds.candidate(), { module: MODULE, name: 'replace3x' }, work, shared)).facts;
   assert.ok(facts.hooks.before.length > 0, `SETUP: 3.3.58 registered no hook command in the profile: ${JSON.stringify(facts.hooks)}`);
-  assert.ok(facts.usedCopy.release === facts.usedCopy.installed && facts.usedCopy.copies > 0, `SETUP: the first candidate run did not complete on the retained copy of its own release after the update: ${JSON.stringify(facts.usedCopy)}`);
+  assert.ok(facts.usedCopy.release === facts.usedCopy.ownRelease && facts.usedCopy.copies > 0, `SETUP: the first candidate run did not complete on the retained copy of its own release after the update: ${JSON.stringify(facts.usedCopy)}`);
   assert.ok(facts.hooks.after.length > 0, expected('setup registers hook commands of its own', facts.hooks));
   assert.deepEqual(facts.hooks.after.filter(command => facts.hooks.before.includes(command)), [], expected('no hook command of 3.3.x stays in the host settings', facts.hooks));
   assert.deepEqual(facts.changed3x, [], expected('the registry and copies of 3.3.x keep their bytes', facts.changed3x));

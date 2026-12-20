@@ -66,7 +66,10 @@ async function takeoverOtherRelease(context) {
   await step('ready in the new session', () => api.ready('adopter'));
   fact('adopterRelease', api.servedRelease());
   const current = await revision(context, 'owner');
+  api.clearServed();
   fact('takeover', outcome(await step('take over', () => api.runtime('adopter', { action: 'adopt', runId, revision: current, previousController: { host: api.host, session: 'owner' }, authority: 'User: "take over"' }))));
+  // The takeover itself is decided and written by the run's release, not by the adopter's.
+  fact('adoptedBy', api.servedRelease());
   fact('release', { run: release, afterTakeover: await runRelease(context, 'adopter', runId) });
   // The operations that continue the run after the takeover, and the release that served each.
   fact('resume', await served(context, 'resume after the takeover', 'adopter', { action: 'resume', authority: 'User: "continue"' }));
@@ -128,8 +131,8 @@ async function replace3x(context) {
     api.clearServed();
   };
   await settledDelivery(context, 'owner', 'across the update', { beforeComplete: update });
-  // The release that served the first run's completion, after the update.
-  fact('usedCopy', { release: api.servedRelease(), installed: api.version, copies: copies.length });
+  // The release that served the first run's completion, after the update, and the run's own release, the build's version.
+  fact('usedCopy', { release: api.servedRelease(), ownRelease: api.version, copies: copies.length });
   await settledDelivery(context, 'owner', 'after update');
   await step('ready', () => api.ready('owner'));
   fact('copiesKept', copies.length > 0 && copies.every(root => fs.existsSync(root)));
