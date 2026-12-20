@@ -65,8 +65,8 @@
     },
     {
       "path": "internal/releases/REFERENCE.md",
-      "bytes": 33118,
-      "sha256": "b82995bc3482fc034dfc5d05f0a96cb780a4fd87ffa80f4afc4ec0229e5d62f9"
+      "bytes": 33985,
+      "sha256": "387f07ca09af31ed3671ed3ce4b9da8f10698bf3315dba929c1b2240d9714af7"
     },
     {
       "path": "internal/releases/administration.js",
@@ -80,8 +80,8 @@
     },
     {
       "path": "internal/releases/bootstrap.js",
-      "bytes": 14167,
-      "sha256": "7a3604c27c0a9d05e475e39563ff871cfeed4567507fb0bd89ed8f27f555b0ea"
+      "bytes": 15524,
+      "sha256": "665fc05f3b5fe6b1d726b7827576e92d2209f378b722a18f8e172b1d9b121e71"
     },
     {
       "path": "internal/releases/bundles.js",
@@ -155,8 +155,8 @@
     },
     {
       "path": "internal/releases/service.js",
-      "bytes": 45172,
-      "sha256": "c60c2daf5255759e597fe4f08122026332b1819e81e569143b76a1ab1db6c914"
+      "bytes": 47105,
+      "sha256": "ff68153950ed43e3fa04dba1e590710f10f679557951aec04ca18025125ca19b"
     },
     {
       "path": "internal/releases/settings-write.ps1",
@@ -390,8 +390,8 @@
     },
     {
       "path": "internal/runtime/reminders.js",
-      "bytes": 15622,
-      "sha256": "6ec33192656b3a8a470e78734d31a31eb209ff1e431fd4ed765958c6823af622"
+      "bytes": 16667,
+      "sha256": "6c5cb9da2faba8f2dc4dc95a49be5f0240b280750056fcc6642fe2a152c8d8fb"
     },
     {
       "path": "internal/runtime/report-delivery.js",
