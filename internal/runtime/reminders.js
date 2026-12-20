@@ -231,6 +231,15 @@ function useWait(root, state, session, kindsAfter) {
   });
 }
 
+// Uses up the session's latest unused wait for a Stop event that contention kept from the delivery store: that Stop was the one the
+// wait covered, so no later Stop may end a turn on it (commitment 10). Nothing checks that the wait was the controller's last step.
+function spendWait(root, runId, session) {
+  write(root, db => {
+    const row = latestWaitRow(db, runId);
+    if (row && row.used_at === null && row.session === session) db.prepare('UPDATE waits SET used_at=? WHERE id=?').run(new Date().toISOString(), row.id);
+  });
+}
+
 // Records a hook event of a session. Failures are not the hook's to report, so they are swallowed by the caller.
 function recordHookEvent(root, session, event) {
   return write(root, db => db.prepare('INSERT INTO hook_events VALUES (?, ?, ?)').run(session, event, new Date().toISOString()));
@@ -273,4 +282,4 @@ function hookEvidence(root, state) {
   }, { state: 'unavailable', reason: 'continuation-unreadable' });
 }
 
-module.exports = { EXHAUSTED_REASON, FILE, MAX_REMINDERS, PENDING_FILE, WORKER_RESULTS, credits, currentToken, hookEvidence, latestWait, recordHookEvent, recordPendingSessionStart, recordProgress, recordWait, remind, tokenOf, useWait };
+module.exports = { EXHAUSTED_REASON, FILE, MAX_REMINDERS, PENDING_FILE, WORKER_RESULTS, credits, currentToken, hookEvidence, latestWait, recordHookEvent, recordPendingSessionStart, recordProgress, recordWait, remind, spendWait, tokenOf, useWait };

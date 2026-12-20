@@ -81,13 +81,15 @@ function contendedRun(project, runId, bootstrapRun) {
 // The Stop decision for a session known to own the running run when another Nightshift process kept the hook from its saved state
 // after the hook established that Nightshift is enabled (commitment 13). The turn continues, since another writer never ends
 // continuation (commitment 10), but the block is a reminder: it counts against the run's current progress token as an ordinary
-// reminder does, and once the reminders are spent the turn ends as an ordinary Stop would (commitment 8). Only a count that cannot be
-// taken leaves the block uncounted.
-function contendedStop(project, run, error, bootstrap, key) {
+// reminder does, and once the reminders are spent the turn ends as an ordinary Stop would (commitment 8). This Stop also uses up the
+// session's recorded wait, which covers only the next observed Stop (commitment 10). Only a count that cannot be taken leaves the block
+// uncounted.
+function contendedStop(project, run, error, bootstrap, key, session) {
   const block = { decision: 'block', reason: `Nightshift could not read its saved state because another Nightshift process held it: ${error.message}. This session owns the project's running run, whose work remains incomplete. Read the run's status again through the retained launcher ${bootstrap} with registration ${key}, then continue the remaining work.` };
   if (!run) return block;
   let counted;
   try {
+    reminders.spendWait(project, run.id, session);
     counted = reminders.remind(project, run.id, run.token);
   } catch {
     return block;
@@ -553,7 +555,7 @@ class ReleaseService {
         if (enabled && input.hook_event_name === 'Stop' && (isBusy(error) || isBusy(readError))) {
           const run = contendedRun(project, ownerRead ? ownerRun?.id : this.context.ownedRun?.id, this.context.ownedRun);
 
-          return contendedStop(project, run, isBusy(error) ? error : readError, registration.bootstrap, key);
+          return contendedStop(project, run, isBusy(error) ? error : readError, registration.bootstrap, key, input.session_id);
         }
         return { systemMessage: `Nightshift could not reach its retained resources: ${error.message}. Saved work remains incomplete.${recovery}` };
       }

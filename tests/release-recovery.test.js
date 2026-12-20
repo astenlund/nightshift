@@ -12,6 +12,7 @@ const { HOOK_LOCK_WAIT_MS, LOCK_WAIT_MS, Registry } = require('../internal/relea
 const { processAlive } = require('../internal/releases/io');
 const { ownership } = require('../internal/releases/bootstrap');
 const { RUN_STORE_WAIT_MS, storeFile } = require('../internal/runtime/store');
+const reminders = require('../internal/runtime/reminders');
 const { completeReflection } = require('./fixtures/completion');
 
 const HANDOVER = { action: 'handover', mechanism: fixtureContinuation(), objective: 'fixture', authority: 'test', tasks: [{ id: 'work', title: 'Work', agreement: { source: 'test', outcome: 'fixture' } }] };
@@ -659,6 +660,42 @@ test('the release hook counts a contended Stop as a reminder and ends the turn o
   assert.equal(fifth.continue, false, JSON.stringify(fifth));
   assert.match(fifth.stopReason, /no recorded progress after three reminders/);
   assert.deepEqual(fourth, fifth, 'the contended Stop after three reminders ends the turn as an ordinary one does');
+});
+
+// A recorded wait covers the next observed Stop and nothing after it (commitment 10). A contended Stop is observed, so it uses up the
+// wait, and the Stop after it gets a reminder rather than ending the turn silently on that wait.
+test('a contended Stop uses up the owner\'s recorded wait, so the next Stop is reminded', async t => {
+  // Arrange
+  const value = fixture(t);
+  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const setup = await service.setup({ host: 'codex', profile: value.profile });
+  await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
+  const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: HANDOVER });
+  assert.equal(created.code, 0, created.stderr);
+  const stop = { cwd: value.project, session_id: 'owner', hook_event_name: 'Stop' };
+  const owner = ownership(stop, setup.registration, service.store);
+  reminders.recordWait(value.project, readRun(value.project), 'owner', 'Waiting for the user\'s answer');
+  assert.equal(reminders.latestWait(value.project, owner.run.id)?.used, false);
+
+  // Act
+  const held = await holdDatabase(deliveryStore(value.project), 60000, 'exclusive');
+  let contended;
+  try {
+    service.context = { ...service.context, ownsRun: true, ownedRun: owner.run };
+    contended = await service.hook(setup.registration, stop);
+  } finally {
+    service.context = { ...service.context, ownsRun: undefined, ownedRun: undefined };
+    held.child.kill();
+    await held.exited;
+  }
+  const usedByContention = reminders.latestWait(value.project, owner.run.id)?.used;
+  const next = await service.hook(setup.registration, stop);
+
+  // Assert
+  assert.match(contended.reason, /another Nightshift process held it: database is locked/);
+  assert.equal(usedByContention, true);
+  assert.equal(next.decision, 'block', JSON.stringify(next));
+  assert.match(next.reason, /^Nightshift continuation\./);
 });
 
 test('the release hook counts contended Stops against the token it reads from a store that contention left readable', async t => {
