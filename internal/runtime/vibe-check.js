@@ -71,12 +71,20 @@ function recordedCheck(store, request, helperProcess, dependencies = {}) {
       throw error;
     }
     // The check's progress writes no revision (commitment 9); its reservation and its result do.
+    const activeWorker = state => {
+      const worker = state.workers.find(item => item.id === id);
+      requireCondition(worker && ['starting', 'running', 'unverified'].includes(worker.status), 'operation-not-active', 'The pre-launch check no longer owns its work');
+
+      return worker;
+    };
     const update = change => {
       const current = store.read(undefined, { hydrate: false });
-      const worker = current.workers.find(item => item.id === id);
-      requireCondition(worker && ['starting', 'running', 'unverified'].includes(worker.status), 'operation-not-active', 'The pre-launch check no longer owns its work');
+      activeWorker(current);
       store.recordProgress(current.id, id, change);
     };
+    const finish = (kind, fields) => write(kind, state => {
+      Object.assign(activeWorker(state), fields);
+    });
     let termination = null;
     const writeTermination = result => {
       termination = { runId: store.read().id, workerId: id, helperProcess, descendantsReclaimed: result.descendantsReclaimed === true, exitCode: result.code ?? null, observedAt: new Date().toISOString() };
@@ -100,11 +108,11 @@ function recordedCheck(store, request, helperProcess, dependencies = {}) {
       failure = error;
     }
     if (termination?.descendantsReclaimed !== true) {
-      update({ status: 'unverified', terminationEvidence: termination, evidence: failure?.message ?? 'The check did not establish that its process tree ended' });
+      finish('operation-failed', { status: 'unverified', terminationEvidence: termination, evidence: failure?.message ?? 'The check did not establish that its process tree ended' });
       throw new RunError('termination-unverified', `The Vibe pre-launch check of ${candidate.model} could not establish that its process tree ended; its isolation stays at ${isolationPath}, and no other candidate was started`);
     }
     const outcome = failure ? refusal(version, `the check failed: ${failure.message}`) : judge(vibe.readJsonIfPresent(path.join(output, 'export.json')), result.code, version, candidate.model, level);
-    update({ status: 'complete', phase: 'terminated', terminationEvidence: termination, evidence: outcome.code ? outcome.reason : `Passed on Vibe ${version}` });
+    finish('operation-completed', { status: 'complete', phase: 'terminated', terminationEvidence: termination, evidence: outcome.code ? outcome.reason : `Passed on Vibe ${version}` });
     try {
       fs.rmSync(isolation.directory, { recursive: true, force: true });
     } catch {

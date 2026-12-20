@@ -1250,6 +1250,10 @@ test('the pre-launch check refuses every outcome but the refused-credential stop
   assert.match(refused.message, /outside_workdir/);
   assert.deepEqual(sole.store.read().workers.map(worker => worker.role), ['operation']);
   assert.equal(sole.store.read().dispatches ?? 0, 0);
+  // The refusal saves nothing after the check, so the check's own result is the last revision (commitment 9).
+  const last = sole.store.history(sole.store.read().id).at(-1);
+  assert.equal(last.kind, 'operation-completed');
+  assert.deepEqual(last.state.workers.map(worker => [worker.action, worker.status, worker.phase]), [['vibe-check', 'complete', 'terminated']]);
 });
 
 test('a pre-launch check without proof that its process tree ended fails the request, starts no fallback and holds resume', async t => {
@@ -1284,6 +1288,9 @@ test('a pre-launch check without proof that its process tree ended fails the req
   // The failed request registered no reviewer; the only reviewer is the later Sol dispatch's.
   assert.deepEqual(workers.filter(worker => worker.role !== 'operation' || worker.action === 'vibe-check').map(worker => [worker.role, worker.action, worker.status, worker.host]), [['operation', 'vibe-check', 'unverified', undefined], ['reviewer', undefined, 'complete', 'codex']]);
   assert.equal(workers.find(worker => worker.action === 'vibe-check').isolation, error.message.match(/\.nightshift\/runs\/v\/[0-9a-f]{8}/)[0]);
+  // The unverified end is a revision of its own, not progress that the later dispatch's save absorbs.
+  const ended = f.store.history(f.store.read().id).filter(entry => entry.kind === 'operation-failed');
+  assert.deepEqual(ended.map(entry => entry.state.workers.find(worker => worker.action === 'vibe-check').status), ['unverified']);
   assert.equal(isolations(f).length, 1);
   assert.equal(resume.code, 'active-workers');
   assert.equal(later.receipt.host, 'codex');
