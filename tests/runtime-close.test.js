@@ -11,7 +11,8 @@ const { RunStore, storeFile } = require('../internal/runtime/store');
 const { close, closeManifest } = require('../internal/runtime/close');
 const { overview } = require('../internal/runtime/run-overview');
 const { reportNotice } = require('../internal/runtime/lifecycle');
-const { creationAssessment } = require('../internal/runtime/creation-consistency');
+const { BOUNDS, creationAssessment } = require('../internal/runtime/creation-consistency');
+const { IDENTITY } = require('../internal/runtime/settled-verdicts');
 const { Registry } = require('../internal/releases/registry');
 const { assertAction } = require('../internal/runtime/lifecycle');
 const { handleHook } = require('../internal/runtime/hook');
@@ -492,6 +493,40 @@ test('a discharged complete delivery whose lost report still awaits its recipien
   assert.equal(readState(f.root, 'delivery', completed.id).closure.previousStatus, 'complete');
   assert.deepEqual([assess(f).reportPending, assess(f).replaceable], [false, true]);
 });
+
+test('a complete delivery whose current state is past the input bound closes, and the next handover does not judge it again', async t => {
+  // Arrange: a completed delivery whose verdict an earlier rule saved, under an input bound narrower than its current state, as a long
+  // delivery's state can outgrow the 64 MiB bound. Its judgment cannot read its latest history row, so it is unavailable.
+  const f = fixture(t);
+  const saved = BOUNDS.input;
+  t.after(() => { BOUNDS.input = saved; });
+  await execute(f.root, { action: 'handover', handoverId: randomUUID(), controller: owner, authority: 'Explicit fixture handover', objective: 'Reflect without proposals', mechanism: fixtureContinuation(), tasks: [{ id: 'reflection', title: 'Reflection', kind: 'lore', agreement: { source: 'Fixture user', outcome: 'Reflect without instruction proposals' } }] }, f.dependencies);
+  const completed = await completeReflection(f.root, owner, execute, f.dependencies);
+  const db = new DatabaseSync(storeFile(f.root, 'delivery'));
+  try { db.prepare("UPDATE settled_verdicts SET rule='settled-record-verdict-3'").run(); } finally { db.close(); }
+  BOUNDS.input = 1;
+  const members = [{ store: 'delivery', id: completed.id }];
+  const { manifest, request } = approve(f, members);
+  assert.equal(manifest.records[0].drops.outcome, 'unavailable');
+
+  // Act
+  const result = close(f.root, request, f.context, f.dependencies);
+
+  // Assert: the close saved a discharged verdict on its close row, so the next handover reads that verdict and starts new work.
+  assert.equal(result.state, 'closed');
+  const closeRow = historyOf(f.root, 'delivery', completed.id).at(-1);
+  assert.equal(closeRow.kind, 'close');
+  assert.deepEqual(currentVerdict(f.root, completed.id), { outcome: 'discharged', revision: closeRow.revision });
+  const next = await delivery(f, { objective: 'A new delivery after the close' });
+  assert.equal(next.status, 'running');
+  assert.notEqual(next.id, completed.id);
+});
+
+// The outcome and revision of the verdict this runtime's rule saved on a record.
+function currentVerdict(root, id) {
+  const db = new DatabaseSync(storeFile(root, 'delivery'), { readOnly: true });
+  try { return { ...db.prepare('SELECT outcome, revision FROM settled_verdicts WHERE run_id=? AND rule=?').get(id, IDENTITY.rule) }; } finally { db.close(); }
+}
 
 test('the closure names intact evidence that the closing judgment refused to read under its evidence allowance', async t => {
   const f = fixture(t);

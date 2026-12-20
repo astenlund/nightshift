@@ -7,7 +7,7 @@ const { isClosed, isRecordStatus } = require('./statuses');
 const { evidenceBudget, resolveArtifact } = require('./artifact-hydration');
 const { validReportDelivery } = require('./report-delivery');
 const { workerIsActive } = require('./workers');
-const { HistoryReader, latestRevision, latestRevisionOfKind } = require('./history-store');
+const { HistoryReader, latestRevision, latestRevisionOfKind, sha256 } = require('./history-store');
 const verdicts = require('./settled-verdicts');
 const outcomes = require('./delivery-outcome');
 
@@ -108,11 +108,26 @@ function agreementProblem(stateText, latestText) {
   return typeof latestText === 'string' && latestText === stateText ? null : 'Current delivery contradicts its committed state';
 }
 
+// The latest history row of a closed record as {revision, kind, state} when it holds the current row's exact text, otherwise null. A
+// compact store records each row's length and digest, which show the agreement without reading the row, so a closed record whose state
+// is past the input bound still counts its close row.
+function agreeingCloseRow(db, history, state, text) {
+  if (!history.compact) {
+    const latest = history.text(state.revision, BOUNDS.input);
+
+    return agreementProblem(text, latest?.state) ? null : latest;
+  }
+  const recorded = db.prepare('SELECT revision, kind, bytes, digest FROM history WHERE run_id=? AND revision=?').get(state.id, state.revision);
+
+  return recorded && recorded.bytes === Buffer.byteLength(text) && recorded.digest === sha256(text) ? { revision: recorded.revision, kind: recorded.kind, state: text } : null;
+}
+
 // Judges a recorded completion into its closing outcome (.nightshift/specs/post-completion-closing-hold.md commitment 1). The completion
 // row is bounded on its own. The discharge check reads the evidence the judgment needs, charged to `evidence`, a budget of this record's
 // own; a body the judgment does not read is never read, so its size or loss cannot change the outcome. With `convert`, a failure to read
 // evidence becomes a cause, a bound making the outcome unavailable and any other failure unauthenticated; without it the failure throws.
-function judgeCompletion({ db, history, state, evidence = evidenceBudget(), convert }) {
+// The bytes of the completion row it reads are added to `reads`, which a pass charges to its shared allowance.
+function judgeCompletion({ db, history, state, evidence = evidenceBudget(), convert, reads = { bytes: 0 } }) {
   const failures = [];
   const causes = [];
   const convertible = error => convert && error instanceof RunError;
@@ -125,6 +140,7 @@ function judgeCompletion({ db, history, state, evidence = evidenceBudget(), conv
       return null;
     }
     const completion = history.text(completionRevision, BOUNDS.completionRow);
+    reads.bytes += completion?.bytes ?? 0;
     if (completion?.kind !== 'complete') {
       requireCondition(convert, CODE, `Delivery ${state.id} completion history exceeds its own read bound`);
       causes.push(outcomes.cause('bound', null, `Delivery ${state.id} completion history exceeds its own read bound`));
@@ -197,8 +213,9 @@ function judgeCompletion({ db, history, state, evidence = evidenceBudget(), conv
 }
 
 // The outcome of one record from its own rows, judged in full: a record-local failure is its Unavailable outcome. Returns
-// {state, stateText, outcome} where outcome is null for a running or stopped record, which no outcome describes.
-function judgeRecord(db, root, id) {
+// {state, stateText, outcome} where outcome is null for a running or stopped record, which no outcome describes. The bytes the judgment
+// reads beyond the current row, its history rows and the evidence bodies it resolves, are added to `reads` as they are read.
+function judgeRecord(db, root, id, reads = { bytes: 0 }) {
   const row = db.prepare('SELECT id, revision, state FROM runs WHERE id=?').get(id);
   const state = JSON.parse(row.state);
   requireCondition(state?.schema === 1 && state.id === row.id && state.root === root && recordKind(state) === 'delivery' && state.revision === row.revision && isRecordStatus(state.status) && Array.isArray(state.tasks) && Array.isArray(state.workers), CODE, `Delivery ${id} identity, shape or revision is unsupported`);
@@ -206,12 +223,19 @@ function judgeRecord(db, root, id) {
   if (!['complete', 'closed'].includes(state.status)) return { state, stateText: row.state, outcome: null };
   const rolledBack = rollbackProblem(db, state);
   if (rolledBack) return { state, stateText: row.state, outcome: outcomes.judgment([outcomes.cause('accounting', null, rolledBack)]) };
-  const latest = history.text(state.revision, BOUNDS.input);
-  const contradicted = agreementProblem(row.state, latest?.state);
-  if (contradicted) return { state, stateText: row.state, outcome: outcomes.judgment([outcomes.cause('accounting', null, contradicted)]) };
-  if (isClosed(state)) return { state, stateText: row.state, outcome: outcomes.judgment(closeRowDischarges(history, state, latest) ? [] : [outcomes.cause('evidence', null, 'Its close row does not count it discharged')]) };
+  const contradiction = () => ({ state, stateText: row.state, outcome: outcomes.judgment([outcomes.cause('accounting', null, agreementProblem(row.state, undefined))]) });
+  if (isClosed(state)) {
+    const latest = agreeingCloseRow(db, history, state, row.state);
+    if (!latest) return contradiction();
 
-  return { state, stateText: row.state, outcome: judgeCompletion({ db, history, state, convert: true }) };
+    return { state, stateText: row.state, outcome: outcomes.judgment(closeRowDischarges(history, state, latest) ? [] : [outcomes.cause('evidence', null, 'Its close row does not count it discharged')]) };
+  }
+  const latest = history.text(state.revision, BOUNDS.input);
+  reads.bytes += latest?.bytes ?? 0;
+  if (agreementProblem(row.state, latest?.state)) return contradiction();
+  const evidence = evidenceBudget();
+  try { return { state, stateText: row.state, outcome: judgeCompletion({ db, history, state, evidence, reads, convert: true }) }; }
+  finally { reads.bytes += evidence.bytes; }
 }
 
 // The verdict a completed or closed record's write saves, from a judgment of the record as it now stands.
@@ -228,10 +252,20 @@ function saveVerdict(db, root, id) {
 const REPORT_PENDING = 'The latest delivery\'s morning report awaits its recipient: present the saved report, record report-delivered with the user\'s reply, then accept the new delivery';
 const WHERE_TO_LOOK = "Status, which reaches any record by its ID, and close-manifest give each named record's causes and routes; Ready lists its outcome and causes.";
 
-// The outcomes of every record a pass reaches, from saved verdicts where they are usable and from a judgment otherwise. `limit`
-// bounds the judgments: a pass judges at least one record without a usable verdict, then stops once the shared input allowance is
-// spent. Returns {records, kept, shortfall}, where each record is {id, status, state, outcome, verdicted} and `kept` counts the verdicts
-// the pass saved.
+// The bytes a judgment of a record is known to read before it starts: its current row and, for a complete record, its latest history
+// row and its completion row. The evidence bodies its judgment resolves are known only once they are read.
+function knownReads(db, row) {
+  if (row.status !== 'complete') return row.bytes;
+  const history = new HistoryReader(db, row.id);
+  const size = revision => (revision === undefined ? 0 : history.meta(revision)?.bytes ?? 0);
+
+  return row.bytes + size(row.revision) + size(latestRevisionOfKind(db, row.id, 'complete'));
+}
+
+// The outcomes of every record a pass reaches, from saved verdicts where they are usable and from a judgment otherwise. The shared
+// input allowance bounds the judgments. Each judgment charges it with every row and evidence body it read, and a record is judged only
+// while its known reads fit what remains, except that a pass judges at least one record without a usable verdict. Returns {records,
+// kept, shortfall}, where each record is {id, status, state, outcome, verdicted} and `kept` counts the verdicts the pass saved.
 function survey(db, root, { write = false, ids = null } = {}) {
   const stats = db.prepare('SELECT count(*) AS count, coalesce(max(length(CAST(id AS BLOB))), 0) AS idBytes FROM runs').get();
   requireCondition(stats.count <= BOUNDS.records && stats.idBytes <= BOUNDS.idBytes, CODE, 'Delivery identity inventory exceeds its bound');
@@ -248,20 +282,20 @@ function survey(db, root, { write = false, ids = null } = {}) {
       records.push({ id: row.id, status: row.status, state: null, outcome: verdict, verdicted: true });
       continue;
     }
-    if (judged > 0 && spent + row.bytes > BOUNDS.input) {
+    if (judged > 0 && spent + knownReads(db, row) > BOUNDS.input) {
       shortfall = true;
       records.push({ id: row.id, status: row.status, state: null, outcome: null, unjudged: true });
       continue;
     }
-    spent += row.bytes;
     judged += 1;
+    const reads = { bytes: 0 };
     let result;
-    try { result = judgeRecord(db, root, row.id); }
+    try { result = judgeRecord(db, root, row.id, reads); }
     catch (error) {
       if (!(error instanceof RunError || error instanceof SyntaxError)) throw error;
       records.push({ id: row.id, status: row.status, state: null, outcome: outcomes.judgment([outcomes.causeOf(error, 'accounting')]) });
       continue;
-    }
+    } finally { spent += row.bytes + reads.bytes; }
     records.push({ id: row.id, status: result.state.status, state: result.state, outcome: result.outcome, verdicted: false });
     if (write && result.outcome && !result.state.workers.some(workerIsActive)) {
       if (verdicts.save(db, verdicts.verdictFor(result.state, result.stateText, verdicts.metadataOf(db, row.id), result.outcome))) kept += 1;

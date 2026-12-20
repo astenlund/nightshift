@@ -10,7 +10,7 @@ const { RunStore } = require('../internal/runtime/store');
 const { execute } = require('../internal/runtime/cli');
 const { DIMENSIONS, commitmentsFor, reportNotice, transition } = require('../internal/runtime/lifecycle');
 const { inventorySnapshot, snapshot, verifyCommand } = require('../internal/runtime/evidence');
-const { BOUNDS, closingDischargedSince } = require('../internal/runtime/creation-consistency');
+const { BOUNDS, closingDischargedSince, judgeRecord } = require('../internal/runtime/creation-consistency');
 const { artifactBody, evidenceBudget } = require('../internal/runtime/artifact-hydration');
 const { HistoryReader, latestRevisionOfKind } = require('../internal/runtime/history-store');
 const { completeReflection } = require('./fixtures/completion');
@@ -106,7 +106,7 @@ function staleVerdicts(store) {
   store.db.prepare("UPDATE OR REPLACE settled_verdicts SET rule='settled-record-verdict-3'").run();
 }
 
-test('creation bounds each completed record\'s completion row on its own rather than against the shared input allowance', async t => {
+test('creation bounds each completed record\'s completion row on its own, while the shared input allowance only defers records', async t => {
   // Arrange: four completed deliveries whose verdicts a rule change made stale, so the next handover judges each of them again.
   const root = isolatedProject(t, 'completion-rows');
   const defaults = { ...BOUNDS };
@@ -122,8 +122,6 @@ test('creation bounds each completed record\'s completion row on its own rather 
   }));
   const largest = Math.max(...rows.map(row => row.bytes));
   assert.ok(rows.reduce((total, row) => total + row.bytes, 0) > largest, 'Fixture precondition: the completion rows together must pass the per-record bound');
-  // The shared allowance holds exactly the records' current states, so a pass that also charged completion rows to it would stop early.
-  BOUNDS.input = stateBytes;
 
   // Act and Assert: one record whose own completion row passes its bound is refused, naming that record. The gate judges records in
   // id order, so the refusal names the first of the records whose row is the largest.
@@ -132,11 +130,22 @@ test('creation bounds each completed record\'s completion row on its own rather 
   const over = rows.filter(row => row.bytes === largest).map(row => row.id).sort()[0];
   await assert.rejects(execute(root, reflection(), dependencies), error => error.code === 'delivery-consistency-unavailable' && error.message.includes(`Delivery ${over} is unavailable.`));
 
-  // Act and Assert: with every row inside its own bound, the same records are judged in one pass and the handover starts a new delivery.
+  // Act: every row is inside its own bound, and the shared allowance holds only the records' current states, so the completion rows
+  // the judgments read leave it short and the handover is retried until the kept verdicts let it through.
   withStore(root, staleVerdicts);
   BOUNDS.completionRow = largest;
-  const next = await execute(root, reflection(), dependencies);
-  assert.equal(ids.includes(next.id), false);
+  BOUNDS.input = stateBytes;
+  const refusals = [];
+  let next = null;
+  for (let attempt = 0; attempt < 6 && !next; attempt++) {
+    try { next = await execute(root, reflection(), dependencies); }
+    catch (error) { refusals.push(error); }
+  }
+
+  // Assert: a record the allowance cannot hold is deferred to a later pass, never counted unavailable.
+  assert.ok(refusals.length > 0, 'The completion rows are charged to the shared allowance');
+  assert.ok(refusals.every(error => error.code === 'delivery-consistency-unavailable' && error.message.startsWith('Delivery consistency input exceeds its byte bound') && !error.message.includes('is unavailable.')), refusals.map(error => error.message).join('\n'));
+  assert.equal(ids.includes(next?.id), false);
   assert.equal(next.status, 'running');
 });
 
@@ -422,6 +431,31 @@ test('a judgment\'s evidence allowance charges each body once and refuses a body
     assert.equal(budget.bytes, first.bytes);
     assert.throws(() => artifactBody(store.db, second.id, budget), error => error.code === 'evidence-bound' && error.limitExceeded === true && error.evidenceId === second.id);
     assert.equal(budget.bytes, first.bytes);
+  });
+});
+
+test('a judgment reports the history rows and evidence bodies it read, which its pass charges to the shared allowance', async t => {
+  // Arrange: a completed delivery with a closing check recorded after completion, whose snapshot of many missing paths is stored as an
+  // evidence body that the judgment reads.
+  const root = isolatedProject(t, 'judgment-reads');
+  await execute(root, reflection(), dependencies);
+  const completed = await completeReflection(root, owner, execute, dependencies);
+  const paths = ['README.md', ...Array.from({ length: 200 }, (_, index) => `inventory/${'e'.repeat(200)}-${index}.txt`)];
+  await execute(root, { action: 'check', taskId: '#closing', actor: owner, revision: completed.revision, check: { name: 'large project', executable: process.execPath, args: ['--version'], paths, timeoutMs: 5000 } }, dependencies);
+
+  withStore(root, store => {
+    const { revision, state } = store.db.prepare('SELECT revision, state FROM runs WHERE id=?').get(completed.id);
+    const snapshotId = JSON.parse(state).closing.docs.checks.at(-1).snapshot.$artifact;
+    const history = new HistoryReader(store.db, completed.id);
+    const rows = history.meta(revision).bytes + history.meta(latestRevisionOfKind(store.db, completed.id, 'complete')).bytes;
+    const snapshotBytes = store.db.prepare('SELECT length(CAST(body AS BLOB)) AS bytes FROM artifacts WHERE id=?').get(snapshotId).bytes;
+    const reads = { bytes: 0 };
+
+    // Act
+    judgeRecord(store.db, store.root, completed.id, reads);
+
+    // Assert
+    assert.ok(reads.bytes >= rows + snapshotBytes, `The judgment reported ${reads.bytes} bytes read, its rows hold ${rows} and the snapshot ${snapshotBytes}`);
   });
 });
 
