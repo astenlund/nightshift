@@ -59,6 +59,7 @@ const EXCLUDED = Object.freeze({
   'internal/releases/service.js': 'admits release operations for running work, not a judgment of a saved record',
   'internal/runtime/close.js': 'supplies the close verdict a refusal message names beside the routes of a blocking record, not a judgment of whether a record is discharged',
   'internal/runtime/actions.js': 'admits runtime operations, not a judgment of a saved record',
+  'internal/runtime/delivery-acceptance.js': 'compares a creation request with the record it replays, for handover acceptance and review openings; no check a verdict vouches for reads it',
   'internal/runtime/continuation.js': 'observes host continuation for running work',
   'internal/runtime/continuation-health.js': 'observes host continuation for running work',
   'internal/runtime/limits.js': 'validates requested run limits at acceptance',

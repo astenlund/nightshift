@@ -1,5 +1,5 @@
 {
   "rule": "settled-record-verdict-4",
-  "digest": "3beb541a830f945a44dbceca11524502669bcd4d33ae562134651d46c3906ff3",
-  "statement": "settled-record-verdict-4 is new in 4.0.0, so no released store holds a verdict under it; a closed record past the input bound now counts as discharged, a case whose close earlier rolled back without saving any verdict, and charging a judgment's reads to the shared allowance only defers records, so no saved verdict vouches for an outcome that the checks now judge differently"
+  "digest": "b4fc96c8db93d77450884de86066437c7ed2d45165b1ab1a06967d42b7438f01",
+  "statement": "settled-record-verdict-4 is new in 4.0.0, so no released store holds a verdict under it; a closed record past the input bound now counts as discharged, a case whose close earlier rolled back without saving any verdict; a judgment now charges the rows and bodies it reads to the shared allowance and reads each body once, which only defers records and returns the same values; and the creation-replay comparison admits a request without judging a saved record; so no saved verdict vouches for an outcome that the checks now judge differently"
 }
