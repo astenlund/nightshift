@@ -13,6 +13,7 @@ const MODULE = 'scenarios/continuation.cjs';
 test('three reminders without progress end continuation, and no reminder writes a revision', async t => {
   const facts = await candidateFacts(t, MODULE, 'reminderCap');
   assert.deepEqual(facts.blocked, [true, true, true, false], expected('the hook reminds three times and then lets the turn end', facts.blocked));
+  assert.deepEqual(facts.printedState, [true, true, true, false], expected('each reminder prints the run\'s state for the controller, and the turn the cap ends prints none', facts.printedState));
   assert.equal(facts.revisionUnchanged, true, expected('reminders leave the run\'s revision unchanged', facts.revisionUnchanged));
 });
 

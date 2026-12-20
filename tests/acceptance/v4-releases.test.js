@@ -34,6 +34,7 @@ test('a session with another release takes over a stalled run and works with the
 
 test('a later release closes a run that its own release cannot close (3.3.58 already does)', async t => {
   const facts = await candidateFacts(t, MODULE, 'laterReleaseCloses');
+  assert.ok(facts.ownRelease.manifest?.ok === false || facts.ownRelease.close?.ok === false, `SETUP: the run's own release closed the run, so the case cannot show that only a later release can: ${JSON.stringify(facts.ownRelease)}`);
   assert.equal(facts.close.close?.ok, true, expected('the installed release closes the run', facts.close));
 });
 

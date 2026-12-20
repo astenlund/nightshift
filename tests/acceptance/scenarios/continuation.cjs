@@ -34,8 +34,15 @@ async function reminderCap(context) {
   await running(context);
   const before = await revision(context, 'owner');
   const turns = [];
-  for (let index = 0; index < 4; index++) turns.push((await turnEnds(context, `turn end ${index + 1}`)).blocked);
+  const printed = [];
+  for (let index = 0; index < 4; index++) {
+    const ended = await turnEnds(context, `turn end ${index + 1}`);
+    turns.push(ended.blocked);
+    printed.push(ended.printedState);
+  }
   context.fact('blocked', turns);
+  // A reminder gives the controller the run's state to continue from.
+  context.fact('printedState', printed);
   context.fact('revisionUnchanged', (await revision(context, 'owner')) === before);
 }
 

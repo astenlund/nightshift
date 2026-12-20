@@ -83,6 +83,9 @@ async function laterReleaseCloses(context) {
   await begin(context);
   const runId = await runningDelivery(context, 'owner');
   await must('stop', async () => api.runtime('owner', { action: 'stop', kind: 'user-stop', reason: 'User: "stop here"', revision: await revision(context, 'owner') }));
+  // The guard: while the run's own release is the installed one, the close is refused, so the case shows that only the later release
+  // can close it.
+  fact('ownRelease', await closeRecord(context, 'owner', runId));
   api.update(api.laterVersion(2));
   await api.setup();
   fact('close', await closeRecord(context, 'owner', runId));
