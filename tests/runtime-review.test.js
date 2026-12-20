@@ -424,8 +424,8 @@ for (const adoptionCase of ['historical-import', 'adopter-authored', 'already-im
       if (adoptionCase === 'already-imported') await act({ action: 'review', receipt });
       await act({ action: 'stop', kind: 'user-stop', reason: 'User switches host' });
       await act({ action: 'adopt', runId: created.id, previousController: actor, authority: 'User adopts preserved fixture work' }, adopter);
+      // A Claude Code adopter records no continuation outcome before dependent work (store v4, commitment 11).
       await act({ action: 'resume', authority: 'User resumes adopted work' });
-      await act({ action: 'continuation', mechanism: fixtureContinuation(adopter.host) });
       if (adoptionCase === 'adopter-authored') {
         await assert.rejects(act({ action: 'review', receipt }), { code: 'wrong-result' });
       } else {
@@ -1134,9 +1134,10 @@ test('dispatch is durable before the agent starts, and a skeptic receipt cannot 
     release();
     const result = await dispatch;
     assert.equal(store.read().workers[0].status, 'complete');
-    const phases = store.history(store.read().id).map(entry => entry.state.workers[0]?.phase).filter(Boolean);
-    assert.ok(phases.indexOf('preparing') < phases.indexOf('launching'));
-    assert.ok(phases.indexOf('finalizing') > phases.indexOf('launching'));
+    // Progress ticks between the phases write no revision, so the dispatch adds exactly its start and its finish to the history.
+    const kinds = store.history(store.read().id).map(entry => entry.kind);
+    assert.deepEqual(kinds.filter(kind => kind.startsWith('dispatch-')), ['dispatch-started', 'dispatch-finished']);
+    assert.equal(store.read().workers[0].phase, 'finalizing');
     const relative = path.relative(f.root, result.receiptFile).split(path.sep).join('/');
     await assert.rejects(executeWithFixtureController(f.root, { action: 'review', actor, revision: store.read().revision, taskId: f.taskId, receipt: relative }), { code: 'wrong-review-kind' });
   } finally { release?.(); store.close(); }

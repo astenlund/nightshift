@@ -1601,7 +1601,8 @@ test('a dispatch whose final bookkeeping failed after its receipt was written ca
   t.mock.method(RunStore.prototype, 'update', function (actor, revision, kind, change) {
     return original.call(this, actor, revision, kind, state => {
       change(state);
-      if (!injected && kind === 'dispatch-progress' && state.workers.at(-1)?.status === 'complete') {
+      // A worker's progress writes no revision, so its completion is recorded by the dispatch's one finishing update.
+      if (!injected && kind === 'dispatch-finished' && state.workers.at(-1)?.status === 'complete') {
         injected = true;
         throw new RunError('stale-state', 'Injected conflict while recording the completed worker');
       }
@@ -2151,7 +2152,7 @@ test('a repaired minor finding of the closing record owes no closure and holds c
   assert.deepEqual({ pendingClosure: repaired.pendingClosure, route, beforeFresh, afterFresh }, { pendingClosure: undefined, route: { next: 'fresh-assessment', resumeTargets: [], freshDue: ['docs'] }, beforeFresh: 'closing-review-unresolved', afterFresh: 'complete' });
 });
 
-test('a raising docs reviewer answering an undisposed closing finding on changed inputs keeps the closing accounting current', t => {
+test('a raising docs reviewer answering an undisposed closing finding on changed inputs records the answer and adds no other field', t => {
   // Arrange
   const f = lifecycleFixture(t, [{ id: 'code', title: 'Code', agreement: { source: 'User', outcome: 'Accepted behavior' } }]);
   f.check('code');
@@ -2174,10 +2175,8 @@ test('a raising docs reviewer answering an undisposed closing finding on changed
   const answered = f.store.read().closing.docs.findings.find(item => item.id === raised.id);
 
   // Assert
-  assert.equal(f.store.read().progress?.status, 'current');
   assert.equal(answered.closures.length, 1);
   assert.equal(answered.closures[0].inputsChanged, true);
-  assert.ok(answered.closures[0].progressBinding, 'a closing closure carries its progress binding');
   assert.equal(JSON.stringify(Object.keys(answered).filter(key => key !== 'closures').sort()), JSON.stringify(JSON.parse(fingerprint).filter(key => key !== 'closures')), 'the answer adds no other field to the finding');
 });
 

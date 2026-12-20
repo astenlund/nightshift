@@ -391,7 +391,7 @@ async function withHeldLock(f, directory, body) {
   }
 }
 
-for (const folder of ['inbox', 'plans', 'specs', 'runs', 'custom/nested']) {
+for (const folder of ['inbox', 'plans', 'specs', 'custom/nested']) {
   test(`migration holds existing source locks in ${folder}`, async t => {
     const f = fixture(t, '.claude');
     const directory = path.join(f.directory, folder);

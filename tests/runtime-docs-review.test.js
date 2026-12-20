@@ -138,10 +138,8 @@ function agent(calls, dimensions, findings = []) {
 }
 
 for (const [label, alter, expected] of [
-  ['unchanged record whose current accounting row is lost', f => f.store.db.prepare('DELETE FROM accounting_commits WHERE run_id=? AND revision=?').run(f.store.read().id, f.store.read().revision), null],
   ['record replaced under the same binding', f => f.store.update(actor, f.store.read().revision, 'fixture-closing-replacement', state => { state.closing.docs.occurrence = 'replacement-occurrence'; }), 'closing-origin-changed'],
-  ['earlier record identified by its captured origin', f => f.store.update(actor, f.store.read().revision, 'fixture-earlier-record', state => { delete state.closing.docs.occurrence; delete state.workers.at(-1).closingOccurrence; }), null],
-  ['earlier record whose worker captured no origin', f => f.store.update(actor, f.store.read().revision, 'fixture-earlier-record', state => { delete state.closing.docs.occurrence; delete state.workers.at(-1).closingOccurrence; state.workers.at(-1).progressOrigin = null; }), 'closing-origin-changed'],
+  ['record without an occurrence identity, which no v4 writer leaves', f => f.store.update(actor, f.store.read().revision, 'fixture-earlier-record', state => { delete state.closing.docs.occurrence; delete state.workers.at(-1).closingOccurrence; }), 'closing-origin-changed'],
 ]) test(`closing review import of the ${label}`, async t => {
   const f = fixture(t);
   completeTask(f);

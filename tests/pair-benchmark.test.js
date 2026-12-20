@@ -8,6 +8,7 @@ const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
 const { DIMENSIONS } = require('../internal/runtime/lifecycle');
+const { STORES } = require('../internal/runtime/store-files');
 const { schemaFor } = require('../internal/runtime/review');
 const replySchemas = require('../tools/pair-benchmark/reply-schemas');
 const { pairSkepticReply } = require('../tools/pair-benchmark/review');
@@ -68,7 +69,7 @@ function fixture(t) {
     { path: LOCK, sha256: hash(LOCK_BYTES) },
     { path: 'value.test.js', sha256: hash(read(root, 'value.test.js')) },
   ] } });
-  const db = new DatabaseSync(path.join(folder, 'state.sqlite'));
+  const db = new DatabaseSync(path.join(folder, STORES.delivery));
   db.exec('CREATE TABLE runs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, state TEXT NOT NULL)');
   db.prepare('INSERT INTO runs (id, revision, state) VALUES (?, ?, ?)').run(runId, 0,
     JSON.stringify({ tasks: [{ id: taskId, agreement: { outcome: requirement } }] }));

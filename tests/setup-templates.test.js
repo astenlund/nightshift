@@ -8,13 +8,12 @@ const { spawnSync } = require('node:child_process');
 const test = require('node:test');
 const { BACKLOG_FILES } = require('../internal/backlog-catalog');
 const { currentBacklogStatus, initialize } = require('../internal/setup');
-const { targetEntry } = require('../internal/runtime/legacy-backlog');
+const { targetEntry } = require('../internal/runtime/backlog-targets');
 const { RECOVERY_SUFFIX } = require('../internal/unwrap-recovery');
 const { adjudicate, inspectTemplates, validateDecisions } = require('../internal/template-text');
 const { describeDocument, sha256 } = require('../internal/template-text/document');
 const { loadTemplates, templateModel } = require('../internal/template-text/templates');
 const { entriesProblem } = require('../internal/template-text/entries');
-const { plannedChanges } = require('../internal/template-text/certificates');
 const { replaceAtomically } = require('../internal/template-text/storage');
 const { LOCK_NAME, acquireLock } = require('../internal/unwrap-lock');
 
@@ -52,25 +51,22 @@ const run = (root, decisions, ctx) => adjudicate(root, validateDecisions(decisio
 const inspect = (root, ctx) => inspectTemplates(root, { context: ctx });
 const fileReport = (report, file) => report.files.find(entry => entry.file === file);
 
-// A run store holding one retirement certificate that tracks the given destinations, as boundDestinations reads it.
-function seedCertificates(root, destinations) {
+const OLD_STORE = ['.nightshift', 'runs', 'state.sqlite'];
+
+// An old run store as 3.3.x left it, holding one retirement certificate that tracks the given destinations.
+// Returns its bytes, so a test can check that setup left the old store alone.
+function seedOldCertificate(root, destinations) {
   const { DatabaseSync } = require('node:sqlite');
   fs.mkdirSync(path.join(root, '.nightshift', 'runs'), { recursive: true });
-  const database = new DatabaseSync(path.join(root, '.nightshift', 'runs', 'state.sqlite'));
+  const database = new DatabaseSync(path.join(root, ...OLD_STORE));
   try {
     database.exec('CREATE TABLE legacy_retirements (run_id TEXT PRIMARY KEY, artifact TEXT NOT NULL); CREATE TABLE artifacts (id TEXT PRIMARY KEY, body TEXT NOT NULL);');
     const body = JSON.stringify({ followups: destinations.map(destination => ({ disposition: 'tracked', destination })) });
     database.prepare('INSERT INTO artifacts VALUES (?, ?)').run(sha256(body), body);
     database.prepare('INSERT INTO legacy_retirements VALUES (?, ?)').run('run-1', sha256(body));
   } finally { database.close(); }
-}
 
-// Binds a destination as a certificate does, then checks after apply that no template edit changed its value.
-function bindDestination(root, destination) {
-  const bound = targetEntry(root, destination);
-  seedCertificates(root, [bound]);
-
-  return () => assert.deepEqual(targetEntry(root, destination), bound, 'apply left the bound destination unchanged');
+  return fs.readFileSync(path.join(root, ...OLD_STORE));
 }
 
 test('a fresh setup scaffolds the templates and presents no difference, also on a rerun', t => {
@@ -341,17 +337,6 @@ test('the entries check refuses a plan that moves an entry or adds a structural 
   assert.match(entriesProblem('FEATURES.md', before, text('## Area', '', '### [Item](features/item.md)')), /structural error/);
 });
 
-test('the certificate guard charges an anchored destination to its own file and ignores one already stale', t => {
-  const root = project(t);
-  write(root, 'FEATURES.md', text('# Features', '', '## Area', '', '### [Item](features/item.md)', '', '**Requires:** none.'));
-  const { targetEntry } = require('../internal/runtime/legacy-backlog');
-  const bound = targetEntry(root, { path: '.nightshift/FEATURES.md', anchor: 'area' });
-  const planned = new Map([['.nightshift/FEATURES.md', Buffer.from(text('# Features', '', '## Area', '', 'Inserted guidance.', '', '### [Item](features/item.md)', '', '**Requires:** none.'))]]);
-  assert.deepEqual(plannedChanges(root, [bound], planned).changed.map(change => change.files), [['.nightshift/FEATURES.md']]);
-  const stale = { ...bound, entryHash: sha256('something else') };
-  assert.deepEqual(plannedChanges(root, [stale], planned), { changed: [], stale: [stale] });
-});
-
 test('leftover temporary files are reported and removed under the lock, and a held lock refuses apply as busy', t => {
   const root = project(t);
   const ctx = quickContext();
@@ -472,21 +457,22 @@ test('inspect reports the Ready parser structural errors of the current backlog'
   assert.ok(report.ready.structuralErrors.length > 0);
 });
 
-test('an unreadable certificate store holds edits to the four active indexes only', t => {
+test('an unreadable old run store holds no template edit and is left unchanged', t => {
   const root = project(t);
   const history = text('# Quick wins history', '', 'History intro.', '', '## Entries');
   const ctx = context({ templates: { 'QUICK_WINS.md': QUICK_TEMPLATE, 'QUICK_WINS_HISTORY.md': history } });
   write(root, 'QUICK_WINS.md', text('# Quick wins', '', 'Intro guidance.', '', '## History', '', 'History guidance.'));
   write(root, 'QUICK_WINS_HISTORY.md', text('# Quick wins history', '', '## Entries'));
   fs.mkdirSync(path.join(root, '.nightshift', 'runs'));
-  fs.writeFileSync(path.join(root, '.nightshift', 'runs', 'state.sqlite'), 'not a database');
+  fs.writeFileSync(path.join(root, ...OLD_STORE), 'not a database');
   const report = inspect(root, ctx);
-  assert.equal(report.certificates.status, 'unverifiable');
-  assert.deepEqual(fileReport(report, 'QUICK_WINS.md').holds, [{ reason: 'certificate-unverifiable' }]);
-  assert.deepEqual(fileReport(report, 'QUICK_WINS_HISTORY.md').holds, []);
+  assert.equal('certificates' in report, false);
+  assert.deepEqual([fileReport(report, 'QUICK_WINS.md').holds, fileReport(report, 'QUICK_WINS_HISTORY.md').holds], [[], []]);
   const result = run(root, [{ file: 'QUICK_WINS.md', templateHash: sha256('Second guidance.'), action: 'insert' }, { file: 'QUICK_WINS_HISTORY.md', templateHash: sha256('History intro.'), action: 'insert' }], ctx);
-  assert.deepEqual(result.decisions.map(decision => decision.reason ?? decision.outcome), ['certificate-unverifiable', 'applied']);
+  assert.deepEqual(result.decisions.map(decision => decision.reason ?? decision.outcome), ['applied', 'applied']);
+  assert.equal(read(root, 'QUICK_WINS.md'), text('# Quick wins', '', 'Intro guidance.', '', 'Second guidance.', '', '## History', '', 'History guidance.'));
   assert.equal(read(root, 'QUICK_WINS_HISTORY.md'), history);
+  assert.equal(fs.readFileSync(path.join(root, ...OLD_STORE), 'utf8'), 'not a database');
 });
 
 test('a pending unwrap recovery record holds its file with unwrap-recovery-pending', t => {
@@ -511,85 +497,22 @@ test('template text that would become an entry where it is placed is held as unp
   assert.equal(read(root, 'QUICK_WINS.md'), original);
 });
 
-test('a destination anchored on a level-two or level-one heading holds its own file, while keeps are recorded and other files proceed', t => {
+test('a retirement certificate in an old run store binds no destination, so every template edit applies and the old store is left unchanged', t => {
   const root = project(t);
   const ctx = context({ templates: { 'FEATURES.md': text('# Features', '', 'Intro.', '', '## Area', '', 'Area guidance.', '', '## History', '', 'History guidance.'), 'QUICK_WINS.md': QUICK_TEMPLATE } });
-  const original = text('# Features', '', '## Area', '', '### [Item](features/item.md)', '', '**Requires:** none.', '', '## History', '', 'History guidance.');
-  write(root, 'FEATURES.md', original);
+  write(root, 'FEATURES.md', text('# Features', '', '## Area', '', '### [Item](features/item.md)', '', '**Requires:** none.', '', '## History', '', 'History guidance.'));
   write(root, 'QUICK_WINS.md', text('# Quick wins', '', 'Intro guidance.', '', '## History', '', 'History guidance.'));
-  const unchanged = bindDestination(root, { path: '.nightshift/FEATURES.md', anchor: 'area' });
+  const before = seedOldCertificate(root, [targetEntry(root, { path: '.nightshift/FEATURES.md', anchor: 'area' }), targetEntry(root, { path: '.nightshift/FEATURES.md', anchor: 'features' })]);
   const area = fileReport(inspect(root, ctx), 'FEATURES.md').differences.find(difference => difference.text === 'Area guidance.');
-  assert.equal(area.certificateBound.length, 1);
+  assert.equal('certificateBound' in area, false);
   const result = run(root, [
     { file: 'FEATURES.md', templateHash: sha256('Area guidance.'), action: 'insert' },
-    { file: 'FEATURES.md', templateHash: sha256('Intro.'), action: 'keep' },
+    { file: 'FEATURES.md', templateHash: sha256('Intro.'), action: 'insert' },
     { file: 'QUICK_WINS.md', templateHash: sha256('Second guidance.'), action: 'insert' },
   ], ctx);
-  assert.deepEqual(result.decisions.map(decision => decision.reason ?? decision.outcome), ['certificate-bound', 'kept', 'applied']);
-  assert.equal(result.decisions[0].destinations[0].anchor, 'area');
-  assert.equal(result.decisionsFile.written, true);
-  assert.equal(read(root, 'FEATURES.md'), original);
-  unchanged();
-  const titled = project(t);
-  write(titled, 'FEATURES.md', original);
-  const titleUnchanged = bindDestination(titled, { path: '.nightshift/FEATURES.md', anchor: 'features' });
-  assert.equal(run(titled, [{ file: 'FEATURES.md', templateHash: sha256('Intro.'), action: 'insert' }], ctx).decisions[0].reason, 'certificate-bound');
-  titleUnchanged();
-});
-
-test('an inserted heading that would renumber a later duplicate anchor holds its file', t => {
-  const root = project(t);
-  const ctx = context({ templates: { 'BUGS.md': text('# Bugs', '', 'Bug guidance.', '', '## Requires lines', '', 'Requires guidance.', '', '## Open', '', 'Nothing currently tracked.', '', '## History', '', 'History guidance.') } });
-  const original = text('# Bugs', '', 'Bug guidance.', '', '## Open', '', '### Requires lines', '', 'A bug titled like the section.', '', '**Requires:** none.', '', '## History', '', 'History guidance.');
-  write(root, 'BUGS.md', original);
-  const unchanged = bindDestination(root, { path: '.nightshift/BUGS.md', anchor: 'requires-lines' });
-  const section = fileReport(inspect(root, ctx), 'BUGS.md').differences.find(difference => difference.kind === 'missing-section');
-  const result = run(root, [{ file: 'BUGS.md', templateHash: section.templateHash, action: 'insert' }], ctx);
-  assert.equal(result.decisions[0].reason, 'certificate-bound');
-  assert.equal(read(root, 'BUGS.md'), original);
-  unchanged();
-});
-
-test('a last entry before an appended section keeps its bound value, with and without a final line break', t => {
-  const ctx = context({ templates: { 'BUGS.md': text('# Bugs', '', 'Bug guidance.', '', '## Open', '', 'Nothing currently tracked.', '', '## History', '', 'History guidance.') } });
-  for (const ending of [LF, '']) {
-    const root = project(t);
-    write(root, 'BUGS.md', ['# Bugs', '', 'Bug guidance.', '', '## Open', '', '### A bug', '', 'Body.', '', '**Requires:** none.'].join(LF) + ending);
-    const unchanged = bindDestination(root, { path: '.nightshift/BUGS.md', anchor: 'a-bug' });
-    const section = fileReport(inspect(root, ctx), 'BUGS.md').differences.find(difference => difference.kind === 'missing-section');
-    const outcome = run(root, [{ file: 'BUGS.md', templateHash: section.templateHash, action: 'insert' }], ctx).decisions[0];
-    assert.ok(outcome.outcome === 'applied' || outcome.reason === 'certificate-bound', JSON.stringify(outcome));
-    unchanged();
-  }
-});
-
-test('a replace removing the only index link to a bound breakout record holds all four active indexes', t => {
-  const root = project(t);
-  const ctx = context({ templates: { 'FEATURES.md': text('# Features', '', 'Intro.', '', '## History', '', 'History guidance.'), 'QUICK_WINS.md': QUICK_TEMPLATE } });
-  fs.mkdirSync(path.join(root, '.nightshift', 'features'));
-  fs.writeFileSync(path.join(root, '.nightshift', 'features', 'item.md'), text('# Item', '', 'A breakout record.'));
-  const original = text('# Features', '', 'Intro, see [the item](features/item.md).', '', '## History', '', 'History guidance.');
-  write(root, 'FEATURES.md', original);
-  write(root, 'QUICK_WINS.md', text('# Quick wins', '', 'Intro guidance.', '', '## History', '', 'History guidance.'));
-  const unchanged = bindDestination(root, { path: '.nightshift/features/item.md', anchor: null });
-  const result = run(root, [
-    { file: 'FEATURES.md', templateHash: sha256('Intro.'), action: 'replace', replaces: sha256('Intro, see [the item](features/item.md).') },
-    { file: 'QUICK_WINS.md', templateHash: sha256('Second guidance.'), action: 'insert' },
-  ], ctx);
-  assert.deepEqual(result.decisions.map(decision => decision.reason), ['certificate-bound', 'certificate-bound']);
-  assert.equal(read(root, 'FEATURES.md'), original);
-  unchanged();
-});
-
-test('a destination already stale before the edit is reported and holds nothing', t => {
-  const root = project(t);
-  const ctx = context({ templates: { 'FEATURES.md': text('# Features', '', 'Intro.', '', '## Area', '', 'Area guidance.', '', '## History', '', 'History guidance.') } });
-  write(root, 'FEATURES.md', text('# Features', '', 'Intro.', '', '## Area', '', '### [Item](features/item.md)', '', '**Requires:** none.', '', '## History', '', 'History guidance.'));
-  const stale = { ...targetEntry(root, { path: '.nightshift/FEATURES.md', anchor: 'area' }), entryHash: sha256('an earlier state of the entry') };
-  seedCertificates(root, [stale]);
-  const result = run(root, [{ file: 'FEATURES.md', templateHash: sha256('Area guidance.'), action: 'insert' }], ctx);
-  assert.equal(result.decisions[0].outcome, 'applied');
-  assert.deepEqual(result.staleCertificates, [stale]);
+  assert.deepEqual(result.decisions.map(decision => decision.reason ?? decision.outcome), ['applied', 'applied', 'applied']);
+  assert.equal(read(root, 'FEATURES.md'), text('# Features', '', 'Intro.', '', '## Area', '', 'Area guidance.', '', '### [Item](features/item.md)', '', '**Requires:** none.', '', '## History', '', 'History guidance.'));
+  assert.deepEqual(fs.readFileSync(path.join(root, ...OLD_STORE)), before);
 });
 
 test('a byte-order mark, front matter and a missing final line break are kept, and a file without a line break gets the template ending', t => {

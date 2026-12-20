@@ -7,7 +7,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { DatabaseSync } = require('node:sqlite');
 const { compute, formatMarkdown, fortnightLabel, ownTokens, parseArguments, readReceipts } = require('../tools/fortnight');
-const { execute: migrationExecute } = require('../internal/runtime/legacy-migration');
+const { HISTORY_SQL, appendRevision } = require('../internal/runtime/history-store');
 
 const RUN = '11111111-1111-4111-8111-111111111111';
 const FRESH = 'aaaaaaaa-0000-4000-8000-000000000001';
@@ -58,23 +58,24 @@ function dispatch(requestId, role = 'reviewer', taskId = 'task-a') {
   return state(0, 'active', { state: { workers: [{ id: requestId, role, taskId }] } });
 }
 
-// A store under a fresh temporary root: the rows, by index, as the run's history and the final state as its current state. A
-// compactable store has the full version 2 shape and sits where the compact-history fixture core may migrate it.
-function writeStore(rows, final, { compactable = false } = {}) {
-  const parent = compactable ? path.resolve(__dirname, '../.tmp/runtime-history-compaction') : os.tmpdir();
-  fs.mkdirSync(parent, { recursive: true });
-  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(parent, 'fortnight-')));
+/// A store under a fresh temporary root: the rows, by index, as the run's history and the final state as its current state. A v4
+// store keeps its history compact from the start, as the runtime appends it; any other store is an old one with full rows.
+function writeStore(rows, final, { v4 = false } = {}) {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fortnight-')));
   const runs = path.join(root, '.nightshift', 'runs');
   fs.mkdirSync(runs, { recursive: true });
-  const store = path.join(runs, 'state.sqlite');
+  const store = path.join(runs, v4 ? 'store-v4.sqlite' : 'state.sqlite');
   const db = new DatabaseSync(store);
-  db.exec(compactable
-    ? 'CREATE TABLE runs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, state TEXT NOT NULL); CREATE TABLE active (singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL REFERENCES runs(id)); CREATE TABLE history (run_id TEXT NOT NULL REFERENCES runs(id), revision INTEGER NOT NULL, kind TEXT NOT NULL, recorded_at TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(run_id, revision)); CREATE TABLE artifacts (id TEXT PRIMARY KEY, body TEXT NOT NULL); PRAGMA user_version=2;'
-    : 'CREATE TABLE runs (id TEXT PRIMARY KEY, revision INTEGER, state TEXT); CREATE TABLE history (run_id TEXT, revision INTEGER, kind TEXT, recorded_at TEXT, state TEXT)');
-  db.prepare('INSERT INTO runs VALUES (?, ?, ?)').run(RUN, rows.length - 1, JSON.stringify(final));
-  if (compactable) db.prepare('INSERT INTO active VALUES (1, ?)').run(RUN);
-  const insert = db.prepare('INSERT INTO history VALUES (?, ?, ?, ?, ?)');
-  rows.forEach(([kind, recordedAt, row], revision) => insert.run(RUN, revision, kind, recordedAt, row));
+  if (v4) {
+    db.exec(`CREATE TABLE runs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, state TEXT NOT NULL); ${HISTORY_SQL}; PRAGMA user_version=4;`);
+    db.prepare('INSERT INTO runs VALUES (?, ?, ?)').run(RUN, rows.length - 1, JSON.stringify(final));
+    rows.forEach(([kind, recordedAt, text], revision) => appendRevision(db, { runId: RUN, revision, kind, recordedAt, text, previous: revision === 0 ? null : { revision: revision - 1, text: rows[revision - 1][2] } }));
+  } else {
+    db.exec('CREATE TABLE runs (id TEXT PRIMARY KEY, revision INTEGER, state TEXT); CREATE TABLE history (run_id TEXT, revision INTEGER, kind TEXT, recorded_at TEXT, state TEXT)');
+    const insert = db.prepare('INSERT INTO history VALUES (?, ?, ?, ?, ?)');
+    rows.forEach(([kind, recordedAt, row], revision) => insert.run(RUN, revision, kind, recordedAt, row));
+    db.prepare('INSERT INTO runs VALUES (?, ?, ?)').run(RUN, rows.length - 1, JSON.stringify(final));
+  }
   db.close();
   return { root, runs, store };
 }
@@ -203,21 +204,21 @@ test('the numbers of a run whose task was repaired three times, reopened twice, 
   }
 });
 
-test('the numbers are the same before and after the store is compacted', () => {
-  const { root, store } = fixture({ compactable: true });
+test('the numbers of a v4 store, whose history is compact from the start, equal those of an old store with full rows', () => {
+  const old = fixture();
+  const v4 = fixture({ v4: true });
   try {
-    // The read time is minted per call, so it is left out of the comparison.
-    const numbers = () => {
-      const { readAt, ...rest } = compute(store, { anchor: '2026-10-18' });
+    // The read time is minted per call and the paths name each store's own root, so they are left out of the comparison.
+    const numbers = store => {
+      const { readAt, store: file, reviews, ...rest } = compute(store, { anchor: '2026-10-18' });
       return rest;
     };
-    const before = numbers();
-    const compacted = migrationExecute(root, { action: 'compact-history', store: 'delivery' }, null, { fixtureCompaction: true });
-    assert.equal(compacted.state, 'swapped');
-    assert.ok(compacted.history.delta > 0);
-    assert.deepEqual(numbers(), before);
+    const db = new DatabaseSync(v4.store, { readOnly: true });
+    try { assert.ok(db.prepare("SELECT COUNT(*) AS count FROM history WHERE encoding='delta'").get().count > 0, 'the v4 store holds delta rows'); }
+    finally { db.close(); }
+    assert.deepEqual(numbers(v4.store), numbers(old.store));
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    for (const { root } of [old, v4]) fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
