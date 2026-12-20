@@ -122,6 +122,19 @@ async function decideOldWork(context) {
   fact('decision', outcome(await step('decision', () => api.runtime('owner', decision))));
 }
 
+// Run by the candidate: a handover that shows the old work, and later the user's reply to that list, as two separate visits.
+async function showOldWork(context) {
+  const { api, step, fact } = context;
+  await begin(context);
+  fact('first', outcome(await step('handover with old work', () => api.runtime('owner', handoverRequest(api)))));
+}
+
+async function replyToList(context) {
+  const { api, step, fact } = context;
+  await begin(context);
+  fact('decision', outcome(await step('decision', () => api.runtime('owner', decision))));
+}
+
 async function laterWork3x(context) {
   await begin(context);
   context.fact('id', (await context.must('open review later', () => context.api.runtime('owner', opening()))).id);
@@ -243,4 +256,4 @@ async function reviewContext(context) {
   fact('second', outcome(await step('open review after decision', () => api.runtime('owner', opening()))));
 }
 
-module.exports = { busy, busyThroughRetries, decideOldWork, finishedOnly, freshStoreAfterSwap3x, interruptCompaction3x, interruptFirstRename3x, interruptedFrom3x, laterWork3x, nextHandover, reviewContext, stoppedWork3x, unfinished, unfinishedFrom3x, unreadable, writeFinished3x, writeUnfinished3x };
+module.exports = { busy, busyThroughRetries, decideOldWork, replyToList, showOldWork, finishedOnly, freshStoreAfterSwap3x, interruptCompaction3x, interruptFirstRename3x, interruptedFrom3x, laterWork3x, nextHandover, reviewContext, stoppedWork3x, unfinished, unfinishedFrom3x, unreadable, writeFinished3x, writeUnfinished3x };

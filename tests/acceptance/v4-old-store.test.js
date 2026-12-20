@@ -73,6 +73,22 @@ test('work that 3.3.x adds to the old store after a decision is reported at the 
   assert.doesNotMatch(next.first.message ?? '', new RegExp(stopped.id), expected(`the next report does not list again the delivery ${stopped.id} that the earlier decision covered`, next.first));
 });
 
+test('work that 3.3.x adds after the list was shown and before the user replies is not covered by the reply', async t => {
+  const work = workFolder(t, 'addedBeforeReply');
+  const run = async (build, name, options = {}) => requireTranscript(await runScenario(builds[build](), { module: MODULE, name }, work, { ...SHARED, ...options })).facts;
+  const stopped = await run('baseline', 'stoppedWork3x');
+  const shown = await run('candidate', 'showOldWork');
+  const later = await run('baseline', 'laterWork3x', { profile: 'still-on-3x' });
+  const replied = await run('candidate', 'replyToList');
+  const next = await run('candidate', 'nextHandover');
+  assert.ok(stopped.id && later.id, `SETUP: 3.3.58 did not leave the stopped delivery and the later review context: ${JSON.stringify({ stopped, later })}`);
+  assertWaits(shown.first, [stopped.id], 'the handover that shows the stopped old delivery');
+  assert.equal(replied.decision.ok, true, expected('the runtime records the reply to the list it showed', replied.decision));
+  // Commitment 2: a decision covers only the list that the user was shown, so the work added before the reply waits for its own.
+  assertWaits(next.first, [later.id], 'the next handover over the review context that 3.3.x opened before the reply');
+  assert.doesNotMatch(next.first.message ?? '', new RegExp(stopped.id), expected(`the next report does not list again the delivery ${stopped.id} that the reply covered`, next.first));
+});
+
 test('an unreadable old store is reported and settled by the decision', async t => {
   const facts = await candidateFacts(t, MODULE, 'unreadable');
   assertReportedAndSettled(facts, [], 'a handover over an unreadable store');
