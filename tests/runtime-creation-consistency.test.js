@@ -459,6 +459,43 @@ test('a judgment reports the history rows and evidence bodies it read, which its
   });
 });
 
+test('a judgment reads a body that several checks share once, as often as it charges it', async t => {
+  // Arrange: a completed delivery with two closing checks of different names recorded after completion over the same files, so both
+  // checks reference one stored snapshot body. The judgment's database counts each read of that body.
+  const root = isolatedProject(t, 'shared-snapshot');
+  await execute(root, reflection(), dependencies);
+  const completed = await completeReflection(root, owner, execute, dependencies);
+  const revision = () => withStore(root, store => store.read().revision);
+  for (const name of ['first check', 'second check']) {
+    await execute(root, { action: 'check', taskId: '#closing', actor: owner, revision: revision(), check: { name, executable: process.execPath, args: ['--version'], paths: ['README.md'], timeoutMs: 5000 } }, dependencies);
+  }
+
+  withStore(root, store => {
+    const checks = JSON.parse(store.db.prepare('SELECT state FROM runs WHERE id=?').get(completed.id).state).closing.docs.checks.slice(-2);
+    const snapshotId = checks[0].snapshot.$artifact;
+    assert.equal(checks[1].snapshot.$artifact, snapshotId, 'Both checks reference the same snapshot body');
+    let bodyReads = 0;
+    const counted = new Proxy(store.db, { get(target, key) {
+      if (key !== 'prepare') return typeof target[key] === 'function' ? target[key].bind(target) : target[key];
+      return sql => {
+        const statement = target.prepare(sql);
+        if (!/^SELECT body FROM artifacts WHERE id=\?$/.test(sql)) return statement;
+        return { get: (...args) => {
+          if (args[0] === snapshotId) bodyReads += 1;
+          return statement.get(...args);
+        } };
+      };
+    } });
+    const reads = { bytes: 0 };
+
+    // Act
+    judgeRecord(counted, store.root, completed.id, reads);
+
+    // Assert
+    assert.equal(bodyReads, 1);
+  });
+});
+
 test('closing checks are collected on an unchanged record, never on a replaced one', async t => {
   const root = isolatedProject(t, 'closing');
   await execute(root, reflection(), dependencies);

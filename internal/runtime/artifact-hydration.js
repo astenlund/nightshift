@@ -1,7 +1,7 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
-const { requireCondition } = require('./errors');
+const { RunError, requireCondition } = require('./errors');
 
 // The largest single body a verification pass reads; a pass has no total, since it keeps no body after checking it.
 const MAX_VERIFIED_BODY_BYTES = 64 * 1024 * 1024;
@@ -79,29 +79,39 @@ function verifyArtifacts(db, value, pass, path = new Set()) {
   pass.verified.add(id);
 }
 
-// The byte allowance of one record's evidence reads in a judgment, and a budget that tracks it. Each distinct body is charged once.
+// The byte allowance of one record's evidence reads in a judgment, and a budget that tracks it. The budget keeps each body it read by
+// its identity, so a body is read and charged once however often the judgment resolves it, and the charge equals what was read.
 const MAX_JUDGED_EVIDENCE_BYTES = 8 * 1024 * 1024;
 
 function evidenceBudget(limit = MAX_JUDGED_EVIDENCE_BYTES) {
-  return { bytes: 0, artifacts: new Set(), artifactLimit: limit };
+  return { bytes: 0, artifacts: new Map(), artifactLimit: limit };
 }
 
 // Reads one stored body by its identity, checking that it still matches it and charging its size to `budget` before reading it, so a
-// body past the allowance is never read. The refusals name the evidence by its identity, which a closed record lists as lost.
+// body past the allowance is never read. A body the budget already read gives the value or the failure of that read again, without
+// reading it again; callers only read the value. The refusals name the evidence by its identity, which a closed record lists as lost.
 function artifactBody(db, id, budget) {
   requireCondition(/^[a-f0-9]{64}$/.test(id ?? ''), 'invalid-evidence', 'An evidence identity is malformed');
+  const earlier = budget?.artifacts.get(id);
+  if (earlier?.failure) throw earlier.failure;
+  if (earlier) return earlier.value;
   const size = db.prepare('SELECT length(CAST(body AS BLOB)) AS bytes FROM artifacts WHERE id=?').get(id)?.bytes;
   requireCondition(size !== undefined, 'missing-evidence', `Referenced evidence ${id} is missing`);
-  if (budget && !budget.artifacts.has(id)) {
-    const error = budget.bytes + size > budget.artifactLimit ? Object.assign(new (require('./errors').RunError)('evidence-bound', `Referenced evidence ${id} exceeds the judgment's read allowance`), { limitExceeded: true, evidenceId: id }) : null;
-    if (error) throw error;
+  if (budget) {
+    if (budget.bytes + size > budget.artifactLimit) throw Object.assign(new RunError('evidence-bound', `Referenced evidence ${id} exceeds the judgment's read allowance`), { limitExceeded: true, evidenceId: id });
     budget.bytes += size;
-    budget.artifacts.add(id);
   }
-  const row = db.prepare('SELECT body FROM artifacts WHERE id=?').get(id);
-  requireCondition(row && createHash('sha256').update(row.body).digest('hex') === id, 'changed-evidence', `Referenced evidence ${id} no longer matches its content identity`);
+  try {
+    const row = db.prepare('SELECT body FROM artifacts WHERE id=?').get(id);
+    requireCondition(row && createHash('sha256').update(row.body).digest('hex') === id, 'changed-evidence', `Referenced evidence ${id} no longer matches its content identity`);
+    const value = JSON.parse(row.body);
+    budget?.artifacts.set(id, { value });
 
-  return JSON.parse(row.body);
+    return value;
+  } catch (failure) {
+    budget?.artifacts.set(id, { failure });
+    throw failure;
+  }
 }
 
 // Turns a stored evidence reference into its value, following nested references, within `budget`.
