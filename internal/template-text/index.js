@@ -294,7 +294,7 @@ function adjudicate(root, decisions, { validate, context = loadContext(), earlie
   const state = requireReadableDecisions(root);
   const completed = [];
   const lockFile = created => ({ path: `.nightshift/${LOCK_NAME}`, created });
-  const report = { files: [], decisions: [], decisionsFile: { path: DECISIONS_FILE, written: false }, lockFile: earlier.lockCreated ? lockFile(true) : null, leftoversRemoved: [], leftoversKept: [...earlier.kept], preserved: [], staleCertificates: [] };
+  const report = { files: [], decisions: [], decisionsFile: { path: DECISIONS_FILE, written: false }, lockFile: earlier.lockCreated ? lockFile(true) : null, leftoversRemoved: [], leftoversKept: [...earlier.kept], preserved: [] };
   const directory = projectFile(root, '.nightshift');
   if (!fs.existsSync(directory)) return report;
   // The lock file persists once created and records this clone's identities, so an apply that can write nothing takes
