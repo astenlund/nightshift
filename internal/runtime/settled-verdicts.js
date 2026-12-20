@@ -12,8 +12,9 @@ const { HistoryReader, latestRevision } = require('./history-store');
 // the agreement of its state with its latest history row and its closing outcome. `earlier` lists the identities earlier v4 releases
 // wrote, whose verdicts this runtime treats as missing and judges again; any other identity is a later release's and is left unchanged.
 // Read at call time so fixtures can stand in for a release that changes the identity. Identity 4, from 4.0.0, is the first in a v4
-// store: it saves the outcome and its causes, and it no longer reads reminder accounting or provenance.
-const IDENTITY = { rule: 'settled-record-verdict-4', earlier: [] };
+// store: it saves the outcome and its causes, and it no longer reads reminder accounting or provenance. A v4 store holds no verdict of
+// the 3.3.x identities, which stay listed as earlier ones.
+const IDENTITY = { rule: 'settled-record-verdict-4', earlier: ['settled-record-verdict-3', 'settled-record-verdict-2', 'settled-record-verdict-1'] };
 const TABLE = 'settled_verdicts';
 const TABLE_SQL = 'CREATE TABLE settled_verdicts (run_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, state_bytes INTEGER NOT NULL, state_digest TEXT NOT NULL, latest_revision INTEGER NOT NULL, latest_bytes INTEGER NOT NULL, acceptance TEXT, outcome TEXT NOT NULL, causes TEXT NOT NULL, rule TEXT NOT NULL)';
 const PREFIX = 'verdict_guard_';
