@@ -25,6 +25,11 @@ function runDatabase(root, waitMs = RUN_STORE_WAIT_MS) {
     database.exec(`PRAGMA busy_timeout=${waitMs};`);
     // Only the format this runtime writes can be inventoried; the stores of earlier formats are listed through old-stores.js.
     const version = database.prepare('PRAGMA user_version').get().user_version;
+    // An interrupted first open leaves a file at version 0 with no tables; it holds no records, so it reads as absent.
+    if (version === 0 && !database.prepare("SELECT 1 FROM sqlite_master LIMIT 1").get()) {
+      database.close();
+      return null;
+    }
     requireValue(version === STORE_VERSION, 'run-resource-state-unavailable', `Unsupported run database version ${version}`);
   } catch (error) {
     database.close();

@@ -38,6 +38,11 @@ function reviewDatabase(root, waitMs) {
   try {
     database.exec(`PRAGMA busy_timeout=${waitMs};`);
     const version = database.prepare('PRAGMA user_version').get().user_version;
+    // An interrupted first open leaves a file at version 0 with no tables; it holds no records, so it reads as absent.
+    if (version === 0 && !database.prepare("SELECT 1 FROM sqlite_master LIMIT 1").get()) {
+      database.close();
+      return null;
+    }
     requireCondition(READABLE_VERSIONS.includes(version), 'review-resource-state-unavailable', `Unsupported review database version ${version}`);
   } catch (error) {
     database.close();

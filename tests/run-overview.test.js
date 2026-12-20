@@ -208,3 +208,22 @@ test('current states over the read bound leave the store unavailable', async t =
   assert.deepEqual(result.records, []);
   assert.deepEqual(result.unavailable, [{ store: 'review', code: 'run-overview-bound', message: 'Current run states exceed the 64 MiB overview bound' }]);
 });
+
+// A process that stops between creating a store file and committing its schema leaves a version-0 file with no tables. It holds no
+// records, so Ready, the release service's run lookup and a retried handover read it as absent, as the store itself does.
+test('store files that an interrupted first open left read as absent, and a handover then initializes the delivery store', async t => {
+  // Arrange
+  const root = project(t);
+  for (const kind of ['delivery', 'review']) new DatabaseSync(storeFile(root, kind)).close();
+
+  // Act
+  const result = overview(root);
+  const lookup = require('../internal/releases/service').readRun(root);
+  const created = await execute(root, { action: 'handover', mechanism: fixtureContinuation(), objective: 'Work after an interrupted first open', authority: 'User agreed fixture delivery', controller: owner, tasks: [{ id: 'change', title: 'Change', agreement: { source: 'fixture user', outcome: 'Work' } }] }, { nativeOwner: () => ownerProcess, ownerAlive: () => true });
+
+  // Assert
+  assert.deepEqual(result.unavailable, [], 'Ready lists neither store as unavailable');
+  assert.deepEqual(result.records, []);
+  assert.equal(lookup, null, 'the release service finds no run');
+  assert.equal(created.status, 'running');
+});
