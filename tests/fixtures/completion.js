@@ -11,7 +11,8 @@ async function completeReflection(root, actor, execute, dependencies) {
   };
   const call = request => execute(root, { ...request, actor, revision: current().revision }, dependencies);
   await call({ action: 'claim-controller' });
-  if (!current().continuation?.verified) await call({ action: 'continuation', mechanism: { verified: true, kind: 'goal', evidence: 'Simulated fixture goal' } });
+  // Only a Codex controller records a continuation outcome.
+  if (actor.host === 'codex' && !current().continuation?.verified) await call({ action: 'continuation', mechanism: { verified: true, kind: 'goal', evidence: 'Simulated fixture goal' } });
   for (const task of current().tasks) {
     if (task.kind !== 'lore') throw new Error('Completion control requires reflection tasks');
     if (task.status === 'pending') await call({ action: 'start-task', taskId: task.id });
