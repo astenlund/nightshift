@@ -65,8 +65,8 @@
     },
     {
       "path": "internal/releases/REFERENCE.md",
-      "bytes": 31834,
-      "sha256": "03ba44dda531d5405a5ffb54489dc4cf03ef52b7bac3a534f9028c1332f16374"
+      "bytes": 32824,
+      "sha256": "79229c720a3d61a9adcccdaf6ebfcc0fb5edac2adb1a1a9ab147d4e9ff8caa9d"
     },
     {
       "path": "internal/releases/administration.js",
@@ -80,8 +80,8 @@
     },
     {
       "path": "internal/releases/bootstrap.js",
-      "bytes": 11224,
-      "sha256": "da88fa295cc9309e5fc5be279d38eb8e6da4957f668aabeee1af085d5233346d"
+      "bytes": 12208,
+      "sha256": "e10819b74a4aa1571824e1c7d8640a5e252303870da9ee15f871905db5195387"
     },
     {
       "path": "internal/releases/bundles.js",
@@ -105,8 +105,8 @@
     },
     {
       "path": "internal/releases/host-config.js",
-      "bytes": 20468,
-      "sha256": "fff1e5e77d9bb0dd5bce28463b30021f19a84420cdcc75f2dc553572ef4e27ec"
+      "bytes": 20875,
+      "sha256": "eaae569ce3913d24e5ff7db612890e99183869b98039d5bb21af9eb017542012"
     },
     {
       "path": "internal/releases/io.js",
@@ -150,13 +150,13 @@
     },
     {
       "path": "internal/releases/registry.js",
-      "bytes": 9099,
-      "sha256": "38d4355798d5d6dffa7f83279933218fefdce501f128cdc4839ab8e29c5ab362"
+      "bytes": 8717,
+      "sha256": "25fe7c9a509814973d6e1f4d13a583d4c67efa7d5499be63207c4a870cefc1f3"
     },
     {
       "path": "internal/releases/service.js",
-      "bytes": 42997,
-      "sha256": "a07cbcbf337ce5ae1e07789267397e9c64905936db39d84d28b45da72999f0ac"
+      "bytes": 43502,
+      "sha256": "442d06c72a1c976b61637fe9f5206b02f2b3a806ca798a04b34397a5fefcfc18"
     },
     {
       "path": "internal/releases/settings-write.ps1",
@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 205797,
-      "sha256": "25aeac7d91550f0cf67d8e9f8346d73b8d16d2ef4f3d669a6dea0c5f754a5ae9"
+      "bytes": 205907,
+      "sha256": "091a9e94fedad71a3fe449b002c7223c8c878c8bc0d5bc497c2d431c5cca6acc"
     },
     {
       "path": "internal/runtime/actions.js",
@@ -200,8 +200,8 @@
     },
     {
       "path": "internal/runtime/artifact-hydration.js",
-      "bytes": 7712,
-      "sha256": "d7229153a34037c61fe249e350fbd36dda7dd399b844d5245b203bbd05cacbd9"
+      "bytes": 8171,
+      "sha256": "9e19d543692eebea5cd1e30dd04a1d26a0742a9ca13bcf21d344d4ee4a1a0a79"
     },
     {
       "path": "internal/runtime/artifacts.js",
@@ -255,8 +255,8 @@
     },
     {
       "path": "internal/runtime/delivery-acceptance.js",
-      "bytes": 1023,
-      "sha256": "492dc4addf923eaeae8dfc3328d226e2261753921aa2598c7a08551d4e088563"
+      "bytes": 1763,
+      "sha256": "3805946513ef276ec3a94cdc29b4da887800da601ffea8f2ddad6655188f6489"
     },
     {
       "path": "internal/runtime/delivery-outcome.js",
@@ -340,8 +340,8 @@
     },
     {
       "path": "internal/runtime/old-stores.js",
-      "bytes": 12562,
-      "sha256": "16bb10083cefc0e92160208d352805264cc2b58e5939e8f2000e28799d70f581"
+      "bytes": 12851,
+      "sha256": "bb5667dd405109d97566c8c8e330af3c9e30f32d786ebb9d49bda585968d41f0"
     },
     {
       "path": "internal/runtime/operations.js",
@@ -400,8 +400,8 @@
     },
     {
       "path": "internal/runtime/review-context.js",
-      "bytes": 2771,
-      "sha256": "f8bf1bf95dbeb3475f3b4f0d0af7e3b9d433cc9974b8f1ea13a9eb2d375f888e"
+      "bytes": 2944,
+      "sha256": "a9f83132c4db734819b8b79252d1495338d7ba6c0747b013ec72b13dfb154922"
     },
     {
       "path": "internal/runtime/review-inputs.js",
@@ -465,8 +465,8 @@
     },
     {
       "path": "internal/runtime/store.js",
-      "bytes": 26680,
-      "sha256": "55584f233d25040d9aff6581caf29bb5f9003154f4c15e447a1a4437032a7e1e"
+      "bytes": 26686,
+      "sha256": "f03df2a481e63a0c6ebb935f6017d778531ce12e83edd484d989eb73a365afcc"
     },
     {
       "path": "internal/runtime/targets.js",
