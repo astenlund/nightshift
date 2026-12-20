@@ -8,7 +8,6 @@ const { spawnSync } = require('node:child_process');
 const { resolveTrustedExecutable } = require('../filesystem-primitives');
 const { claudeSettings, withCodex } = require('./native-host');
 const { digest, parseJson, readBytes, requireValue, writeNew } = require('./io');
-const { optionalHookDiagnostic } = require('./hook-diagnostics');
 
 const EVENTS = Object.freeze({ SessionStart: 'sessionStart', PreCompact: 'preCompact', Stop: 'stop' });
 const EVENT_KEYS = Object.freeze({ SessionStart: 'session_start', PreCompact: 'pre_compact', Stop: 'stop' });
@@ -35,8 +34,20 @@ function flatten(hooks, event) {
   return groups(hooks, event).flatMap((group, groupIndex) => group.hooks.map((definition, index) => ({ definition, groupIndex, index })));
 }
 
+// A hook an earlier release registered for the same registration: it starts a bootstrap.js with the registration key and the hook flag,
+// as every release's definitions do, but names another bootstrap path. Setup replaces it (.nightshift/specs/store-v4-cut.md, commitment 17).
+function earlierOwned(definition, expected) {
+  if (definition?.type !== 'command' || expected?.type !== 'command') return false;
+  if (Array.isArray(expected.args)) return definition.command === 'node' && Array.isArray(definition.args) && definition.args.length === 3 && /bootstrap\.js$/i.test(String(definition.args[0])) && definition.args[1] === expected.args[1] && definition.args[2] === '--hook' && definition.args[0] !== expected.args[0];
+  const key = expected.command.split(' ').at(-2);
+  const pattern = /^node "[^"]+bootstrap\.js" ([a-f0-9]{64}) --hook$/i;
+  const match = pattern.exec(definition.command ?? '');
+
+  return Boolean(match) && match[1] === key && definition.command !== expected.command;
+}
+
 function owned(definition, expected, previous) {
-  return isDeepStrictEqual(definition, expected) || (Array.isArray(previous) ? previous.some(item => isDeepStrictEqual(definition, item)) : previous && isDeepStrictEqual(definition, previous));
+  return isDeepStrictEqual(definition, expected) || earlierOwned(definition, expected) || (Array.isArray(previous) ? previous.some(item => isDeepStrictEqual(definition, item)) : previous && isDeepStrictEqual(definition, previous));
 }
 
 function planHooks(currentHooks, desired, previous, remove, sourcePath, nativeHooks = []) {
@@ -48,7 +59,7 @@ function planHooks(currentHooks, desired, previous, remove, sourcePath, nativeHo
     const expected = desired[event];
     const oldExpected = Array.isArray(previous) ? previous.map(value => value?.[event]).filter(Boolean) : previous?.[event];
     const matches = before.filter(item => owned(item.definition, expected, oldExpected));
-    requireValue(matches.length <= 1, 'hook-configuration-conflict', `Multiple owned ${event} hook entries require reconciliation`);
+    requireValue(matches.filter(item => isDeepStrictEqual(item.definition, expected)).length <= 1, 'hook-configuration-conflict', `Multiple owned ${event} hook entries require reconciliation`);
     const marker = expected.args?.[1] ?? expected.command.split(' ').at(-2);
     requireValue(!before.some(item => JSON.stringify(item.definition).includes(marker) && !owned(item.definition, expected, oldExpected)), 'hook-configuration-conflict', `An owned ${event} hook was edited`);
     if (remove && matches.length === 0) continue;
@@ -151,13 +162,8 @@ async function claudeHooksDisabled(profile, context, options = {}) {
 }
 
 // Hook classification is shared; recovery guidance reflects the caller's admission contract.
-function classifyHooks(nativeState, { continuationOptional = false } = {}) {
-  const failure = (state, code, cause, message, guidance) => ({
-    state,
-    code,
-    message: continuationOptional ? optionalHookDiagnostic(cause) : message,
-    guidance: continuationOptional ? 'Continue authorized work in the active turn under valid ownership and operation permissions; leave hooks unchanged unless the user directs restoration. If the session stops, resumption may be needed.' : guidance,
-  });
+function classifyHooks(nativeState) {
+  const failure = (state, code, cause, message, guidance) => ({ state, code, message, guidance });
   if (nativeState.disabled === true) {
     return failure('disabled', 'nightshift-disabled', 'Nightshift hooks are disabled', DISABLED_MESSAGE, 'Nightshift hooks are disabled for this profile or project; enable them explicitly, then open or reopen a native session.');
   }
@@ -167,7 +173,7 @@ function classifyHooks(nativeState, { continuationOptional = false } = {}) {
   if (!nativeState.usable) {
     return failure('untrusted', 'hook-activation-required', 'Nightshift hooks are not trusted on this host', 'Nightshift hooks are not trusted on this host; restore native trust and reopen the session', 'Review and trust the installed hook definitions, then open or reopen a native session.');
   }
-  return { state: 'usable', code: null, message: null, guidance: 'Use a native session that has observed this generation; open or reopen if yours has not.' };
+  return { state: 'usable', code: null, message: null, guidance: 'The hooks are registered; a session opened before they were registered sees them after it restarts.' };
 }
 
 async function inspectHooks(registration, cwd, options = {}) {

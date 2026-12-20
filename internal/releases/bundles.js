@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { MANIFEST_PATH, loadManifest, payloadFiles, verifyBundle, walk } = require('./manifest');
+const { MANIFEST_PATH, loadManifest, payloadFiles, verifyBundle } = require('./manifest');
 const { digest, directory, parseJson, processAlive, readBytes, requireValue, writeNew } = require('./io');
 
 function bundleRecord(registry, key) {
@@ -33,8 +33,7 @@ function reconcileOrphans(registry) {
   }
 }
 
-// Callers hold the registry transaction through verification and publication, so
-// collection cannot remove a reusable bundle between lookup and binding creation.
+// Callers hold the registry transaction through verification and publication.
 function capture(registry, source, options = {}) {
   const root = fs.realpathSync.native(source);
   const loaded = loadManifest(root);
@@ -79,53 +78,6 @@ function availableIdentity(registry, identity) {
   return null;
 }
 
-function removeBundle(registry, key) {
-  const record = registry.get('bundle', key);
-  requireValue(record && path.relative(registry.root, record.root) === path.join('bundles', key), 'unsafe-release-path', 'Bundle cleanup escaped the retained store');
-  const journal = deletionFile(registry, key);
-  if (fs.existsSync(journal)) {
-    const intent = deletionIntent(registry, key);
-    requireValue(intent.identity === record.identity, 'release-deletion-conflict', 'Deletion intent names another retained identity');
-  } else {
-    verifiedRecord(registry, key);
-    directory(registry.root, 'deletions', true);
-    writeNew(journal, JSON.stringify({ schema: 1, key, identity: record.identity }) + '\n');
-  }
-  // The durable intent outlives a SQLite rollback and authorizes resuming our
-  // own partial deletion. An arbitrary damaged bundle has no such intent.
-  if (fs.existsSync(record.root)) {
-    directory(registry.root, `bundles/${key}`);
-    walk(record.root);
-    fs.rmSync(record.root, { recursive: true });
-  }
-  registry.remove('bundle', key);
-}
-
-function deletionFile(registry, key) {
-  requireValue(/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(key), 'unsafe-release-path', 'Invalid deletion identity');
-  return path.join(registry.root, 'deletions', key + '.json');
-}
-
-function deletionIntent(registry, key) {
-  const intent = parseJson(readBytes(registry.root, `deletions/${key}.json`, 4096), 'retained deletion intent');
-  requireValue(intent?.schema === 1 && intent.key === key && /^\d+\.\d+\.\d+-[a-f0-9]{64}$/.test(intent.identity), 'release-deletion-conflict', 'Unrecognized retained deletion intent');
-  return intent;
-}
-
-function finishDeletions(registry) {
-  const root = path.join(registry.root, 'deletions');
-  if (!fs.existsSync(root)) return;
-  directory(registry.root, 'deletions');
-  for (const name of fs.readdirSync(root)) {
-    const key = name.endsWith('.json') ? name.slice(0, -5) : '';
-    const file = deletionFile(registry, key);
-    deletionIntent(registry, key);
-    if (registry.get('bundle', key)) continue;
-    requireValue(!fs.existsSync(path.join(registry.root, 'bundles', key)), 'release-deletion-conflict', 'Completed deletion still has an unregistered directory');
-    fs.unlinkSync(file);
-  }
-}
-
 function collectStaging(registry) {
   const base = path.join(registry.root, 'staging');
   if (!fs.existsSync(base)) return [];
@@ -147,4 +99,4 @@ function collectStaging(registry) {
   return removed;
 }
 
-module.exports = { availableIdentity, bundleRecord, capture, collectStaging, finishDeletions, reconcileOrphans, removeBundle, verifiedRecord };
+module.exports = { availableIdentity, bundleRecord, capture, collectStaging, reconcileOrphans, verifiedRecord };

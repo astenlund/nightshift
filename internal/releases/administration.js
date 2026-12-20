@@ -2,21 +2,25 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
-const { digest, directory, processAlive, readBytes, requireValue, writeNew } = require('./io');
+const { directory, processAlive, readBytes, replaceFile, requireValue, writeNew } = require('./io');
 
 const PLUGIN_IDENTITY = /^nightshift@[A-Za-z0-9_.-]+$/;
 const CHANGED_CONCURRENTLY = 'Nightshift preparation changed concurrently; retry the request';
 const REMOVED_MESSAGE = 'Nightshift was removed from this profile or its removal is in progress; restore it explicitly before using it';
 
+// Copies the release's bootstrap to the one path the registered hooks name, replacing an earlier v4 release's copy, so the hook text
+// stays the same across v4 releases while the code it reaches comes from the installed release.
 function publishBootstrap(registry, bundle) {
   const bytes = readBytes(bundle.root, 'internal/releases/bootstrap.js');
-  const bootstrapHash = digest(bytes);
-  let folder = directory(registry.root, `launchers/${bootstrapHash}`, true);
-  if (fs.existsSync(path.join(folder, 'bootstrap.js')) && !readBytes(folder, 'bootstrap.js').equals(bytes)) folder = directory(registry.root, `launchers/${bootstrapHash}-${randomUUID()}`, true);
-  const bootstrap = path.join(folder, 'bootstrap.js');
+  const folder = directory(registry.root, path.dirname(require('./registry').BOOTSTRAP), true);
+  const bootstrap = path.join(folder, path.basename(require('./registry').BOOTSTRAP));
   if (!fs.existsSync(bootstrap)) writeNew(bootstrap, bytes);
-  return { bootstrap, bootstrapHash };
+  else {
+    const current = readBytes(folder, path.basename(bootstrap));
+    if (!current.equals(bytes)) replaceFile(bootstrap, bytes, current);
+  }
+
+  return { bootstrap };
 }
 
 function pluginIdentity(request) {
@@ -36,9 +40,4 @@ function ownerFree(record) {
   return !record?.pending?.ownerPid || processAlive(record.pending.ownerPid) === false;
 }
 
-function retainedRoutes(previous) {
-  const routes = [...(previous?.routes ?? []), ...(previous?.bootstrap ? [{ bootstrap: previous.bootstrap, bootstrapHash: previous.bootstrapHash }] : [])];
-  return routes.filter((route, index) => routes.findIndex(other => other.bootstrap === route.bootstrap) === index);
-}
-
-module.exports = { CHANGED_CONCURRENTLY, REMOVED_MESSAGE, ownerFree, pluginIdentity, publishBootstrap, retainedRoutes, supportsPreparation };
+module.exports = { CHANGED_CONCURRENTLY, REMOVED_MESSAGE, ownerFree, pluginIdentity, publishBootstrap, supportsPreparation };

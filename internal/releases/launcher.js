@@ -31,9 +31,6 @@ async function route(request, context = {}) {
     return;
   } else if (request.action === 'hook') result = await service.hook(key, request.hookInput);
   else if (request.action === 'remove') result = await service.remove(key);
-  else if (request.action === 'retire') result = service.retire(key, request);
-  else if (request.action === 'recover') result = await service.recover(key, request);
-  else if (request.action === 'collect') result = service.collect();
   else requireValue(false, 'unknown-release-action', 'Unknown retained-resource action');
   process.stdout.write(JSON.stringify(result, null, request.action === 'hook' ? undefined : 2) + '\n');
 }

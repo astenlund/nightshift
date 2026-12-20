@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 'use strict';
 
-// This small protocol-1 router is copied beside the registry. It has no package
-// imports, so plugin-cache removal cannot remove its ability to find a bundle.
+// This small router is copied to one fixed path beside the registry (.nightshift/specs/store-v4-cut.md, commitment 15), which the
+// registered hooks name. It has no package imports, so plugin-cache removal cannot remove its ability to find a bundle. It verifies the
+// installed release's copy against its manifest and starts that release's launcher, whose service then chooses the release that serves
+// the operation: a run's own release for work on an unfinished run, the installed release otherwise.
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
@@ -12,16 +14,20 @@ const { DatabaseSync } = require('node:sqlite');
 // waits LOCK_WAIT_MS for another process's write transaction, while a hook's blocking connection keeps HOOK_LOCK_WAIT_MS.
 const LOCK_WAIT_MS = 30000;
 const HOOK_LOCK_WAIT_MS = 5000;
-
-// Hooks fire in every session of every project, so a hook waits for the registry only where its session depends on it:
-// SessionStart, whose activation later work requires, and a session that owns a running run. Other hooks do not wait.
-function registryWait(hook, input, owned) {
-  if (!hook) return LOCK_WAIT_MS;
-  return input?.hook_event_name === 'SessionStart' || owned ? HOOK_LOCK_WAIT_MS : 0;
-}
+const USAGE = `Call ${path.basename(__filename)} with the registration key and then the request file, or with the registration key and --hook for hook input on standard input`;
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const requireValue = (condition, message) => { if (!condition) throw new Error(message); };
+
+// A refusal of the router itself, with the structured fields that name what was wrong (commitment 18).
+class RouterError extends Error {
+  constructor(code, message, fields = {}) {
+    super(message);
+    this.code = code;
+    this.fields = fields;
+  }
+}
+
+const requireValue = (condition, message, code = 'retained-bootstrap-unavailable', fields = {}) => { if (!condition) throw new RouterError(code, message, fields); };
 
 function readRecord(database, kind, key) {
   const row = database.prepare('SELECT value FROM records WHERE kind=? AND key=?').get(kind, key);
@@ -44,8 +50,7 @@ function verify(root, record) {
     requireValue(fs.realpathSync.native(target) === target, 'Retained resource is linked');
     const stat = fs.lstatSync(target);
     requireValue(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && stat.size === file.bytes && stat.size <= 16 * 1024 * 1024, 'Retained resource shape changed');
-    const bytes = fs.readFileSync(target);
-    requireValue(hash(bytes) === file.sha256, 'Retained resource content changed');
+    requireValue(hash(fs.readFileSync(target)) === file.sha256, 'Retained resource content changed');
     expected.add(file.path);
   }
   const walk = relative => fs.readdirSync(path.join(actualRoot, relative), { withFileTypes: true }).flatMap(entry => {
@@ -58,11 +63,12 @@ function verify(root, record) {
   return actualRoot;
 }
 
+// Whether the hook's session owns a running run of this registration in its project's v4 store.
 function ownsRun(input, registration, store) {
   if (!input?.cwd || !input.session_id) return false;
   let current = path.resolve(input.cwd);
   while (true) {
-    const file = path.join(current, '.nightshift/runs/state.sqlite');
+    const file = path.join(current, '.nightshift/runs/store-v4.sqlite');
     if (fs.existsSync(file)) {
       let database;
       try {
@@ -81,54 +87,54 @@ function ownsRun(input, registration, store) {
   }
 }
 
+// Reads the call's arguments and its request: the registration key, then the request file or --hook with hook input on standard input.
+// Each refusal names the argument that is missing or malformed, and a request on standard input outside hook mode, apart from the
+// message that states the expected call.
+function readCall(argv) {
+  const registrationKey = argv[2];
+  const hook = argv[3] === '--hook';
+  // Standard input is read only when the request file is missing, to say whether a request arrived there; a console has none.
+  const stdinPiped = () => {
+    try { return !fs.fstatSync(0).isCharacterDevice() && fs.readFileSync(0).length > 0; } catch { return false; }
+  };
+  requireValue(typeof registrationKey === 'string' && registrationKey.length > 0, `The registration key is missing. ${USAGE}`, 'launcher-arguments-invalid', { argument: 'registration-key', problem: 'missing' });
+  requireValue(/^[a-f0-9]{64}$/.test(registrationKey), `The registration key is malformed: expected 64 lowercase hexadecimal digits. ${USAGE}`, 'launcher-arguments-invalid', { argument: 'registration-key', problem: 'malformed' });
+  if (!hook && !(typeof argv[3] === 'string' && argv[3].length > 0)) {
+    const piped = stdinPiped();
+    requireValue(false, piped ? `The request file is missing; a request arrived on standard input, which only hook mode reads. ${USAGE}` : `The request file is missing. ${USAGE}`, 'launcher-arguments-invalid', { argument: 'request-file', problem: 'missing', ...(piped ? { input: 'standard-input' } : {}) });
+  }
+  const bytes = fs.readFileSync(hook ? 0 : argv[3]);
+  requireValue(bytes.length <= 4 * 1024 * 1024, 'Nightshift request exceeds its bound');
+
+  return { registrationKey, hook, input: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) };
+}
+
 async function main() {
   const root = fs.realpathSync.native(path.resolve(__dirname, '../..'));
-  const registrationKey = process.argv[2];
-  const hook = process.argv[3] === '--hook';
-  let input;
+  let call = null;
   let owned;
   let database;
   let lease;
   try {
-    requireValue(/^[a-f0-9]{64}$/.test(registrationKey), 'Invalid Nightshift registration identity');
-    const bytes = fs.readFileSync(hook ? 0 : process.argv[3]);
-    requireValue(bytes.length <= 4 * 1024 * 1024, 'Nightshift request exceeds its bound');
-    input = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    call = readCall(process.argv);
+    const { registrationKey, hook, input } = call;
     if (hook) owned = ownsRun(input, registrationKey, root);
     const registryFile = path.join(root, 'registry.sqlite');
     const registryStat = fs.lstatSync(registryFile);
     requireValue(registryStat.isFile() && !registryStat.isSymbolicLink() && registryStat.nlink === 1, 'Retained registry is not an ordinary file');
     database = new DatabaseSync(registryFile);
-    // The wait applies before the first read, since a commit in progress elsewhere keeps readers out too.
-    database.exec(`PRAGMA busy_timeout=${registryWait(hook, input, owned)};`);
+    // The wait applies before the first read, since a commit in progress elsewhere keeps readers out too. A hook waits only where its
+    // session owns a running run.
+    database.exec(`PRAGMA busy_timeout=${hook ? (owned ? HOOK_LOCK_WAIT_MS : 0) : LOCK_WAIT_MS};`);
     requireValue(database.prepare('PRAGMA user_version').get().user_version === 1, 'Unsupported Nightshift store protocol');
     database.exec('BEGIN IMMEDIATE;');
     const registration = readRecord(database, 'registration', registrationKey);
-    const routes = registration ? [registration, ...(registration.routes ?? []), registration.pending].filter(Boolean) : [];
-    requireValue(routes.some(route => route.bootstrap === fs.realpathSync.native(__filename) && route.bootstrapHash === hash(fs.readFileSync(__filename))), 'Nightshift bootstrap registration changed');
-    const session = hook ? input.session_id : input.session;
-    const binding = typeof session === 'string' ? readRecord(database, 'session', hash(JSON.stringify([registrationKey, session]))) : null;
-    // Current admission chooses resources for Ready, migration and delivery creation without changing an older binding.
-    // Runtime execution and hooks still use the exact bundle selected for their operation.
-    const currentAdmission = !hook && (input.action === 'prepare' || ['ready', 'migration'].includes(input.entry) && ['resolve', 'run'].includes(input.action) || ['resolve', 'run'].includes(input.action) && input.entry === 'runtime' && ['handover', 'create'].includes(input.request?.action));
-    let record = !currentAdmission && binding?.state === 'bound' ? readRecord(database, 'bundle', binding.bundle) : null;
-    let selected;
-    let selectedRecord;
-    if (record) {
-      try { selected = verify(root, record); selectedRecord = record; }
-      catch {
-        const alternatives = database.prepare("SELECT value FROM records WHERE kind='bundle'").all().map(row => JSON.parse(row.value)).filter(candidate => candidate.identity === binding.identity);
-        for (const candidate of alternatives) {
-          try { selected = verify(root, candidate); selectedRecord = candidate; break; }
-          catch { /* Exact-identity recovery may use another complete copy. */ }
-        }
-      }
-    }
-    if (!selected) {
-      selectedRecord = readRecord(database, 'bundle', registration.baseBundle ?? registration.pending?.baseBundle);
-      selected = verify(root, selectedRecord);
-    }
+    const plan = registration?.bootstrap ? registration : registration?.pending;
+    requireValue(plan && path.resolve(plan.bootstrap) === fs.realpathSync.native(__filename), 'Nightshift bootstrap registration changed');
+    const selectedRecord = readRecord(database, 'bundle', plan.baseBundle);
+    const selected = verify(root, selectedRecord);
     lease = randomUUID();
+    const session = hook ? input.session_id : input.session;
     database.prepare('INSERT INTO records(kind,key,value) VALUES(?,?,?)').run('operation', lease, JSON.stringify({ schema: 1, kind: 'bootstrap', state: 'running', pid: process.pid, registration: registrationKey, session: session ?? null, bundle: selectedRecord.key }));
     database.exec('COMMIT');
     database.close();
@@ -136,15 +142,19 @@ async function main() {
     const handler = require(path.join(selected, 'internal/releases/launcher.js'));
     await handler.route({ ...input, action: hook ? 'hook' : input.action, hookInput: hook ? input : undefined }, { store: root, registration: registrationKey, implementationBundle: selectedRecord.key, bootstrapOperation: lease, nativeHook: hook });
   } catch (error) {
-    if (hook) process.stdout.write(JSON.stringify((owned ?? ownsRun(input, registrationKey, root)) ? { systemMessage: `Nightshift retained resources are unavailable: ${error.message}. Saved work remains incomplete; recover its bound resources before dependent operations.` } : {}) + '\n');
-    else { process.stderr.write(JSON.stringify({ error: error.code === 'migration-new-session-required' ? error.code : 'retained-bootstrap-unavailable', message: error.message }) + '\n'); process.exitCode = 1; }
+    if (call?.hook) process.stdout.write(JSON.stringify((owned ?? ownsRun(call.input, call.registrationKey, root)) ? { systemMessage: `Nightshift retained resources are unavailable: ${error.message}. Saved work remains incomplete; recover its bound resources before dependent operations.` } : {}) + '\n');
+    else {
+      // A refusal from the started release keeps its code and message; only the router's own failures use its own code.
+      process.stderr.write(JSON.stringify({ error: error.code ?? 'retained-bootstrap-unavailable', message: error.message, ...(error.fields ?? {}), ...(error.conditions ? { conditions: error.conditions } : {}) }) + '\n');
+      process.exitCode = 1;
+    }
   } finally {
     database?.close();
     if (lease) {
       let cleanup;
       try {
         cleanup = new DatabaseSync(path.join(root, 'registry.sqlite'));
-        cleanup.exec(`PRAGMA busy_timeout=${hook ? HOOK_LOCK_WAIT_MS : LOCK_WAIT_MS};`);
+        cleanup.exec(`PRAGMA busy_timeout=${call?.hook ? HOOK_LOCK_WAIT_MS : LOCK_WAIT_MS};`);
         cleanup.prepare('DELETE FROM records WHERE kind=? AND key=?').run('operation', lease);
       } catch { /* A dead bootstrap lease can be reconciled without discarding work. */ }
       finally { cleanup?.close(); }

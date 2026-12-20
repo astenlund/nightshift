@@ -1,37 +1,27 @@
 'use strict';
 
-const { ReleaseService, locatorState, readRun } = require('./service');
+const { locatorState, readRun } = require('./service');
 const { registrationKey } = require('./registry');
-const { hostProfile, requireValue } = require('./io');
+const { hostProfile } = require('./io');
 
-// The service a bundled notice hook uses: a hook's registry connections keep the hook wait bound.
-function noticeService(store) {
-  return new ReleaseService(store, {}, { nativeHook: true });
-}
-
+// The bundled setup notice: it warns a session that owns a running run only when the host setup is missing, since the registered hooks
+// record their own events and status says whether the Stop hook protects the run (.nightshift/specs/store-v4-cut.md, commitment 11).
 async function handleNotice(input, host, dependencies = {}) {
   if (!input?.cwd || !input.session_id || !['codex', 'claude'].includes(host)) return {};
-  let run;
-  let registration;
   try {
     const root = require('../runtime/hook').projectRoot(input.cwd);
     // A hook's preliminary run read keeps its earlier bound and does not wait for a commit in progress.
-    run = root && readRun(root, undefined, 0);
-    // A setup notice must not turn an unrelated session's activation failure into
-    // a warning through the sibling hook path.
+    const run = root && readRun(root, undefined, 0);
     if (run?.controller?.session !== input.session_id || run.status !== 'running') return {};
     const profile = hostProfile(host, dependencies.profile);
-    const key = registrationKey(host, profile);
     const locator = locatorState(profile).value;
-    requireValue(locator?.state === 'registered' && locator.registration === key, 'release-setup-required', 'The host resource locator is missing or does not match this profile');
-    const service = (dependencies.createService ?? noticeService)(locator.store);
-    registration = service.registration(key);
-    const status = await service.status(key, input.session_id, root);
-    if (status.activationUsable) return {};
-  } catch { /* The owned run receives a prerequisite diagnosis, never mutation. */ }
-  return run?.controller?.session === input.session_id && run.status === 'running'
-    ? { systemMessage: `Nightshift host setup or native activation is unavailable. Saved work remains incomplete; use the retained launcher${registration ? ` ${registration.bootstrap}` : ' after host setup'} to reconcile its resources. Bundled notices do not provide continuation.` }
-    : {};
+    if (locator?.state === 'registered' && locator.registration === registrationKey(host, profile)) return {};
+
+    return { systemMessage: 'Nightshift host setup is missing for this profile, so its registered hooks do not run. Saved work remains incomplete; prepare Nightshift through any of its skills to register them. Bundled notices do not provide continuation.' };
+  } catch {
+    // The notice is advisory; a failed check stays silent rather than announcing anything.
+    return {};
+  }
 }
 
-module.exports = { handleNotice, noticeService };
+module.exports = { handleNotice };
