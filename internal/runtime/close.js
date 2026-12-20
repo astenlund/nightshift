@@ -407,6 +407,8 @@ function close(root, request, context, dependencies = {}) {
 // The requesting session with its own process, which the takeover rule after /clear compares with a former controller's claim.
 function requesterOf(root, context, dependencies) {
   if (!context?.host || !context.session) return null;
+  // The release service observed the requester's process when it admitted the operation.
+  if (context.requesterProcess) return { host: context.host, session: context.session, process: context.requesterProcess };
   const observed = require('./ownership').observeController(root, { host: context.host, session: context.session }, dependencies);
 
   return observed.process ? { host: context.host, session: context.session, process: observed.process } : null;

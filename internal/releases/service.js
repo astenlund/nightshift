@@ -363,6 +363,17 @@ class ReleaseService {
     const canonical = request.entry === 'runtime' ? requiresOwnershipInventory(request.request) : request.entry === 'migration' ? !readOnly : request.entry === 'unwrap' && request.write === true || request.entry === 'setup';
     const resolved = await this.resolve(key, request, maintenance);
     if (request.entry === 'runtime') requireValue(acceptsRuntimeAction(resolved.bundle, request.request.action), 'invalid-runtime-request', unknownActionMessage(request.request.action));
+    // The requesting session's native process, which the administrative close compares with a former controller's claim for the takeover
+    // rule after /clear (commitment 12). An observation that fails leaves the rule unmet, which keeps the ordinary liveness check.
+    let requesterProcess = null;
+    if (request.entry === 'migration') {
+      try {
+        const owner = this.dependencies.nativeOwner(resolved.registration.host, resolved.registration.profile, this.inspection(() => {}));
+        if (owner && Number.isSafeInteger(owner.pid) && typeof owner.created === 'string') requesterProcess = { pid: owner.pid, created: owner.created, name: owner.name ?? null };
+      } catch {
+        // No observation, no takeover: the close keeps its ordinary liveness check.
+      }
+    }
     const operation = randomUUID();
     const context = this.registry(registry => {
       const run = request.entry === 'runtime' ? this.dependencies.readRun(resolved.project, requestedReferenceId(request.request)) : null;
@@ -377,7 +388,7 @@ class ReleaseService {
       }
       // Taken before the contained launch starts its timer, so the runtime sees a deadline no later than the actual one.
       const operationDeadlineUtc = new Date(Date.now() + (request.timeoutMs ?? processes.MAX_OPERATION_TIMEOUT_MS)).toISOString();
-      const value = { schema: 1, mode: 'bound', store: registry.root, registration: key, host: resolved.registration.host, session: request.session, identity: resolved.bundle.identity, bundle: resolved.bundle.key, project: resolved.project, operation, operationDeadlineUtc, release: { version: resolved.bundle.version, identity: resolved.bundle.identity }, ...(resolved.administrative ? { administrative: true } : {}) };
+      const value = { schema: 1, mode: 'bound', store: registry.root, registration: key, host: resolved.registration.host, session: request.session, identity: resolved.bundle.identity, bundle: resolved.bundle.key, project: resolved.project, operation, operationDeadlineUtc, release: { version: resolved.bundle.version, identity: resolved.bundle.identity }, ...(resolved.administrative ? { administrative: true } : {}), ...(requesterProcess ? { requesterProcess } : {}) };
       registry.put('operation', operation, { ...value, kind: 'entry', entry: request.entry, state: 'running', phase: 'prepared', pid: process.pid, implementationBundle: this.context.implementationBundle ?? resolved.bundle.key, maintenance, runtimeAction: request.entry === 'runtime' ? request.request.action : null, migrationAction: request.entry === 'migration' ? request.request.action : null, runId: request.entry === 'runtime' ? requestedReferenceId(request.request) ?? null : null });
       return value;
     });

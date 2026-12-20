@@ -155,8 +155,8 @@
     },
     {
       "path": "internal/releases/service.js",
-      "bytes": 39989,
-      "sha256": "efec3371dd09e7eb1fb3b820574e57f7a154fd16f4dd613b5289856e49c329e1"
+      "bytes": 40830,
+      "sha256": "3af6ac82d4093dc3275dfabcc560b005673c380f6b591fb79c1a92f9c615ed58"
     },
     {
       "path": "internal/releases/settings-write.ps1",
@@ -220,8 +220,8 @@
     },
     {
       "path": "internal/runtime/close.js",
-      "bytes": 27025,
-      "sha256": "83bcf27bfa000f6ab74b5a8d44288ed0ac692432cf389eeb4765fd131cf14b86"
+      "bytes": 27239,
+      "sha256": "6bea980b9c583efc309aae875c48b8d0373ce68db6780200eedeaedde95f9828"
     },
     {
       "path": "internal/runtime/closing-hold.js",
