@@ -23,7 +23,7 @@ const WAIT_CODE = 'old-store-unfinished';
 const UNREADABLE_CODE = 'old-store-unreadable';
 const BUSY_CODE = 'old-store-busy';
 const LEAVE_ACTION = 'leave-old-work';
-const CONTINUE_ON_3X = 'The work in an old store can be continued only on a 3.3.x release';
+const CONTINUE_ON_3X = 'The work in an old store can be continued only on 3.3.x';
 
 function relative(root, file) {
   return path.relative(root, file).split(path.sep).join('/');
