@@ -91,4 +91,31 @@ async function clearClose(context) {
   fact('handover', outcome(await step('handover after close', () => api.runtime('second', handoverRequest(api)))));
 }
 
-module.exports = { clearAfterComplete, clearClose, clearTakeover, noSessionStart, openedBeforeRegistration, stopHook, workWithoutContinuation };
+// With an unfinished previous run that recorded a worker, whose end nothing established, the session after /clear can neither take
+// the run over nor close it: the exception after /clear changes only the test of the former controller (commitment 12).
+async function clearWithWorker(context) {
+  const { api, step, must, fact } = context;
+  await api.setup();
+  await api.hook('first', 'SessionStart');
+  const created = await must('handover', () => api.runtime('first', handoverRequest(api)));
+  await must('register a worker', async () => api.runtime('first', { action: 'worker', revision: await revision(context, 'first'), worker: { id: 'helper', session: 'helper-session', assignment: 'Edit the sources', role: 'implementer', writes: ['src'] } }));
+  await clear(context, 'second');
+  const current = await must('read for takeover', () => api.runtime('second', { action: 'status' }), undefined, { quiet: true });
+  fact('takeover', outcome(await step('take over', () => api.runtime('second', { action: 'adopt', runId: created.id, revision: current.revision, previousController: { host: api.host, session: 'first' }, authority: 'User: "carry on after /clear"' }))));
+  fact('close', await closeRecord(context, 'second', created.id));
+}
+
+// A session whose earlier run saw a Stop event starts a new run: the hook evidence counts only Stop events since the session took
+// this run (commitment 11).
+async function stopBeforeNextRun(context) {
+  const { api, step, fact } = context;
+  await api.setup();
+  await api.hook('owner', 'SessionStart');
+  await settledDelivery(context, 'owner', 'first run', { beforeComplete: () => api.hook('owner', 'Stop') });
+  fact('handover', outcome(await step('next handover', () => api.runtime('owner', handoverRequest(api, { mechanism: api.host !== 'claude' })))));
+  fact('beforeStop', await status(context, 'owner'));
+  await api.hook('owner', 'Stop');
+  fact('afterStop', await status(context, 'owner'));
+}
+
+module.exports = { clearAfterComplete, clearClose, clearTakeover, clearWithWorker, stopBeforeNextRun, noSessionStart, openedBeforeRegistration, stopHook, workWithoutContinuation };

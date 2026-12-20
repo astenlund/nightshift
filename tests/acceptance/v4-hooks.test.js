@@ -59,6 +59,21 @@ test('after /clear with an unfinished previous run, the notice names it and warn
   assert.equal(facts.takeover.ok, true, expected('the new session in the same process takes the run over', facts.takeover));
 });
 
+test('after /clear, a run with a recorded worker whose end is unknown is neither taken over nor closed', async t => {
+  const facts = await candidateFacts(t, MODULE, 'clearWithWorker', CLAUDE);
+  assert.equal(facts.takeover.code, 'worker-activity-unknown', expected('the takeover is refused while the recorded worker may still write', facts.takeover));
+  assert.equal(facts.close.manifest?.ineligible?.[0]?.code, 'worker-activity-unknown', expected('the close is refused while the recorded worker may still write', facts.close));
+});
+
+for (const host of ['claude', 'codex']) {
+  test(`a Stop event of a session's earlier run does not confirm its next run, and a new Stop does, on ${host}`, async t => {
+    const facts = await candidateFacts(t, MODULE, 'stopBeforeNextRun', { host });
+    assert.equal(facts.handover.ok, true, `SETUP: the next handover did not proceed: ${JSON.stringify(facts.handover)}`);
+    assert.equal(facts.beforeStop?.state, contract.HOOK_UNCONFIRMED, expected('the next run is unconfirmed until a Stop event since the session took it', facts.beforeStop));
+    assert.equal(facts.afterStop?.state, contract.HOOK_CONFIRMED, expected('a Stop event after the session took the run confirms it', facts.afterStop));
+  });
+}
+
 test('after /clear with an unfinished previous run, the new session closes it and starts a new run', async t => {
   // The close checks that the former controller's process has ended, which a /clear in the same process never shows today.
   const facts = await candidateFacts(t, MODULE, 'clearClose', CLAUDE);
