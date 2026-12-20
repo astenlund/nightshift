@@ -11,11 +11,14 @@ const { obligationBrief, transition } = require('../internal/runtime/lifecycle')
 const { handleHook } = require('../internal/runtime/hook');
 
 const actor = { host: 'claude', session: 'controller' };
+const codex = { host: 'codex', session: 'codex-controller' };
 const REPORT_PATH = '.nightshift/runs/reports/morning.md';
 const MECHANISM = { verified: true, kind: 'goal', evidence: 'Observed native goal and Stop hook in fixture' };
-const STOP_HOOK = { verified: true, kind: 'stop-hook', evidence: 'Observed registered, enabled and trusted Stop hook with session activation in fixture' };
+// A Stop hook was a continuation kind before v4; a Claude Code controller now records no continuation outcome at all.
+const STOP_HOOK = { verified: true, kind: 'stop-hook', evidence: 'Observed registered, enabled and trusted Stop hook in fixture' };
 
 function fixture(t, options = {}) {
+  const owner = options.controller ?? actor;
   const parent = path.resolve(__dirname, '../.tmp/runtime-handover');
   fs.mkdirSync(parent, { recursive: true });
   const root = fs.mkdtempSync(path.join(parent, 'case-'));
@@ -25,8 +28,8 @@ function fixture(t, options = {}) {
   fs.writeFileSync(path.join(root, 'notes.md'), '# Maintained notes\n');
   const store = new RunStore(root, { create: true });
   t.after(() => { store.close(); fs.rmSync(root, { recursive: true, force: true }); });
-  store.create({ mechanism: options.controller?.host === 'codex' ? MECHANISM : STOP_HOOK, objective: 'Deliver accepted maintenance', authority: 'User agreed the scope', controller: actor, limits: { maxDispatches: 7 }, publication: { authorized: false }, tasks: [{ id: 'docs', title: 'Maintenance', kind: 'docs', agreement: { source: 'User', outcome: 'Reconciled documentation' } }], ...options });
-  const act = (request, as = actor) => store.update(as, store.read().revision, request.action, state => transition(state, request));
+  store.create({ mechanism: owner.host === 'codex' ? MECHANISM : undefined, objective: 'Deliver accepted maintenance', authority: 'User agreed the scope', controller: actor, limits: { maxDispatches: 7 }, publication: { authorized: false }, tasks: [{ id: 'docs', title: 'Maintenance', kind: 'docs', agreement: { source: 'User', outcome: 'Reconciled documentation' } }], ...options });
+  const act = (request, as = owner) => store.update(as, store.read().revision, request.action, state => transition(state, request));
   const writeReport = (content = '# Morning report\n', relative = REPORT_PATH) => {
     fs.mkdirSync(path.join(root, path.dirname(relative)), { recursive: true });
     fs.writeFileSync(path.join(root, relative), content);
@@ -43,24 +46,58 @@ function noticeOf(result) {
   return lines.some(line => line.startsWith('Nightshift morning report.')) ? JSON.parse(lines.at(-1)) : null;
 }
 
-test('handover without a mechanism records the handover and leaves an attended run attended', t => {
+test('handover records the handover, leaves the run attended and shows that no SessionStart event confirms the hooks yet', t => {
+  // Arrange
   const f = fixture(t);
-  assert.ok(obligationBrief(f.store.read()).handover);
+  assert.ok(obligationBrief(f.store.read(), f.root).handover);
+
+  // Act
   const state = f.act({ action: 'handover', authority: 'User said: take it from here' });
+  const brief = obligationBrief(state, f.root);
+
+  // Assert
   assert.deepEqual(state.handover, { authority: 'User agreed the scope', revision: 0 });
   assert.equal(state.mode, undefined);
-  assert.equal(state.continuation.kind, 'stop-hook');
-  const brief = obligationBrief(state);
+  assert.equal(state.continuation ?? null, null);
   assert.equal(brief.mode, undefined);
+  assert.equal(brief.continuation, null);
+  assert.equal(brief.hookIntegration, undefined);
   assert.deepEqual(brief.report, { recorded: false, delivered: false, path: null, current: null });
+  assert.equal(brief.hookEvidence.state, 'unconfirmed');
+  assert.equal(brief.hookEvidence.reason, 'no-session-start');
+  assert.match(brief.hookEvidence.next, /No SessionStart event shows that the registered hooks run in this session/);
 });
 
-test('handover with a verified mechanism switches to unattended in the same write and preserves everything else', t => {
+test('hook evidence turns from no SessionStart to no Stop yet to confirmed as the owning session records its hook events', t => {
+  // Arrange
   const f = fixture(t);
+  f.act({ action: 'handover', authority: 'User handover' });
+
+  // Act
+  f.hook('SessionStart', 'another-session');
+  const otherSession = obligationBrief(f.store.read(), f.root).hookEvidence;
+  f.hook('SessionStart');
+  const started = obligationBrief(f.store.read(), f.root).hookEvidence;
+  f.hook('Stop');
+  const stopped = obligationBrief(f.store.read(), f.root).hookEvidence;
+
+  // Assert
+  assert.equal(otherSession.reason, 'no-session-start');
+  assert.deepEqual(started, { state: 'unconfirmed', reason: 'no-stop-yet' });
+  assert.deepEqual(stopped, { state: 'confirmed' });
+});
+
+test('a Codex handover with a verified goal records a fresh observation in the same write and preserves everything else', t => {
+  // Arrange
+  const f = fixture(t, { controller: codex });
   f.act({ action: 'worker', worker: { id: 'helper', session: 'helper-session', assignment: 'Bounded helper', role: 'implementer', writes: ['notes'] } });
   f.act({ action: 'followup', item: { id: 'idea', context: 'Mid-run idea', recommendation: 'Track' } });
   const before = f.store.read();
+
+  // Act
   const state = f.act({ action: 'handover', authority: 'User handover', mechanism: MECHANISM });
+
+  // Assert
   assert.equal(state.mode, undefined);
   assert.deepEqual(state.continuation, { ...MECHANISM, controller: state.controller, runId: state.id, observedAt: state.continuation.observedAt });
   assert.match(state.continuation.observedAt, /^\d{4}-\d{2}-\d{2}T.*Z$/);
@@ -68,9 +105,12 @@ test('handover with a verified mechanism switches to unattended in the same writ
   for (const key of ['id', 'tasks', 'workers', 'followups', 'limits', 'publication', 'controller', 'objective', 'authority', 'closing']) assert.deepEqual(state[key], before[key], key);
 });
 
-test('an unverified mechanism is rejected and writes nothing', t => {
-  const f = fixture(t);
+test('a Codex controller has an unverified mechanism rejected without a write', t => {
+  // Arrange
+  const f = fixture(t, { controller: codex });
   const before = f.store.read();
+
+  // Act and assert
   for (const mechanism of [{ verified: true }, { verified: true, evidence: '   ' }, null]) {
     assert.throws(() => f.act({ action: 'handover', authority: 'User handover', mechanism }), { code: 'unverified-continuation' });
     assert.throws(() => f.act({ action: 'continuation', mechanism }), { code: 'unverified-continuation' });
@@ -78,10 +118,13 @@ test('an unverified mechanism is rejected and writes nothing', t => {
   assert.deepEqual(f.store.read(), before);
 });
 
-test('a verified mechanism without a known kind is rejected and writes nothing', t => {
-  const f = fixture(t);
+test('a Codex controller has a verified mechanism without a known kind rejected without a write', t => {
+  // Arrange
+  const f = fixture(t, { controller: codex });
   const before = f.store.read();
-  for (const kind of [undefined, null, '', 'hook', 'Goal', 'toString', ['goal']]) {
+
+  // Act and assert
+  for (const kind of [undefined, null, '', 'hook', 'stop-hook', 'Goal', 'toString', ['goal']]) {
     const mechanism = { ...MECHANISM, kind };
     assert.throws(() => f.act({ action: 'handover', authority: 'User handover', mechanism }), { code: 'invalid-continuation-kind' });
     assert.throws(() => f.act({ action: 'continuation', mechanism }), { code: 'invalid-continuation-kind' });
@@ -89,44 +132,62 @@ test('a verified mechanism without a known kind is rejected and writes nothing',
   assert.deepEqual(f.store.read(), before);
 });
 
-test('a verified Stop hook carries unattended work for a Claude controller', t => {
+test('a Claude handover ignores a mechanism, and its work proceeds without a continuation record', t => {
+  // Arrange
   const f = fixture(t);
-  const state = f.act({ action: 'handover', authority: 'User handover', mechanism: STOP_HOOK });
-  assert.equal(state.mode, undefined);
-  assert.equal(state.continuation.kind, 'stop-hook');
+
+  // Act
+  const withStopHook = f.act({ action: 'handover', authority: 'User handover', mechanism: STOP_HOOK });
+  const withGoal = f.act({ action: 'handover', authority: 'Repeated handover', mechanism: MECHANISM });
+  f.finish();
+
+  // Assert
+  assert.equal(withStopHook.continuation ?? null, null);
+  assert.equal(withGoal.continuation ?? null, null);
+  assert.equal(f.store.read().tasks[0].status, 'complete');
+});
+
+test('a Claude controller records no continuation outcome, so the continuation action is refused without a write', t => {
+  // Arrange
+  const f = fixture(t, { authority: 'User handed the queue over' });
+  const before = f.store.read();
+
+  // Act and assert
+  for (const mechanism of [STOP_HOOK, MECHANISM, { verified: false, kind: 'goal', reason: 'Native goal unavailable' }]) {
+    assert.throws(() => f.act({ action: 'continuation', mechanism }), { code: 'invalid-request', message: /A Claude Code controller records no continuation outcome/ });
+  }
+  assert.deepEqual(f.store.read(), before);
   f.finish();
   assert.equal(f.store.read().tasks[0].status, 'complete');
 });
 
-test('a Claude run created unattended executes once continuation records a verified Stop hook', t => {
-  const f = fixture(t, { mechanism: undefined, authority: 'User handed the queue over' });
-  assert.throws(() => f.finish(), { code: 'continuation-observation-required' });
-  const state = f.act({ action: 'continuation', mechanism: STOP_HOOK });
-  assert.equal(state.mode, undefined);
-  assert.equal(state.continuation.kind, 'stop-hook');
-  f.finish();
-  assert.equal(f.store.read().tasks[0].status, 'complete');
-});
-
-test('a Codex controller needs a verified goal because a Stop hook alone is refused', t => {
-  const codex = { host: 'codex', session: 'codex-controller' };
+test('a Codex controller needs a verified goal because a Stop hook is no continuation kind', t => {
+  // Arrange
   const f = fixture(t, { controller: codex });
   const before = f.store.read();
-  assert.throws(() => f.act({ action: 'handover', authority: 'User handover', mechanism: STOP_HOOK }, codex), { code: 'unsupported-continuation' });
-  assert.throws(() => f.act({ action: 'continuation', mechanism: STOP_HOOK }, codex), { code: 'unsupported-continuation' });
+
+  // Act and assert
+  assert.throws(() => f.act({ action: 'handover', authority: 'User handover', mechanism: STOP_HOOK }), { code: 'invalid-continuation-kind' });
+  assert.throws(() => f.act({ action: 'continuation', mechanism: STOP_HOOK }), { code: 'invalid-continuation-kind' });
   assert.deepEqual(f.store.read(), before);
-  const state = f.act({ action: 'handover', authority: 'User handover', mechanism: MECHANISM }, codex);
+  const state = f.act({ action: 'handover', authority: 'User handover', mechanism: MECHANISM });
   assert.equal(state.mode, undefined);
   assert.equal(state.continuation.kind, 'goal');
 });
 
-test('repeated handover keeps the original record, can upgrade and never downgrades', t => {
-  const f = fixture(t);
+test('repeated Codex handover keeps the original record, can upgrade and never downgrades', t => {
+  // Arrange
+  const f = fixture(t, { controller: codex, mechanism: undefined });
+
+  // Act
   const first = f.act({ action: 'handover', authority: 'First handover' });
   const upgraded = f.act({ action: 'handover', authority: 'Second handover', mechanism: MECHANISM });
-  assert.deepEqual(upgraded.handover, first.handover);
-  assert.equal(upgraded.mode, undefined);
   const repeated = f.act({ action: 'handover', authority: 'Third handover' });
+
+  // Assert
+  assert.equal(first.continuation ?? null, null);
+  assert.deepEqual(upgraded.handover, first.handover);
+  assert.equal(upgraded.continuation.kind, 'goal');
   assert.deepEqual(repeated.handover, first.handover);
   assert.equal(repeated.mode, undefined);
   assert.deepEqual(repeated.continuation, upgraded.continuation);
@@ -141,11 +202,14 @@ test('handover is refused on a stopped run and for another controller', t => {
   assert.ok(f.act({ action: 'handover', authority: 'User handover' }).handover);
 });
 
-test('a run created unattended carries the same handover record and can verify through handover', t => {
-  const f = fixture(t, { mechanism: undefined, authority: 'User handed the queue over' });
+test('a Codex run created without a goal carries the same handover record and can verify through handover', t => {
+  // Arrange
+  const f = fixture(t, { controller: codex, mechanism: undefined, authority: 'User handed the queue over' });
   assert.deepEqual(f.store.read().handover, { authority: 'User handed the queue over', revision: 0 });
+
+  // Act and assert
   assert.throws(() => f.finish(), { code: 'continuation-observation-required' });
-  // A mechanism-less handover cannot unblock an unattended run, which is why an unverifiable handover starts attended.
+  // A mechanism-less handover cannot unblock the run, which is why an unverifiable handover starts attended.
   assert.equal(f.act({ action: 'handover', authority: 'Still unverified' }).mode, undefined);
   assert.throws(() => f.finish(), { code: 'continuation-observation-required' });
   f.act({ action: 'handover', authority: 'Renewed', mechanism: MECHANISM });
@@ -319,9 +383,9 @@ test('a closed run without a handover and a state from an earlier release produc
   assert.equal(brief.closing.stage, 'complete');
 });
 
-test('the unattended Stop hook resists a yield at the report stage and never for an unrecorded delivery', t => {
+test('the Stop hook resists a yield at the report stage of a handed-over run and never for an unrecorded delivery', t => {
   const f = fixture(t);
-  f.act({ action: 'handover', authority: 'User handover', mechanism: MECHANISM });
+  f.act({ action: 'handover', authority: 'User handover' });
   f.finish();
   f.act({ action: 'retrospective', evidence: 'Considered' });
   assert.equal(obligationBrief(f.store.read()).closing.stage, 'report');

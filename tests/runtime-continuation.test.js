@@ -7,6 +7,7 @@ const { randomUUID } = require('node:crypto');
 const test = require('node:test');
 const { RunStore } = require('../internal/runtime/store');
 const { handleHook } = require('../internal/runtime/hook');
+const { execute } = require('../internal/runtime/cli');
 const { transition } = require('../internal/runtime/lifecycle');
 const { continuationForRequest } = require('../internal/runtime/continuation-health');
 const { executeWithFixtureController, fixtureControllerClaim } = require('./fixtures/controller-claim');
@@ -50,10 +51,11 @@ test('recorded handover keeps Stop protection after continuation invalidation', 
   assert.deepEqual(f.hook('Stop', 'former-owner'), {});
 });
 
-test('accepted delivery is protected before its continuation outcome is recorded', t => {
+test('accepted delivery is protected before its continuation outcome is recorded, and the reminder writes no revision', t => {
   const pending = fixture(t);
+  const revision = pending.store.read().revision;
   assert.equal(pending.hook().decision, 'block');
-  assert.equal(pending.store.read().stopRecovery.reminders, 1);
+  assert.equal(pending.store.read().revision, revision);
 
   const handed = fixture(t);
   handed.act({ action: 'handover', authority: 'User handed over with continuation unavailable' });
@@ -103,8 +105,9 @@ test('claim refreshes and new negative observations cannot evade three Stop remi
   for (let reminder = 1; reminder <= 3; reminder++) {
     f.claim();
     f.invalidate(`Native goal remains blocked at observation ${reminder}`);
-    assert.equal(f.hook().decision, 'block');
-    assert.equal(f.store.read().stopRecovery.reminders, reminder);
+    const before = f.store.read().revision;
+    assert.equal(f.hook().decision, 'block', `reminder ${reminder}`);
+    assert.equal(f.store.read().revision, before, `reminder ${reminder} writes no revision`);
   }
   f.claim();
   f.invalidate('Native inspection still reports no active goal');
@@ -124,16 +127,17 @@ test('real task progress resets Stop reminders after a recorded continuation fai
   for (let i = 0; i < 3; i++) assert.equal(f.hook().decision, 'block');
   assert.equal(f.hook().continue, false);
   f.act({ action: 'start-task', taskId: 'work' });
-  assert.equal(f.hook().decision, 'block');
-  assert.equal(f.store.read().stopRecovery.reminders, 1);
+  // The progress restores a full allowance of three reminders.
+  for (let i = 0; i < 3; i++) assert.equal(f.hook().decision, 'block');
+  assert.equal(f.hook().continue, false);
   assert.equal(f.store.read().mode, undefined);
 });
 
-test('explicit user interruption wins over downgraded handover protection', t => {
+test('an explicit user stop wins over downgraded handover protection', t => {
   const f = fixture(t);
   f.handover();
   f.invalidate();
-  assert.deepEqual(f.hook('Interrupt'), {});
+  f.act({ action: 'stop', kind: 'user-stop', reason: 'User interrupted the work' });
   assert.equal(f.store.read().status, 'stopped');
   assert.equal(f.store.read().stop.kind, 'user-stop');
   assert.deepEqual(f.hook(), {});
@@ -149,7 +153,6 @@ test('an exhausted deadline stops a handed-over attended run before reminding', 
   assert.match(output.stopReason, /deadline/);
   assert.equal(f.store.read().status, 'stopped');
   assert.equal(f.store.read().stop.kind, 'resource-limit');
-  assert.equal(f.store.read().stopRecovery, undefined);
 });
 
 test('invalidation of a stopped run preserves the stop and cannot resume it', t => {
@@ -164,84 +167,172 @@ test('invalidation of a stopped run preserves the stop and cannot resume it', t 
   assert.deepEqual(f.hook(), {});
 });
 
-// A delivery created through handover in its own project, for cases that need acceptance identity or the full execute path.
-function accepted(t) {
+// A delivery created through handover in its own project, for cases that need acceptance identity or the full execute path. A Codex
+// owner records its native goal; a Claude Code owner records no continuation outcome.
+function accepted(t, host = 'claude') {
   const parent = path.resolve(__dirname, '../.tmp/continuation-tests');
   fs.mkdirSync(parent, { recursive: true });
   const root = fs.mkdtempSync(path.join(parent, 'accepted-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const owner = { host: 'claude', session: randomUUID() };
-  const request = { action: 'handover', controller: owner, authority: 'Explicit fixture handover', objective: 'Continue accepted work', mechanism: { verified: true, kind: 'stop-hook', evidence: 'Simulated native continuation observed' }, tasks: [{ id: 'work', title: 'Work', agreement: { source: 'fixture user', outcome: 'Honor the acceptance boundary' } }] };
+  const store = new RunStore(root, { create: true });
+  t.after(() => { store.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  const owner = { host, session: randomUUID() };
+  const request = { action: 'handover', controller: owner, authority: 'Explicit fixture handover', objective: 'Continue accepted work', mechanism: host === 'codex' ? mechanism : undefined, tasks: [{ id: 'work', title: 'Work', agreement: { source: 'fixture user', outcome: 'Honor the acceptance boundary' } }] };
 
-  return { root, owner, request };
+  return { root, store, owner, request };
 }
 
-for (const previous of ['absent', 'failed']) {
-  test(`acceptance replay after ${previous} continuation records the observed failure and admits engineering`, async t => {
-    const value = accepted(t);
-    const input = { ...value.request, handoverId: randomUUID(), controllerClaim: fixtureControllerClaim(value.owner) };
-    delete input.mechanism;
-    const store = new RunStore(value.root, { create: true });
-    try {
-      const original = store.create(input);
-      if (previous === 'failed') store.update(value.owner, original.revision, 'continuation', current => transition(current, { action: 'continuation', mechanism: { verified: false, kind: 'stop-hook', reason: 'Earlier fixture failure' } }));
-      const replayed = store.create({ ...input, integration: { usable: false, cause: 'Changed fixture hook failure during recovery' } });
-      assert.equal(replayed.id, original.id);
-      assert.equal(replayed.continuation.verified, false);
-      await executeWithFixtureController(value.root, { action: 'start-task', actor: value.owner, revision: replayed.revision, taskId: 'work' });
-      assert.equal(store.read().tasks[0].status, 'active');
-    } finally { store.close(); }
-  });
-}
+test('acceptance replay on Claude Code returns the same run and admits engineering without a continuation record', async t => {
+  // Arrange
+  const value = accepted(t);
+  const input = { ...value.request, handoverId: randomUUID(), controllerClaim: fixtureControllerClaim(value.owner) };
+  const { store } = value;
+  const original = store.create(input);
+
+  // Act
+  const replayed = store.create(input);
+  await executeWithFixtureController(value.root, { action: 'start-task', actor: value.owner, revision: replayed.revision, taskId: 'work' });
+
+  // Assert
+  assert.equal(replayed.id, original.id);
+  assert.equal(replayed.revision, original.revision);
+  assert.equal(replayed.continuation, null);
+  assert.equal(store.read().tasks[0].status, 'active');
+});
 
 for (const bookkeeping of ['observation-cycle', 'claim', 'acceptance-replay']) {
   test(`${bookkeeping} preserves the no-progress count across four yields`, t => {
-    const value = accepted(t);
+    // Arrange
+    const value = accepted(t, bookkeeping === 'observation-cycle' ? 'codex' : 'claude');
     const input = { ...value.request, handoverId: randomUUID() };
-    const store = new RunStore(value.root, { create: true });
-    try {
-      store.create(input);
-      const act = request => store.update(value.owner, store.read().revision, request.action, current => transition(current, request));
-      const failure = { action: 'continuation', mechanism: { verified: false, kind: 'stop-hook', operation: 'inspect', reason: 'Unchanged fixture inspection failure' } };
-      act(failure);
-      const responses = [];
-      for (let index = 0; index < 4; index++) {
-        if (bookkeeping === 'observation-cycle') { act({ action: 'invalidate-continuation', reason: 'Refresh before yield' }); act(failure); }
-        else if (bookkeeping === 'claim') store.update(value.owner, store.read().revision, 'claim-controller', current => { current.controllerClaim = { controller: value.owner, process: null, reason: 'Fixture observation', revision: current.revision + 1 }; });
-        else store.create({ ...input, integration: { usable: false, cause: 'Repeated fixture admission failure' } });
-        responses.push(handleHook({ cwd: value.root, session_id: value.owner.session, hook_event_name: 'Stop' }));
-        if (index < 3) assert.equal(store.read().stopRecovery.reminders, index + 1);
-      }
-      assert.equal(responses[3].continue, false);
-      assert.match(responses[3].stopReason, /three reminders/);
-      store.update(value.owner, store.read().revision, 'fixture-substantive-progress', current => { current.tasks[0].status = 'active'; });
-      assert.equal(handleHook({ cwd: value.root, session_id: value.owner.session, hook_event_name: 'Stop' }).decision, 'block');
-      assert.equal(store.read().stopRecovery.reminders, 1);
-    } finally { store.close(); }
+    const { store } = value;
+    store.create(input);
+    const act = request => store.update(value.owner, store.read().revision, request.action, current => transition(current, request));
+    const failure = { action: 'continuation', mechanism: { verified: false, kind: 'goal', operation: 'inspect', reason: 'Unchanged fixture inspection failure' } };
+    if (bookkeeping === 'observation-cycle') act(failure);
+    const stop = () => handleHook({ cwd: value.root, session_id: value.owner.session, hook_event_name: 'Stop' });
+
+    // Act
+    const responses = [];
+    for (let index = 0; index < 4; index++) {
+      if (bookkeeping === 'observation-cycle') { act({ action: 'invalidate-continuation', reason: 'Refresh before yield' }); act(failure); }
+      else if (bookkeeping === 'claim') store.update(value.owner, store.read().revision, 'claim-controller', current => { current.controllerClaim = { controller: value.owner, process: null, reason: 'Fixture observation', revision: current.revision + 1 }; });
+      else store.create(input);
+      const revision = store.read().revision;
+      responses.push(stop());
+      assert.equal(store.read().revision, revision, 'a reminder writes no revision');
+    }
+    store.update(value.owner, store.read().revision, 'fixture-substantive-progress', current => { current.tasks[0].status = 'active'; });
+    const afterProgress = stop();
+
+    // Assert
+    assert.deepEqual(responses.slice(0, 3).map(response => response.decision), ['block', 'block', 'block']);
+    assert.equal(responses[3].continue, false);
+    assert.match(responses[3].stopReason, /three reminders/);
+    assert.equal(afterProgress.decision, 'block');
   });
 }
 
-test('an identical admitted and supplied failure is recorded only once at creation', t => {
-  const value = accepted(t);
-  const reason = 'Fixture hook admission is unavailable';
-  const store = new RunStore(value.root, { create: true });
-  try {
-    const state = store.create({ ...value.request, integration: { usable: false, cause: reason }, mechanism: { verified: false, kind: 'stop-hook', operation: 'hook-admission', reason } });
-    assert.equal(state.followups.length, 1);
-    assert.equal(state.followups[0].continuationFailure.occurrences, 1);
-    assert.equal(state.continuation.operation, 'hook-admission');
-  } finally { store.close(); }
+test('an identical Codex goal failure supplied at creation and on acceptance replay is recorded only once', t => {
+  // Arrange
+  const value = accepted(t, 'codex');
+  const reason = 'Fixture native goal is unavailable';
+  const input = { ...value.request, handoverId: randomUUID(), mechanism: { verified: false, kind: 'goal', operation: 'goal-inspection', reason } };
+  const { store } = value;
+
+  // Act
+  const state = store.create(input);
+  const replayed = store.create(input);
+
+  // Assert
+  assert.equal(state.followups.length, 1);
+  assert.equal(state.followups[0].continuationFailure.occurrences, 1);
+  assert.equal(state.continuation.operation, 'goal-inspection');
+  assert.deepEqual(replayed.followups, state.followups);
 });
 
 for (const status of ['paused', 'stopped', 'limited', 'usageLimited', 'budgetLimited']) {
-  test(`fresh unusable integration cannot reinterpret a ${status} native mechanism`, t => {
-    const value = accepted(t);
-    const store = new RunStore(value.root, { create: true });
-    try {
-      const state = store.create(value.request);
-      const before = structuredClone(state);
-      assert.throws(() => continuationForRequest(state, { verified: false, kind: 'stop-hook', status, reason: 'An authoritative native hold' }, { usable: false, cause: 'Fixture hook admission failure' }), { code: 'continuation-held' });
-      assert.deepEqual(state, before);
-    } finally { store.close(); }
+  test(`a Codex goal failure cannot reinterpret a ${status} native mechanism`, t => {
+    // Arrange
+    const value = accepted(t, 'codex');
+    const { store } = value;
+    const state = store.create(value.request);
+    const before = structuredClone(state);
+
+    // Act and assert
+    assert.throws(() => continuationForRequest(state, { verified: false, kind: 'goal', status, reason: 'An authoritative native hold' }), { code: 'continuation-held' });
+    assert.deepEqual(state, before);
   });
 }
+
+// A recorded wait (commitment 10) through the public operation: it writes no revision, shows in status, and silences only the next Stop
+// event, and only while nothing but worker results came after it.
+function recordWait(f, reason = 'Waiting for the user\'s answer') {
+  return execute(f.root, { action: 'record-wait', actor, revision: f.store.read().revision, reason });
+}
+
+test('a recorded wait writes no revision, shows in status and silences one Stop before reminders resume', async t => {
+  // Arrange
+  const f = fixture(t);
+  f.handover();
+  const revision = f.store.read().revision;
+
+  // Act
+  const recorded = await recordWait(f);
+  const status = await execute(f.root, { action: 'status', actor });
+  const silenced = f.hook();
+  const used = (await execute(f.root, { action: 'status', actor })).wait;
+  const next = f.hook();
+
+  // Assert
+  assert.equal(recorded.recordedWait.reason, 'Waiting for the user\'s answer');
+  assert.equal(f.store.read().revision, revision);
+  assert.deepEqual(status.wait, { reason: 'Waiting for the user\'s answer', recordedAt: recorded.recordedWait.recordedAt, used: false });
+  assert.deepEqual(silenced, {});
+  assert.equal(used.used, true);
+  assert.equal(next.decision, 'block');
+});
+
+test('a controller step after the wait leaves the next Stop to an ordinary reminder', async t => {
+  // Arrange
+  const f = fixture(t);
+  f.handover();
+  await recordWait(f);
+
+  // Act
+  f.act({ action: 'followup', item: { id: 'later', context: 'A step recorded after the wait', recommendation: 'Track' } });
+  const result = f.hook();
+
+  // Assert
+  assert.equal(result.decision, 'block');
+  assert.equal((await execute(f.root, { action: 'status', actor })).wait.used, false);
+});
+
+test('a worker result after the wait leaves it standing, and a Stop from another session does not use it up', async t => {
+  // Arrange
+  const f = fixture(t);
+  f.handover();
+  f.act({ action: 'worker', worker: { id: 'review', session: 'independent-reviewer', role: 'reviewer', assignment: 'Review the change', writes: [] } });
+  await recordWait(f, 'Waiting for the in-host reviewer');
+
+  // Act
+  f.act({ action: 'worker-finished', workerId: 'review', status: 'complete', evidence: 'Observed reviewer process termination' });
+  const foreign = f.hook('Stop', 'another-session');
+  const owner = f.hook();
+
+  // Assert
+  assert.deepEqual(foreign, {});
+  assert.deepEqual(owner, {});
+  assert.equal(f.hook().decision, 'block');
+});
+
+test('record-wait needs a nonempty reason and the current owner and revision', async t => {
+  // Arrange
+  const f = fixture(t);
+  const revision = f.store.read().revision;
+
+  // Act and assert
+  await assert.rejects(execute(f.root, { action: 'record-wait', actor, revision, reason: '  ' }), { code: 'invalid-request' });
+  await assert.rejects(execute(f.root, { action: 'record-wait', actor: { host: 'codex', session: 'intruder' }, revision, reason: 'Waiting' }), { code: 'stale-owner' });
+  await assert.rejects(execute(f.root, { action: 'record-wait', actor, revision: revision + 1, reason: 'Waiting' }), { code: 'stale-owner' });
+  assert.equal((await execute(f.root, { action: 'status', actor })).wait, null);
+});

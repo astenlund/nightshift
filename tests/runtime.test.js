@@ -718,6 +718,6 @@ test('the accepted runtime actions are exactly the lifecycle transitions and the
   const handled = [...source.matchAll(/^ {4}case '([a-z-]+)':/gm)].map(match => match[1]);
   assert.ok(handled.length > 20);
   assert.deepEqual(handled.filter(action => !isRuntimeAction(action)), []);
-  const cliOnly = ['adopt', 'dispatch', 'history', 'inspect', 'open-review', 'probe', 'status', 'wait'];
+  const cliOnly = ['adopt', 'dispatch', 'history', 'inspect', 'leave-old-work', 'open-review', 'probe', 'record-wait', 'status', 'wait'];
   assert.deepEqual([...RUNTIME_ACTIONS].filter(action => !handled.includes(action)).sort(), cliOnly);
 });

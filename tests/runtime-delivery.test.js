@@ -7,10 +7,11 @@ const test = require('node:test');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { execute } = require('../internal/runtime/cli');
-const { RunStore } = require('../internal/runtime/store');
+const { RunStore, storeFile } = require('../internal/runtime/store');
 const { ReviewStore } = require('../internal/runtime/review-store');
 const { DIMENSIONS, assertAction, commitmentsFor, transition } = require('../internal/runtime/lifecycle');
 const { snapshot } = require('../internal/runtime/evidence');
+const { handleHook } = require('../internal/runtime/hook');
 const { completeReflection } = require('./fixtures/completion');
 const { historyText, setHistoryText } = require('./fixtures/history');
 
@@ -174,8 +175,9 @@ function deliveryRequest(action) {
   };
 }
 
-function deliveryRows(store) {
-  const tables = store.db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
+// The rows of every table of the store, apart from the table named by `except`, as one text.
+function deliveryRows(store, except = null) {
+  const tables = store.db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().filter(({ name }) => name !== except);
   return JSON.stringify(Object.fromEntries(tables.map(({ name }) => [name, store.db.prepare(`SELECT * FROM "${name.replaceAll('"', '""')}" ORDER BY rowid`).all()])));
 }
 
@@ -183,7 +185,7 @@ function reflectionRequest() {
   return { ...deliveryRequest('handover'), handoverId: randomUUID(), mechanism: { verified: true, kind: 'goal', evidence: 'Simulated fixture continuation' }, tasks: [{ id: 'reflection', title: 'Reflection', kind: 'lore', agreement: { source: 'Fixture user', outcome: 'Reflect without instruction proposals' } }] };
 }
 
-for (const damage of ['stale-selection', 'contradictory-row', 'matching-contradictory-history', 'rollback', 'missing-journal', 'corrupt-journal', 'missing-frontier']) {
+for (const damage of ['stale-selection', 'contradictory-row', 'matching-contradictory-history', 'rollback']) {
   for (const writes of [[], ['shared.js']]) {
     test(`replacement preserves committed obligations after ${damage} with ${writes.length ? 'writer' : 'reader'}`, async t => {
       const root = project(t);
@@ -198,7 +200,6 @@ for (const damage of ['stale-selection', 'contradictory-row', 'matching-contradi
       await execute(root, { action: 'worker', actor, revision: current.revision, worker: { id: 'outstanding', session: 'fixture-worker', role: writes.length ? 'implementer' : 'reviewer', assignment: 'Preserve unresolved assessment', writes } }, dependencies);
       const store = new RunStore(root);
       try {
-        for (let index = 0; index < 3; index++) assert.equal(store.remind(actor, store.read().revision, () => true).issued, true);
         const outstanding = store.read();
         const raw = store.db.prepare('SELECT state FROM runs WHERE id=?').get(outstanding.id).state;
         if (damage === 'stale-selection') store.db.prepare('UPDATE active SET id=?').run(first.id);
@@ -214,43 +215,47 @@ for (const damage of ['stale-selection', 'contradictory-row', 'matching-contradi
           const older = historyText(store.db, outstanding.id, beforeWorker);
           store.db.prepare('UPDATE runs SET revision=?, state=? WHERE id=?').run(beforeWorker, older, outstanding.id);
         }
-        if (damage === 'missing-journal') store.db.prepare('DELETE FROM accounting_commits WHERE run_id=? AND revision=?').run(outstanding.id, outstanding.revision);
-        if (damage === 'corrupt-journal') {
-          const checkpoint = store.db.prepare('SELECT artifact FROM accounting_commits WHERE run_id=? AND revision=?').get(outstanding.id, outstanding.revision).artifact;
-          store.db.prepare("UPDATE artifacts SET body=body || ' ' WHERE id=?").run(checkpoint);
-        }
-        if (damage === 'missing-frontier') store.db.prepare('DELETE FROM artifacts WHERE id=?').run(outstanding.progress.frontierHash);
-        const before = deliveryRows(store);
-        for (const retry of [reflectionRequest(), damage === 'stale-selection' ? request : { ...request, handoverId: outstanding.acceptance.handoverId }]) {
-          await assert.rejects(execute(root, retry, dependencies), { code: 'delivery-consistency-unavailable' });
-          assert.equal(deliveryRows(store), before);
+        // A rolled-back record that is still running blocks as a running selection; the gate judges only settled records.
+        const code = damage === 'rollback' ? 'overlapping-run' : 'delivery-consistency-unavailable';
+        // A refused pass keeps the verdict it saved on a record it judged, so only the first refusal may add one.
+        const before = deliveryRows(store, 'settled_verdicts');
+        await assert.rejects(execute(root, reflectionRequest(), dependencies), { code });
+        assert.equal(deliveryRows(store, 'settled_verdicts'), before);
+        const verdicts = store.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='settled_verdicts'").get();
+        const verdict = verdicts ? store.db.prepare('SELECT outcome FROM settled_verdicts WHERE run_id=?').get(outstanding.id) : null;
+        assert.equal(verdict?.outcome ?? null, { 'contradictory-row': 'unavailable', 'matching-contradictory-history': 'unauthenticated' }[damage] ?? null);
+        const settled = deliveryRows(store);
+        const retries = damage === 'rollback' ? [reflectionRequest()] : [damage === 'stale-selection' ? request : { ...request, handoverId: outstanding.acceptance.handoverId }];
+        for (const retry of retries) {
+          await assert.rejects(execute(root, retry, dependencies), { code });
+          assert.equal(deliveryRows(store), settled);
         }
         const candidate = { ...structuredClone(outstanding), id: randomUUID(), revision: 0 };
-        assert.throws(() => store.transaction(() => store.save(candidate, 'fixture-fresh-identity')), { code: 'delivery-consistency-unavailable' });
-        assert.equal(deliveryRows(store), before);
+        assert.throws(() => store.transaction(() => store.save(candidate, 'fixture-fresh-identity')), { code });
+        assert.equal(deliveryRows(store), settled);
       } finally { store.close(); }
     });
   }
 }
 
-test('exact replay preserves independently attested pressure after metadata-only loss', async t => {
+test('exact replay keeps the reminder count of the run it returns', async t => {
+  // Arrange
   const root = project(t);
   const request = reflectionRequest();
-  await execute(root, request, dependencies);
+  const created = await execute(root, request, dependencies);
+  const stop = () => handleHook({ cwd: root, session_id: actor.session, hook_event_name: 'Stop' });
+  for (let index = 0; index < 3; index++) assert.equal(stop().decision, 'block');
   const store = new RunStore(root);
   try {
-    for (let index = 0; index < 3; index++) store.remind(actor, store.read().revision, () => true);
-    const row = store.db.prepare('SELECT id, revision, state FROM runs').get();
-    const state = JSON.parse(row.state);
-    delete state.progress;
-    delete state.stopRecovery;
-    store.db.prepare('UPDATE runs SET state=? WHERE id=?').run(JSON.stringify(state), row.id);
-    setHistoryText(store.db, row.id, row.revision, JSON.stringify(state));
     const before = deliveryRows(store);
+
+    // Act
     const replay = await execute(root, request, dependencies);
-    assert.equal(replay.id, row.id);
+
+    // Assert
+    assert.equal(replay.id, created.id);
     assert.equal(deliveryRows(store), before);
-    assert.equal(store.remind(actor, row.revision, () => true).reason, 'exhausted');
+    assert.equal(stop().continue, false);
     await assert.rejects(execute(root, reflectionRequest(), dependencies), { code: 'overlapping-run' });
     assert.equal(deliveryRows(store), before);
   } finally { store.close(); }
@@ -284,9 +289,7 @@ for (const loss of ['row', 'pointer', 'both']) {
         const store = new RunStore(root);
         try {
           if (acceptance === 'missing') store.update(actor, store.read().revision, 'fixture-historical-shape', state => { delete state.acceptance; });
-          for (let index = 0; index < 3; index++) assert.equal(store.remind(actor, store.read().revision, () => true).issued, true);
           const original = store.read();
-          assert.equal(original.stopRecovery.reminders, 3);
           assert.equal(original.workers[0].id, 'outstanding');
           store.db.exec('PRAGMA foreign_keys=OFF');
           if (loss !== 'pointer') store.db.prepare('DELETE FROM runs WHERE id=?').run(original.id);
@@ -305,16 +308,15 @@ for (const loss of ['row', 'pointer', 'both']) {
   }
 }
 
-for (const retained of ['active', 'runs', 'artifacts', 'accounting_commits', 'discharge_index']) {
+for (const retained of ['runs', 'history']) {
   test(`delivery creation refuses isolated surviving ${retained} evidence`, async t => {
     const root = project(t);
     const request = { ...deliveryRequest('handover'), handoverId: randomUUID() };
-    const created = await execute(root, request, dependencies);
+    await execute(root, request, dependencies);
     const store = new RunStore(root);
     try {
-      if (retained === 'discharge_index') store.db.prepare('INSERT INTO discharge_index VALUES (?, ?, ?, ?, ?)').run(created.id, 'fixture-evidence', 'a'.repeat(64), 'b'.repeat(64), 'c'.repeat(64));
       store.db.exec('PRAGMA foreign_keys=OFF');
-      for (const table of ['active', 'runs', 'history', 'artifacts', 'accounting_commits', 'discharge_index']) if (table !== retained) store.db.exec(`DELETE FROM ${table}`);
+      for (const table of ['active', 'runs', 'history', 'artifacts']) if (table !== retained) store.db.exec(`DELETE FROM ${table}`);
       assert.ok(store.db.prepare(`SELECT 1 FROM ${retained} LIMIT 1`).get());
       const before = deliveryRows(store);
       await assert.rejects(execute(root, request, dependencies), { code: 'missing-predecessor' });
@@ -335,20 +337,24 @@ test('central save cannot replace an unfinished delivery with a fresh identity',
   } finally { store.close(); }
 });
 
-test('delivery creation refuses orphaned history behind a valid completed current record', async t => {
+test('the write that completes a delivery saves its verdict, which freezes its rows and a later handover reads unchanged', async t => {
+  // Arrange
   const root = project(t);
   const request = { ...deliveryRequest('handover'), handoverId: randomUUID(), tasks: [{ id: 'reflection', title: 'Reflection', kind: 'lore', agreement: { source: 'Fixture user', outcome: 'Reflect without proposals' } }] };
   const first = await execute(root, request, dependencies);
+  const completed = await completeReflection(root, actor, execute, dependencies);
   const store = new RunStore(root);
   try {
-    await completeReflection(root, actor, execute, dependencies);
+    const saved = store.db.prepare('SELECT * FROM settled_verdicts WHERE run_id=?').get(first.id);
+
+    // Act
     const second = await execute(root, { ...request, handoverId: randomUUID() }, dependencies);
-    await completeReflection(root, actor, execute, dependencies);
-    store.db.exec('PRAGMA foreign_keys=OFF');
-    store.db.prepare('DELETE FROM runs WHERE id=?').run(first.id);
-    const before = deliveryRows(store);
-    await assert.rejects(execute(root, { ...request, handoverId: randomUUID() }, dependencies), { code: 'missing-predecessor' });
-    assert.equal(deliveryRows(store), before);
+
+    // Assert
+    assert.deepEqual({ revision: saved.revision, outcome: saved.outcome, rule: saved.rule }, { revision: completed.revision, outcome: 'discharged', rule: 'settled-record-verdict-4' });
+    assert.notEqual(second.id, first.id);
+    assert.deepEqual(store.db.prepare('SELECT * FROM settled_verdicts WHERE run_id=?').get(first.id), saved);
+    assert.throws(() => store.db.prepare('DELETE FROM runs WHERE id=?').run(first.id), /verdicted-run/);
   } finally { store.close(); }
 });
 
@@ -372,8 +378,8 @@ test('delivery acceptance rejects review selectors and standalone creation rejec
   for (const reviewContextId of [randomUUID(), null, '', undefined]) {
     const root = project(t);
     await assert.rejects(execute(root, { ...deliveryRequest('handover'), reviewContextId }, dependencies), { code: 'invalid-runtime-target' });
-    assert.equal(fs.existsSync(path.join(root, '.nightshift/runs/state.sqlite')), false);
-    assert.equal(fs.existsSync(path.join(root, '.nightshift/runs/review-state.sqlite')), false);
+    assert.equal(fs.existsSync(storeFile(root, 'delivery')), false);
+    assert.equal(fs.existsSync(storeFile(root, 'review')), false);
   }
   const root = project(t);
   const context = await execute(root, { action: 'open-review', reviewContextId: randomUUID(), controller: actor, kind: 'spec', authority: 'Explicit revision', objective: 'Assess a spec', agreement: { source: 'User', outcome: 'Independent assessment' } }, dependencies);
@@ -425,7 +431,7 @@ test('historical acceptance identity cannot replace another active record', asyn
 test('a direct create request cannot turn ordinary chat agreement into a delivery run', async t => {
   const root = project(t);
   await assert.rejects(execute(root, deliveryRequest('create'), dependencies), error => error.code === 'invalid-request' || error.code === 'handover-required');
-  assert.equal(fs.existsSync(path.join(root, '.nightshift/runs/state.sqlite')), false);
+  assert.equal(fs.existsSync(storeFile(root, 'delivery')), false);
 });
 
 test('handover records delivery authority without introducing execution modes', async t => {
@@ -482,7 +488,7 @@ for (const kind of ['code', 'spec', 'docs', 'lore']) {
     assert.equal(Object.hasOwn(context, 'handover'), false);
     assert.equal(Object.hasOwn(context, 'controllerClaim'), false);
     assert.equal(Object.hasOwn(context, 'continuation'), false);
-    assert.equal(fs.existsSync(path.join(root, '.nightshift/runs/state.sqlite')), false);
+    assert.equal(fs.existsSync(storeFile(root, 'delivery')), false);
     const repeated = await execute(root, request, dependencies);
     assert.equal(repeated.id, context.id);
     assert.equal(repeated.revision, context.revision);
@@ -544,6 +550,7 @@ test('standalone revision preserves the existing delivery database and its versi
   const store = new RunStore(root);
   try {
     const originalVersion = store.db.prepare('PRAGMA user_version').get().user_version;
+    assert.equal(originalVersion, 4);
     const request = { action: 'open-review', reviewContextId: randomUUID(), controller: actor, authority: 'The user requested an independent spec revision', objective: 'Assess the separate spec', kind: 'spec', agreement: { source: 'explicit revise-spec request', outcome: 'Assess the separate scope' } };
     await execute(root, request, dependencies);
     assert.equal(store.read().id, delivery.id);
@@ -575,7 +582,7 @@ for (const kind of ['code', 'spec', 'docs', 'lore']) {
       assert.equal(Object.hasOwn(completed, 'closing'), false);
       assert.equal(Object.hasOwn(completed, 'controllerClaim'), false);
       assert.equal(store.read().ownerObservation.process.pid, owner.pid);
-      assert.equal(fs.existsSync(path.join(root, '.nightshift/runs/state.sqlite')), false);
+      assert.equal(fs.existsSync(storeFile(root, 'delivery')), false);
     } finally { store.close(); }
   });
 }

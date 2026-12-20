@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const { RunStore } = require('../internal/runtime/store');
+const { RunStore, storeFile } = require('../internal/runtime/store');
 const { fixtureControllerClaim, executeWithFixtureController: execute } = require('./fixtures/controller-claim');
 const { DIMENSIONS, commitmentsFor, obligationBrief, reviewGate, transition } = require('../internal/runtime/lifecycle');
 const { fresh, snapshot, verifyCommand } = require('../internal/runtime/evidence');
@@ -433,7 +433,7 @@ test('large immutable logs are stored once rather than copied into every history
   const historyBytes = storedHistoryBytes(f.store.db);
   assert.ok(historyBytes < 200000, 'Small transitions should not repeat megabyte evidence');
   assert.equal(f.store.read().tasks[0].checks[0].output.length, 1024 * 1024);
-  assert.ok(fs.statSync(path.join(f.root, '.nightshift/runs/state.sqlite')).size < 3 * 1024 * 1024);
+  assert.ok(fs.statSync(storeFile(f.root, 'delivery')).size < 3 * 1024 * 1024);
 });
 
 test('focused restoration excludes inventory payloads, and final reconciliation remains actionable', t => {
@@ -467,7 +467,7 @@ test('follow-up resolution preserves the actual user decision and does not requi
 
 test('a linked database is rejected before SQLite opens it', t => {
   const f = fixture(t);
-  fs.linkSync(path.join(f.root, '.nightshift/runs/state.sqlite'), path.join(f.root, 'linked.sqlite'));
+  fs.linkSync(storeFile(f.root, 'delivery'), path.join(f.root, 'linked.sqlite'));
   assert.throws(() => new RunStore(f.root), { code: 'unsafe-path' });
 });
 

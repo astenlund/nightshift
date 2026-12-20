@@ -41,9 +41,10 @@ test('hooks recover obligations after compaction and premature yield without tak
   assert.equal(handleHook({ ...input, stop_hook_active: true }).decision, 'block');
   assert.equal(handleHook({ ...input, stop_hook_active: true }).continue, false);
   assert.equal(store.read().status, 'running');
-  store.update(actor, store.read().revision, 'recovered-continuation', state => transition(state, { action: 'continuation', mechanism: { verified: true, kind: 'goal', evidence: 'Actual recovery observed in fixture' } }));
+  // Observing the same goal again is an identical step, which restores no reminder.
+  store.update(actor, store.read().revision, 'recovered-continuation', state => transition(state, { action: 'continuation', mechanism: fixtureContinuation() }));
   assert.equal(handleHook(input).continue, false);
-  handleHook({ ...input, hook_event_name: 'Interrupt' });
+  store.update(actor, store.read().revision, 'stop', state => transition(state, { action: 'stop', kind: 'user-stop', reason: 'User interrupted the work' }));
   assert.equal(store.read().status, 'stopped');
   assert.deepEqual(handleHook(input), {});
 });
@@ -55,7 +56,7 @@ test('a Stop reminder resumes the controller at the revision the reminder wrote'
   const store = new RunStore(root, { create: true });
   t.after(() => { store.close(); fs.rmSync(root, { recursive: true, force: true }); });
   const actor = { host: 'claude', session: 'owner' };
-  store.create({ mechanism: fixtureContinuation(), objective: 'Deliver accepted work', authority: 'User handover', controller: actor, tasks: [{ id: 'work', title: 'Work', agreement: { source: 'User', outcome: 'Preserve the selection' } }] });
+  store.create({ mechanism: fixtureContinuation('claude'), objective: 'Deliver accepted work', authority: 'User handover', controller: actor, tasks: [{ id: 'work', title: 'Work', agreement: { source: 'User', outcome: 'Preserve the selection' } }] });
   for (let reminder = 1; reminder <= 2; reminder++) {
     const result = handleHook({ cwd: root, session_id: actor.session, hook_event_name: 'Stop' });
     assert.equal(result.decision, 'block');
@@ -71,7 +72,7 @@ test('delegation preserves writes, reviewer strength and controller judgment', t
   const store = new RunStore(root, { create: true });
   t.after(() => { store.close(); fs.rmSync(root, { recursive: true, force: true }); });
   const actor = { host: 'claude', session: 'owner' };
-  store.create({ mechanism: fixtureContinuation(), objective: 'Work', authority: 'User', controller: actor, tasks: [{ id: 'work', title: 'Work', agreement: { source: 'User', outcome: 'Behavior' } }] });
+  store.create({ mechanism: fixtureContinuation('claude'), objective: 'Work', authority: 'User', controller: actor, tasks: [{ id: 'work', title: 'Work', agreement: { source: 'User', outcome: 'Behavior' } }] });
   assert.equal(handleHook({ cwd: root, session_id: actor.session, hook_event_name: 'Stop' }).decision, 'block');
   assert.match(handleHook({ cwd: root, session_id: actor.session, hook_event_name: 'PreCompact' }).systemMessage, /Reconcile it after compaction/);
   const update = request => store.update(actor, store.read().revision, request.action, state => transition(state, request));
@@ -84,7 +85,7 @@ test('delegation preserves writes, reviewer strength and controller judgment', t
   assert.throws(() => store.update({ host: 'claude', session: 'supervisor' }, store.read().revision, 'accept', state => { state.status = 'complete'; }), { code: 'wrong-owner' });
 });
 
-test('unattended Stop permits a pause on user decisions and keeps resisting every other state', t => {
+test('Stop on a handed-over run permits a pause on user decisions and keeps resisting every other state', t => {
   const parent = path.resolve(__dirname, '../.tmp/hook-tests');
   fs.mkdirSync(parent, { recursive: true });
   const actor = { host: 'claude', session: 'owner' };
@@ -93,9 +94,8 @@ test('unattended Stop permits a pause on user decisions and keeps resisting ever
     const root = fs.mkdtempSync(path.join(parent, 'pause-'));
     const store = new RunStore(root, { create: true });
     t.after(() => { store.close(); fs.rmSync(root, { recursive: true, force: true }); });
-    store.create({ mechanism: fixtureContinuation(), objective: 'Work', authority: 'User handover', controller: actor, tasks: ids.map(id => ({ id, title: id, agreement, requires: id === 'follow' ? ['work'] : [] })) });
+    store.create({ mechanism: fixtureContinuation('claude'), objective: 'Work', authority: 'User handover', controller: actor, tasks: ids.map(id => ({ id, title: id, agreement, requires: id === 'follow' ? ['work'] : [] })) });
     const update = request => store.update(actor, store.read().revision, request.action, state => transition(state, request));
-    update({ action: 'continuation', mechanism: { verified: true, kind: 'goal', evidence: 'Actual recovery observed in fixture' } });
     return { store, update, report: () => update({ action: 'report', path: writeReport(root) }), stop: () => handleHook({ cwd: root, session_id: actor.session, hook_event_name: 'Stop' }) };
   };
   const block = (run, taskId, kind) => run.update({ action: 'block', taskId, blocker: { kind, reason: 'Fixture blocker', recoveryAttempted: 'Checked prior agreement' } });
@@ -108,7 +108,6 @@ test('unattended Stop permits a pause on user decisions and keeps resisting ever
   assert.match(pause.systemMessage, /paused on user decisions for work/);
   assert.match(pause.systemMessage, /Session closing remains due/);
   assert.equal(paused.store.read().revision, revision);
-  assert.equal(paused.store.read().stopRecovery, undefined);
   paused.update({ action: 'retrospective', evidence: 'Retrospective recorded before the pause' });
   assert.equal(paused.stop().decision, undefined);
   assert.equal(paused.store.read().closing.retrospectiveEvidence, 'Retrospective recorded before the pause');
@@ -166,9 +165,8 @@ function closingRun(t, extraTasks = []) {
   t.after(() => { store.close(); fs.rmSync(root, { recursive: true, force: true }); });
   const actor = { host: 'claude', session: 'owner' };
   const agreement = { source: 'User', outcome: 'Reconciled documentation' };
-  store.create({ mechanism: fixtureContinuation(), objective: 'Deliver accepted maintenance', authority: 'User handover', controller: actor, tasks: [{ id: 'docs', title: 'Maintenance', kind: 'docs', agreement }, ...extraTasks.map(id => ({ id, title: id, agreement }))] });
+  store.create({ mechanism: fixtureContinuation('claude'), objective: 'Deliver accepted maintenance', authority: 'User handover', controller: actor, tasks: [{ id: 'docs', title: 'Maintenance', kind: 'docs', agreement }, ...extraTasks.map(id => ({ id, title: id, agreement }))] });
   const update = request => store.update(actor, store.read().revision, request.action, state => transition(state, request));
-  update({ action: 'continuation', mechanism: { verified: true, kind: 'goal', evidence: 'Actual recovery observed in fixture' } });
   update({ action: 'advance', taskId: 'docs', evidence: 'Documentation matches delivered behavior', docsExemption: 'Fixture maintenance changes no documentation by judgment' });
   return {
     store, update,
@@ -202,7 +200,6 @@ test('Stop waits on the user while follow-ups await triage, before and after the
   // More turns than the reminder allowance holds: a wait spends no reminder, so it never ends in the no-progress stop.
   for (let turn = 1; turn <= 4; turn++) assertTriageWait(run.stop(), 'decision');
   assert.equal(run.store.read().revision, recorded.revision);
-  assert.deepEqual(run.store.read().stopRecovery, recorded.stopRecovery);
 
   run.update({ action: 'report-delivered', authority: 'User replied: I will triage these later' });
   const delivered = run.store.read().revision;
@@ -259,4 +256,28 @@ test('a pause on user decisions at the triage stage also names the pending follo
   assertTriageWait(pause, 'decision');
   assert.match(pause.systemMessage, /Session closing remains due/);
   assert.equal(run.store.read().revision, revision);
+});
+
+test('after /clear, SessionStart in the owner\'s process names the running run and the ways forward, and in another process it does not', t => {
+  // Arrange
+  const parent = path.resolve(__dirname, '../.tmp/hook-tests');
+  fs.mkdirSync(parent, { recursive: true });
+  const root = fs.mkdtempSync(path.join(parent, 'cleared-'));
+  const store = new RunStore(root, { create: true });
+  t.after(() => { store.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  const earlier = { host: 'claude', session: 'session-before-clear' };
+  const ownerProcess = { pid: 5101, created: 'owner-incarnation', name: 'claude.exe' };
+  const run = store.create({ mechanism: fixtureContinuation('claude'), objective: 'Deliver accepted work', authority: 'User handover', controller: earlier, controllerClaim: { controller: earlier, process: ownerProcess, reason: null, revision: 0, observedAt: new Date().toISOString() }, tasks: [{ id: 'work', title: 'Work', agreement: { source: 'User', outcome: 'Behavior' } }] });
+  const start = process => handleHook({ cwd: root, session_id: 'session-after-clear', hook_event_name: 'SessionStart', ownerProcess: process }).hookSpecificOutput.additionalContext;
+
+  // Act
+  const same = start({ pid: ownerProcess.pid, created: ownerProcess.created });
+  const other = start({ pid: 5102, created: 'other-incarnation' });
+  const none = start(undefined);
+
+  // Assert
+  assert.match(same, /^Nightshift session binding: session-after-clear\./);
+  assert.ok(same.includes(`Nightshift run ${run.id} is still running and is owned by this window's earlier session ${earlier.session}.`), same);
+  assert.match(same, /Return to that session with \/resume, or take the run over in this session: ask the user, then adopt it/);
+  for (const context of [other, none]) assert.doesNotMatch(context, /is still running/);
 });

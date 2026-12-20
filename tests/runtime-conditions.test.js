@@ -1555,11 +1555,13 @@ test('every way forward, completed with the controller\'s fields, passes its ope
   f.waysValid();
 });
 
-test('a completed delivery whose superseded review snapshots together pass the artifact allowance is still judged discharged', t => {
+test('a completed delivery is judged on the evidence its discharge reads, so superseded review snapshots are neither charged nor read', t => {
   // Arrange: enough files that each inventory snapshot is sizable, and repeated code reviews of a changing file, each with a snapshot of
   // its own; only the latest assessments and checks decide discharge, while every superseded snapshot stays referenced.
-  const progress = require('../internal/runtime/progress');
   const outcomes = require('../internal/runtime/delivery-outcome');
+  const { HistoryReader } = require('../internal/runtime/history-store');
+  const { judgeCompletion } = require('../internal/runtime/creation-consistency');
+  const { evidenceBudget } = require('../internal/runtime/artifact-hydration');
   const f = fixture(t);
   for (let i = 0; i < 200; i++) f.write(`pad/file-${i}.txt`, `padding ${i}\n`);
   f.act({ action: 'start-task', taskId: 'code' });
@@ -1592,62 +1594,31 @@ test('a completed delivery whose superseded review snapshots together pass the a
   const limit = referenced - largest;
   assert.ok(sizes.size >= 6 && limit > 3 * largest, `Fixture precondition: ${sizes.size} distinct review snapshots of ${referenced} bytes, the largest ${largest}`);
 
-  const judge = (allowance = limit) => {
-    const original = progress.MAX_FRONTIER_BYTES;
-    try {
-      progress.MAX_FRONTIER_BYTES = allowance;
-      return outcomes.readOutcomes(f.store.db, f.root, { ids: [state.id] }).byId.get(state.id).judgment;
-    } finally {
-      progress.MAX_FRONTIER_BYTES = original;
-    }
-  };
-
-  // Act: judge the record under an allowance its referenced review snapshots together pass, then again once the first, superseded
-  // review's snapshot can no longer be read.
-  const judged = judge();
-  // A body two check invocations share, the latest one read and the earlier one verified, is named once; the body is then restored.
-  const sharedId = checks.at(-1).snapshot.$artifact;
-  const sharedBody = f.store.db.prepare('SELECT body FROM artifacts WHERE id=?').get(sharedId).body;
-  f.store.db.prepare('DELETE FROM artifacts WHERE id=?').run(sharedId);
-  const shared = judge();
-  f.store.db.prepare('INSERT INTO artifacts (id, body) VALUES (?, ?)').run(sharedId, sharedBody);
+  // A judgment in full of the record as stored, within an evidence allowance of `allowance` bytes.
+  const judge = (allowance = limit) => judgeCompletion({ db: f.store.db, history: new HistoryReader(f.store.db, state.id), state, evidence: evidenceBudget(allowance), convert: true });
   const superseded = state.tasks[0].reviews[0].snapshot.$artifact;
+  const latestReview = state.tasks[0].reviews.findLast(review => review.kind === 'code');
+  assert.ok(![latestReview.snapshot.$artifact, latestReview.contextSnapshot.$artifact, ...checks.map(item => item.snapshot.$artifact)].includes(superseded), 'Fixture precondition: the first review\'s snapshot is superseded only');
+
+  // Act: judge the record under an allowance its referenced review snapshots together pass, then once the first, superseded review's
+  // snapshot is lost, then once a snapshot the judgment reads is lost, and last under an allowance smaller than any body it reads.
+  const served = outcomes.readOutcomes(f.store.db, f.root, { ids: [state.id] }).byId.get(state.id);
+  const judged = judge();
   f.store.db.prepare('DELETE FROM artifacts WHERE id=?').run(superseded);
   const damaged = judge();
-  // An allowance the record's accounting fits but the first snapshot the judgment reads passes ends the judgment on the bound there.
-  const bounded = judge(largest - 1);
-  // Retirement's preflight converts no error and tolerates a record's evidence failure, so the missing body must come before the bound.
-  const { creationAssessment } = require('../internal/runtime/creation-consistency');
-  const preflight = () => {
-    const original = progress.MAX_FRONTIER_BYTES;
-    try {
-      progress.MAX_FRONTIER_BYTES = largest - 1;
-      return f.store.transaction(() => creationAssessment(f.store, { resourceOnly: true }));
-    } finally {
-      progress.MAX_FRONTIER_BYTES = original;
-    }
-  };
-  // A superseded body past the verification's own bound, met before the missing one, does not hide it.
-  const hydration = require('../internal/runtime/artifact-hydration');
-  const { requireCondition } = require('../internal/runtime/errors');
-  const verify = hydration.verifyArtifacts;
-  const oversized = checks[0].snapshot.$artifact;
-  t.mock.method(hydration, 'verifyArtifacts', (db, value, pass, ...rest) => {
-    requireCondition(value?.$artifact !== oversized, 'migration-evidence-bound', 'Referenced evidence exceeds the per-body read bound');
-    return verify(db, value, pass, ...rest);
-  });
-  const passedOver = judge();
-  hydration.verifyArtifacts.mock.restore();
+  // A body two check invocations share, the latest one read and the earlier one superseded, is named once.
+  const sharedId = checks.at(-1).snapshot.$artifact;
+  f.store.db.prepare('DELETE FROM artifacts WHERE id=?').run(sharedId);
+  const shared = judge();
+  const bounded = judge(1);
 
-  // Assert: superseded evidence is not charged, but it is still verified, also when the bound ends the judgment.
-  const unreadable = entry => entry.kind === 'evidence' && /Referenced evidence could not be read: Referenced immutable evidence is missing/.test(entry.message);
+  // Assert: the completion's saved verdict is served without a judgment, superseded evidence is neither charged nor read, and lost or
+  // oversized evidence that the judgment reads makes the record undischarged with a cause that names it.
+  assert.deepEqual({ verdicted: served.verdicted, outcome: served.judgment.outcome }, { verdicted: true, outcome: 'discharged' });
   assert.deepEqual([judged.outcome, judged.causes], ['discharged', []], JSON.stringify(judged));
-  assert.notEqual(damaged.outcome, 'discharged', JSON.stringify(damaged));
-  assert.ok(damaged.causes.some(unreadable), JSON.stringify(damaged.causes));
-  assert.ok(bounded.causes.some(entry => entry.code === 'progress-history-limit'), JSON.stringify(bounded.causes));
-  assert.ok(bounded.causes.some(unreadable), JSON.stringify(bounded.causes));
-  assert.doesNotThrow(preflight, 'The preflight meets the missing body, a record-local evidence failure, before the bound');
-  assert.ok(passedOver.causes.some(unreadable), JSON.stringify(passedOver.causes));
-  assert.ok(passedOver.causes.some(entry => entry.code === 'migration-evidence-bound'), JSON.stringify(passedOver.causes));
-  assert.deepEqual(shared.causes.filter(entry => /could not be read/.test(entry.message)).map(entry => entry.message), ['Referenced evidence could not be read: Accounting artifact is missing or changed'], JSON.stringify(shared.causes));
+  assert.deepEqual([damaged.outcome, damaged.causes], ['discharged', []], JSON.stringify(damaged));
+  assert.notEqual(shared.outcome, 'discharged', JSON.stringify(shared));
+  assert.deepEqual(shared.causes.filter(entry => /could not be read/.test(entry.message)).map(entry => entry.message), [`Referenced evidence could not be read: Referenced evidence ${sharedId} is missing`], JSON.stringify(shared.causes));
+  assert.notEqual(bounded.outcome, 'discharged', JSON.stringify(bounded));
+  assert.ok(bounded.causes.some(entry => entry.code === 'evidence-bound'), JSON.stringify(bounded.causes));
 });

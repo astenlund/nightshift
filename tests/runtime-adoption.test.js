@@ -223,12 +223,31 @@ test('a terminated child without whole-operation evidence is not proof of quiesc
   assert.equal(workerTermination(f.root, worker, f.store.read(), { ownerAlive: () => false }), null);
 });
 
+test('after /clear on Claude Code, a new session in the former owner\'s live process takes over the running run, and another live process cannot', async t => {
+  // Arrange
+  const earlier = { host: 'claude', session: 'session-before-clear' };
+  const f = await fixture(t, { controller: earlier, mechanism: fixtureContinuation('claude') });
+  const otherProcess = { pid: 4103, created: '300', name: 'claude.exe' };
+  f.live.add(otherProcess.pid);
+  const adopt = overrides => f.call({ action: 'adopt', runId: f.created.id, previousController: earlier, authority: 'User directs adoption after /clear' }, target, overrides);
+  assert.deepEqual(f.store.read().controllerClaim.process, targetProcess);
+
+  // Act
+  await assert.rejects(adopt({ nativeOwner: () => otherProcess }), { code: 'controller-not-inactive' });
+  const adopted = await adopt();
+
+  // Assert
+  assert.equal(f.live.has(targetProcess.pid), true, 'the shared process is still live');
+  assert.deepEqual(adopted.controller, target);
+  assert.equal(adopted.status, 'stopped');
+  assert.deepEqual(f.store.read().adoption.eligibility.controller.process, targetProcess);
+});
+
 test('new review staff cannot include any former controller after adoption', async t => {
   const f = await fixture(t);
   await f.call({ action: 'stop', kind: 'user-stop', reason: 'User paused' });
   await f.adopt();
   await f.call({ action: 'resume', authority: 'User resumes' });
-  await f.call({ action: 'continuation', mechanism: fixtureContinuation(target.host) });
   await assert.rejects(f.call({ action: 'worker', worker: { id: 'former', session: source.session, assignment: 'Independent review', role: 'reviewer', writes: [] } }), { code: 'nonindependent-worker' });
   await f.call({ action: 'worker', worker: { id: 'fresh', session: 'fresh-reviewer', assignment: 'Independent review', role: 'reviewer', writes: [] } });
 });
