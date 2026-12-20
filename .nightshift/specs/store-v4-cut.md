@@ -90,6 +90,7 @@ The suite of commitment 19 runs through the public operations, not through inter
 Beyond the suite:
 
 - Setup, unwrap, Ready and `tools/fortnight.js` work in a project that holds only an old store, only a v4 store, or both, and setup applies template edits in each.
-- An installed-host check on each host covers setup, trust of the new hook text, a Stop reminder, an update during a run and, on Claude Code, `/clear`. What is not checked is marked provisional in the release notes.
+- An installed-host check on each host covers setup, trust of the new hook text, a Stop reminder, an update during a run and, on Claude Code, `/clear`, including the warning that the handover gives before a takeover or close when no SessionStart notice appeared. What is not checked is marked provisional in the release notes.
+- The deterministic tests show that when a rule change leaves more records to judge than one pass can read, each attempt keeps at least one verdict that the next attempt uses, and that two releases judging by different rules in turn both reach every record without removing each other's verdicts; the suite cannot change the rule of a real build.
 - The release gate passes, and its manifest check cannot be skipped because a file was renamed.
 - The release notes state the lines of shipped code and the instruction words before and after the cut. The cut is expected to remove far more code than it adds.
