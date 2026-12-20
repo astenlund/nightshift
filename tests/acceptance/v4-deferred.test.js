@@ -1,7 +1,7 @@
 'use strict';
 
 // The three points that the user deferred from the spec to this suite on 2026-12-17, as the feature record's section "For the
-// acceptance suite" lists them. These cases fail until the cut lands, except where a case notes that 3.3.58 already behaves as v4 must.
+// acceptance suite" lists them. These cases failed on 3.3.58 until the cut landed in 4.0.0, except where a case notes that 3.3.58 already behaves as v4 must.
 
 const assert = require('node:assert/strict');
 const test = require('node:test');

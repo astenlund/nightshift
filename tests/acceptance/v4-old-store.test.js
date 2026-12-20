@@ -1,6 +1,6 @@
 'use strict';
 
-// Acceptance evidence, "An old store" (commitments 1 and 2). These cases fail until the cut lands.
+// Acceptance evidence, "An old store" (commitments 1 and 2). These cases failed on 3.3.58 until the cut landed in 4.0.0.
 
 const assert = require('node:assert/strict');
 const test = require('node:test');

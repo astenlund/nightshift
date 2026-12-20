@@ -12,7 +12,7 @@ node --test "tests/acceptance/*.test.js"
 
 Node reads each argument of `node --test` as a file or a glob pattern, so the folder name alone runs nothing. A single file runs the same way, for example `node --test tests/acceptance/differential.test.js`. The suite needs Git and `tar` on the path. It takes about 11 to 20 minutes or more, because every scenario drives real release-service and runtime processes.
 
-CI runs `node --test "tests/*.test.js"`, which does not reach this folder. Until the cut lands, the v4 cases fail by design, so the suite stays out of CI. The cut moves the suite into CI once its v4 cases pass.
+CI runs `node --test "tests/acceptance/*.test.js"` as a step of its own, after the deterministic suite, since `node --test "tests/*.test.js"` does not reach this folder.
 
 ## How it works
 
@@ -92,7 +92,7 @@ The spec states behavior without naming every refusal code, action and status fi
 | `v4-refusals.test.js` | Refusals | The launcher keeps a started release's refusal; missing arguments, where the refusal's fields name the missing argument and a refusal for a valid key without a request file does not blame the registration identity, a malformed registration key, which the refusal's fields name as malformed, and a request on standard input outside hook mode, which the refusal's fields name as the cause beside the missing request file; a registry journal that is present at the launcher's first inspection and gone at every later one; a handover over an old store with a stopped record, which 3.3.58 refuses with a message that sends the user to migration inventory, and whose refusal on the candidate offers the leave decision and names no deleted operation, in its ways or in its text |
 | `v4-deferred.test.js` | The feature record's deferred points | A Codex controller's native goal is still recorded; the next run after an update is served by, uses and names the updated release, on both hosts; `compact-history` is gone, and Ready offers no compaction, neither for the project's new store nor over an old store whose compaction 3.3.58 left for the user to finish, whose store and backup keep their bytes through setup and Ready; the report of old work offers to leave it and says that the work continues only on 3.3.x |
 
-Some cases already pass on 3.3.58, because 3.3.58 already behaves as the spec requires. The case names say so where that is expected. `expect-v4-failures.js` checks that every other v4 case fails on its v4 assertion and that every case named as already passing passes.
+Some cases name 3.3.58 in parentheses, because 3.3.58 already behaved as the spec requires; the others failed on 3.3.58 by design until the cut landed in 4.0.0.
 
 ### What the continuation cases cannot drive
 

@@ -20,5 +20,6 @@ jobs:
       - run: node skills/ready/ready.test.js
       - run: node skills/init-backlog/unwrap.test.js
       - run: node --test "tests/*.test.js"
+      - run: node --test "tests/acceptance/*.test.js"
       - if: github.event_name != 'workflow_dispatch'
         run: node tools/release-gate.js --baseline ${{ github.event.pull_request.base.sha || github.event.before }}

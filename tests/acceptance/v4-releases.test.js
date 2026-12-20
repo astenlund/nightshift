@@ -1,6 +1,6 @@
 'use strict';
 
-// Acceptance evidence, "Releases" (commitments 13 to 17). These cases fail until the cut lands, except where a case notes that 3.3.58
+// Acceptance evidence, "Releases" (commitments 13 to 17). These cases failed on 3.3.58 until the cut landed in 4.0.0, except where a case notes that 3.3.58
 // already behaves as v4 must.
 
 const assert = require('node:assert/strict');

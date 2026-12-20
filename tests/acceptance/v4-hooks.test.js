@@ -1,7 +1,7 @@
 'use strict';
 
 // Acceptance evidence, "Hook evidence" and "After /clear" (commitments 11 and 12). Hook evidence is read from status, so its cases run
-// on both hosts; the cases about the continuation record and /clear concern Claude Code alone. These cases fail until the cut lands.
+// on both hosts; the cases about the continuation record and /clear concern Claude Code alone. These cases failed on 3.3.58 until the cut landed in 4.0.0.
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
