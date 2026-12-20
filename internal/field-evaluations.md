@@ -27,6 +27,13 @@ During release preparation, inspect every active entry. Record the maintainer's 
 - Evidence context: `.nightshift/reports/assessment-applicability-20261104.md` in the resolved maintainer source clone, not in the installed payload. Record subsequent evaluation decisions in a durable report before retiring these instructions; use a source-clone reference until a published decision has a stable link.
 - Observation provenance: `2026-11-04-assessment-applicability-codex-unexercised-01a1a62b.md`, qualified by the candidate implementation report; it records an unexercised relevance path, not successful relevance validation. Later observations are the evidence report's field observations.
 
+### codex-native-goal
+
+- Introduced: 4.0.0.
+- Original question: in actual work, does a Codex controller attempt its native persistent goal before it records the continuation outcome, now that a Claude Code controller records none and the runtime checks only the recorded outcome?
+- Instruction locations: [handover skill](../skills/handover/SKILL.md), marker `Field evaluation: codex-native-goal`, beside the native-goal step, which asks the controller to say in the morning report whether it attempted the goal before recording the outcome and which goal state it observed; [session retrospective](../skills/revise-lore/SKILL.md#session-retrospective), the same marker, which files that observation in Nightshift's maintainer inbox. The acceptance suite's README, `tests/acceptance/README.md`, lists a manual check of this attempt, which stays a fallback beside these instructions.
+- Retirement evidence: Codex-controlled deliveries in ordinary work whose morning reports show the attempt before the recorded outcome, or the maintainer's acceptance of the residual uncertainty. The maintainer decides whether the evidence warrants retirement. Deterministic fixtures alone do not establish model-owned behavior.
+
 ## Retired
 
 No evaluations retired yet.

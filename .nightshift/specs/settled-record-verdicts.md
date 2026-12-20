@@ -1,5 +1,7 @@
 # Settled-record verdicts at delivery creation
 
+Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitment 5 of the cut saves the verdict in the write that completes or closes a record and keeps at least one new verdict per pass, commitment 6 bases the gate on agreement with the latest history row rather than on accounting and provenance, and commitment 4 deletes the retired-record and legacy checks that verdicts covered. The rest of this spec stays as history.
+
 ## Outcome and authority
 
 The delivery creation gate stops re-proving, at every handover, what it already proved about records that have not changed since. Once the gate has judged a record settled, it records a verdict bound to that record's revision and stored bytes, and later gates confirm the verdict from metadata instead of parsing, replaying and re-judging the record. The gate's work then follows what changed since it last ran rather than the project's whole history, so the 64 MiB input allowance bounds the records still in play instead of every record the store has ever held.

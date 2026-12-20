@@ -1,5 +1,7 @@
 # The post-completion closing hold
 
+Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitments 5 and 6 of the cut judge the closing outcome without accounting or provenance and save it as a verdict when the record completes, and commitment 7 gives an unavailable delivery whose evidence is lost or too large a route through `close`. The rest of this spec stays as history.
+
 ## Outcome and authority
 
 A completed delivery whose closing record still owes post-completion closing work holds the project's next handover back. Today the hold is hard to see and, without the owning session, cannot be cleared: Ready lists a complete record only while it is the current selection and its morning report awaits its recipient, `handover` refuses a held delivery with `overlapping-run` or `delivery-consistency-unavailable`, depending on which of the gate's checks the held work trips, without naming the record; status does not say that the record blocks the next handover, and for holds such as a failed or uncovered closing check it reads the closing review's next step as null; and `close-manifest` answers `close-not-needed` for every complete record. This design makes the hold visible wherever a session meets it and gives the user an explicit route to drop the held work through the administrative close.

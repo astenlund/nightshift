@@ -1,5 +1,7 @@
 # Compact run history
 
+Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitment 3 of the cut starts the v4 store compact and deletes `compact-history`, its offers in Ready and its leftover handling, and commitment 1 keeps every v4 operation from writing, moving or deleting an old store or the files a compaction left beside it. The rest of this spec stays as history.
+
 ## Outcome and boundary
 
 Stop run history from costing a full state copy per revision, for new revisions and for every existing run, retired runs included, without changing any byte a reader, hash or certificate sees. It realizes the storage part of the bug [Run store keeps a full state copy for every revision](../BUGS.md#run-store-keeps-a-full-state-copy-for-every-revision). The bug's other parts, shrinking what a state carries (its repeated `commitments` copies and its finished workers, checks, reviews and findings), change what states hold and are outside this spec.

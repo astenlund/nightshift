@@ -1,5 +1,7 @@
 # Ready run-state notices
 
+Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitment 3 of the cut deletes the compaction notice and its offers, commitment 2 adds the unfinished work of old stores to Ready's run state, and commitment 4 drops the retirement and accounting reads that Ready's close offer used. The rest of this spec stays as history.
+
 This spec governs [Ready offers to pick up an interrupted run](../features/ready-interrupted-run-pickup.md), including the settled questions the user revisited on 2026-11-01, and folds in a notice for run history that has not been compacted, which [Compact run history](compact-run-history.md) made possible. It does not cover closing a record without its remaining lifecycle, which [Close settled records](close-settled-records.md) and [The post-completion closing hold](post-completion-closing-hold.md) govern; the close offer they add rides beside each record as `close`.
 
 ## Outcome

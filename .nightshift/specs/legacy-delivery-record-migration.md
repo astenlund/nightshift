@@ -1,5 +1,7 @@
 # Legacy delivery record migration
 
+Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitment 4 of the cut deletes the retirement and migration of legacy records with their inventory, manifests, raw inspection and certificates, and commitment 2 replaces them for stores of earlier releases with a read-only report of unfinished work that the user settles with a recorded decision. The rest of this spec stays as history.
+
 ## Intent and boundary
 
 Nightshift provides a reusable way to retire delivery records saved without independent schema-2 accounting by an older retained release, regardless of when the record was written. Retirement is an explicit user disposition of historical obligations. It does not manufacture accounting provenance or assert that a completed status proves discharge. The original run state, history and artifacts remain stored. A new handover is allowed only after every surviving delivery is either authenticated by the current creation gate or covered by a current, valid legacy retirement decision, and the selected delivery has no separate pending report obligation.

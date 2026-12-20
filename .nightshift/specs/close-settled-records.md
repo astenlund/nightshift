@@ -1,5 +1,7 @@
 # Close settled records
 
+Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitment 14 of the cut deletes the older-release guard with its acknowledged records and activation checks, commitment 4 deletes the accounting checks and keeps only `close-manifest` and `close` behind the administrative entry, commitment 7 lets `close` settle a record whose evidence is lost or too large and name that evidence, and commitment 12 applies the takeover rule after `/clear` to `close`. The rest of this spec stays as history.
+
 ## Outcome
 
 Give the user a supported, final way to close a delivery run or standalone review context whose work they consider settled, without running its remaining lifecycle. A closed record ends in a new terminal status, `closed`, distinct from `complete`: it records that the user dropped the record's remaining obligations, in their own words, not that those obligations were discharged. Every current consumer treats a closed record as finished and final, like a retired one, and no operation of the current release can change it afterwards; Write guard names the narrow older-release paths this does not cover. This governs the feature [Close settled records](../FEATURES_HISTORY.md), which graduated from the Exploring draft "Close a stopped record the user considers settled", widened by the decisions below to running records whose owner has ended.

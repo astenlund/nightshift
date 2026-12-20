@@ -545,8 +545,8 @@
     },
     {
       "path": "internal/template-text/index.js",
-      "bytes": 25365,
-      "sha256": "60216a381f3e16ae52069f05316a25512fe591b196600b339cf1f9eba793c487"
+      "bytes": 25342,
+      "sha256": "b7a7ebc695bf2a25963b406bae7bc3943c4a0a62302ec44c8afcf9e848b24dda"
     },
     {
       "path": "internal/template-text/storage.js",
@@ -660,8 +660,8 @@
     },
     {
       "path": "skills/ready/ready.js",
-      "bytes": 86498,
-      "sha256": "917af7afb44506e8328204280a31fe8343a474425ce2c4feb55116c522c1d952"
+      "bytes": 86509,
+      "sha256": "e86d60ca065d89bfc6d3a89d6720f454d1f72804a6a4454aa37be85e8c32ceb4"
     },
     {
       "path": "skills/revise-code/SKILL.md",

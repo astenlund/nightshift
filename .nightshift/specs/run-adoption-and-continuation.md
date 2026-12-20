@@ -1,5 +1,7 @@
 # Run adoption and renewed continuation
 
+Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitments 8 to 11 of the cut move the reminder cap outside the revisioned state, let progress reports and recorded waits write no revision, and replace the continuation outcome that a Claude Code controller recorded with hook evidence in status; commitment 4 deletes the reminder accounting and provenance; commitment 12 adds the takeover after `/clear`; and commitments 14 and 16 drop the adoption compatibility matrix and let a session that takes over a run work with that run's release. The rest of this spec stays as history.
+
 User-facing governing scope: [Executive version](run-adoption-and-continuation-executive.md). This document supplies the supporting technical design; technical refinements must preserve the agreed executive commitments.
 
 Status: supporting technical design under the executive scope approved on 2026-09-21, when the user said "scope looks good, handing over". The stopped/open-chat and abandoned-running inactivity decisions remain agreed. The user subsequently granted 4,000,000 aggregate tokens for live-model acceptance verification, including retries and interrupted-attempt exposure, excluding ordinary implementation and independent reviews. Reliable accounting is required before spending. The updated governing artifacts require cumulative independent assessment before implementation; material additions beyond the executive scope require a user decision. Publication is not authorized.

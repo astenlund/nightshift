@@ -13,8 +13,8 @@
 //
 //   { indexes, ready, blocked, external, exploring, structuralErrors, notices, runState, inbox, release }
 //
-// runState is the project's open runs and run-store compaction state from
-// internal/runtime/run-overview.js; it never affects the other fields or --check.
+// runState is the project's open runs and the unfinished work of old run stores
+// from internal/runtime/run-overview.js; it never affects the other fields or --check.
 // inbox lists the project inbox's reports and other entries by name, or is null
 // when the inbox is absent; it never affects the other fields or --check either.
 // release names the release running this parser: the version of the session's
@@ -1828,7 +1828,7 @@ function isCleanParse(result) {
   return result.structuralErrors.length === 0 && result.notices.length === 0 && result.indexes.missing.length === 0;
 }
 
-// The project's open runs and compaction state ride beside the backlog result without touching its notices, errors or exit code.
+// The project's open runs and the work left in old stores ride beside the backlog result without touching its notices, errors or exit code.
 function readRunState(projectRoot, context) {
   try {
     return require('../../internal/runtime/run-overview').overview(fs.realpathSync.native(projectRoot), { context });

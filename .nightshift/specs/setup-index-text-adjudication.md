@@ -1,5 +1,7 @@
 # Setup adjudicates index text that differs from its template
 
+Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitment 4 of the cut deletes retirement certificates, so setup no longer looks for them in a run store and no longer holds back an edit for a certificate-bound destination. The rest of this spec stays as history.
+
 ## Problem
 
 Setup writes an init-backlog template only for a backlog file that is missing (`initialize` in `internal/setup.js` skips every existing file). Guidance added to a template later, such as the fold rule of the 3.3.13 batch, therefore never reaches an existing project, guidance a template later drops stays in every existing index, and running setup again changes neither. The user directed on 2026-10-19 that whenever setup runs and an index's text differs from its template, the difference is presented to the user for adjudication, and later the same day decided that container headings are not compared, that differences are presented one question per file, that a kept difference is remembered until its template text changes, and that the plugin ships a list of retired template guidance so that text a template dropped is presented for removal.

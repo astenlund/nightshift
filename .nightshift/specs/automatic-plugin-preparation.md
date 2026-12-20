@@ -1,5 +1,7 @@
 # Automatic Nightshift preparation
 
+Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitment 11 of the cut replaces the hook-integration observation with hook evidence in status, commitments 14 and 15 delete activations and hook generations and keep the hook text the same in every v4 release, and commitment 16 selects the release by run rather than by session binding. The rest of this spec stays as history.
+
 ## Agreement and outcome
 
 The user approved automatic preparation on first use, retained releases for every installed operation, Ready and Exploring without continuation activation, and user-facing interruptions only for necessary host actions or unrecoverable preparation failures. The work began attended; the user subsequently invoked handover and granted 4,000,000 aggregate tokens for live testing, including retries. Actual continuation capabilities and limitations are recorded in the run. Publication is not authorized. Use Opus for Claude work while Fable is unavailable; supported fresh Astra assessments may supply the existing review gate. The original retained-release design remains authoritative except for the explicit changes below.

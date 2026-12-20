@@ -1,5 +1,7 @@
 # Retained Nightshift releases
 
+Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitments 13 to 18 of the cut delete hook generations, activations, the adoption compatibility matrix and the retirement, recovery and collection of retained copies, give every v4 release one hook text naming one bootstrap path, let a run keep the release that created it while other work uses the installed release, end support for sessions bound to 3.3.x, and make the launcher name the cause of a refusal. The rest of this spec stays as history.
+
 The [run-adoption and renewed-continuation design](run-adoption-and-continuation.md) amends controller bindings, retained references and recovery under its executive governing scope. The commitments below include those amendments; their actual delivery and per-host evidence remain qualified in the [adoption report](../reports/run-adoption-and-continuation-20260921.md). The original retained-release observations remain historical evidence, not proof of the later adoption branches.
 
 Governing design. Acceptance and delivery state are recorded in the runtime run, not inferred from this document's presence. The user agreed the retained-release direction, granted 16,000,000 aggregate live-probing tokens, and approved host-level setup with "host-level sounds good". The run began attended and the user subsequently handed it over for unattended delivery. There is no publication authority.
