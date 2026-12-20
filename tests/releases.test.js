@@ -590,22 +590,13 @@ test('the bootstrap refuses a missing or unreadable request file while the calle
   const value = fixture(t);
   const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
-  const refuse = (args, written) => new Promise(resolve => {
-    const child = spawn(process.execPath, [setup.bootstrap, setup.registration, ...args], { cwd: value.project, windowsHide: true });
-    t.after(() => child.kill());
-    const started = Date.now();
-    let stderr = '';
-    child.stderr.on('data', chunk => { stderr += chunk; });
-    const timer = setTimeout(() => child.kill(), 20000);
-    child.on('close', code => { clearTimeout(timer); resolve({ code, elapsed: Date.now() - started, refusal: stderr.trim() ? JSON.parse(stderr.trim().split('\n').at(-1)) : null }); });
-    if (written) child.stdin.write(written);
-  });
+  const refuse = bootstrapRefusal(t, setup.bootstrap, value.project);
   const piped = JSON.stringify({ action: 'run', entry: 'runtime', session: 'owner', project: value.project, request: { action: 'status' } });
 
   // Act
-  const missing = await refuse([]);
-  const unreadable = await refuse([path.join(value.root, 'absent-request.json')]);
-  const carried = await refuse([], piped);
+  const missing = await refuse([setup.registration]);
+  const unreadable = await refuse([setup.registration, path.join(value.root, 'absent-request.json')]);
+  const carried = await refuse([setup.registration], piped);
 
   // Assert
   for (const [what, outcome, problem, input] of [['missing', missing, 'missing', undefined], ['unreadable', unreadable, 'malformed', undefined], ['missing with a request written', carried, 'missing', 'standard-input']]) {
@@ -617,6 +608,47 @@ test('the bootstrap refuses a missing or unreadable request file while the calle
     assert.equal(outcome.refusal.input, input);
   }
 });
+
+// The carried launcher fix: a request piped to a call whose registration key is missing or malformed is reported as well, while hook
+// mode, whose input belongs on standard input, never reports it.
+test('the bootstrap reports a request on standard input when the registration key is missing or malformed, outside hook mode', async t => {
+  // Arrange
+  const value = fixture(t);
+  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const setup = await service.setup({ host: 'codex', profile: value.profile });
+  const refuse = bootstrapRefusal(t, setup.bootstrap, value.project);
+  const piped = JSON.stringify({ action: 'run', entry: 'runtime', session: 'owner', project: value.project, request: { action: 'status' } });
+  const hookInput = JSON.stringify({ session_id: 'owner', cwd: value.project, hook_event_name: 'Stop' });
+
+  // Act
+  const missing = await refuse([], piped);
+  const malformed = await refuse(['not-a-key', path.join(value.root, 'request.json')], piped);
+  const hook = await refuse(['not-a-key', '--hook'], hookInput);
+
+  // Assert
+  for (const [what, outcome, problem, input] of [['missing', missing, 'missing', 'standard-input'], ['malformed', malformed, 'malformed', 'standard-input'], ['malformed in hook mode', hook, 'malformed', undefined]]) {
+    assert.equal(outcome.code, 1, `${what}: the bootstrap exited on its own with a refusal: ${JSON.stringify(outcome)}`);
+    assert.equal(outcome.refusal.error, 'launcher-arguments-invalid');
+    assert.equal(outcome.refusal.argument, 'registration-key');
+    assert.equal(outcome.refusal.problem, problem);
+    assert.equal(outcome.refusal.input, input, what);
+  }
+});
+
+// Spawns the bootstrap with `args` after its path, writes `written` to a standard input that stays open, and resolves with the exit code,
+// the elapsed time and the refusal that the bootstrap printed last on standard error.
+function bootstrapRefusal(t, bootstrap, cwd) {
+  return (args, written) => new Promise(resolve => {
+    const child = spawn(process.execPath, [bootstrap, ...args], { cwd, windowsHide: true });
+    t.after(() => child.kill());
+    const started = Date.now();
+    let stderr = '';
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    const timer = setTimeout(() => child.kill(), 20000);
+    child.on('close', code => { clearTimeout(timer); resolve({ code, elapsed: Date.now() - started, refusal: stderr.trim() ? JSON.parse(stderr.trim().split('\n').at(-1)) : null }); });
+    if (written) child.stdin.write(written);
+  });
+}
 
 // Commitment 14: the cleanup guidance tells the user to keep every copy a registration starts from, so status names that copy for each
 // registration, and for a pending one the copy that its interrupted setup would start.

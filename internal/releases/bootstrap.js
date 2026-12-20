@@ -126,8 +126,9 @@ function hookFailure(owned, error) {
 // How long a refused call waits for a request on standard input, so that a caller that leaves an unused input open still gets the refusal.
 const STDIN_PROBE_MS = 1000;
 
-// Whether a request arrived on standard input, asked only when the request file is refused. A console carries none. The probe takes the
-// first chunk or waits STDIN_PROBE_MS at most, and then closes the stream, so that an input the caller keeps open never holds the refusal.
+// Whether a request arrived on standard input, asked only when the call's arguments are refused outside hook mode. A console carries
+// none. The probe takes the first chunk or waits STDIN_PROBE_MS at most, and then closes the stream, so that an input the caller keeps
+// open never holds the refusal.
 async function stdinCarriesData() {
   try {
     if (fs.fstatSync(0).isCharacterDevice()) return false;
@@ -154,19 +155,21 @@ async function stdinCarriesData() {
 async function readCall(argv) {
   const registrationKey = argv[2];
   const hook = argv[3] === '--hook';
-  const refuseRequestFile = async (problem, statement) => {
-    const piped = await stdinCarriesData();
-    throw new RouterError('launcher-arguments-invalid', `${statement}${piped ? '; a request arrived on standard input, which only hook mode reads' : ''}. ${USAGE}`, { argument: 'request-file', problem, ...(piped ? { input: 'standard-input' } : {}) });
+  // Hook input belongs on standard input, so a call that names --hook in either place never reports it.
+  const hookMode = hook || argv[2] === '--hook';
+  const refuse = async (argument, problem, statement) => {
+    const piped = !hookMode && await stdinCarriesData();
+    throw new RouterError('launcher-arguments-invalid', `${statement}${piped ? '; a request arrived on standard input, which only hook mode reads' : ''}. ${USAGE}`, { argument, problem, ...(piped ? { input: 'standard-input' } : {}) });
   };
-  requireValue(typeof registrationKey === 'string' && registrationKey.length > 0, `The registration key is missing. ${USAGE}`, 'launcher-arguments-invalid', { argument: 'registration-key', problem: 'missing' });
-  requireValue(/^[a-f0-9]{64}$/.test(registrationKey), `The registration key is malformed: expected 64 lowercase hexadecimal digits. ${USAGE}`, 'launcher-arguments-invalid', { argument: 'registration-key', problem: 'malformed' });
-  if (!hook && !(typeof argv[3] === 'string' && argv[3].length > 0)) await refuseRequestFile('missing', 'The request file is missing');
+  if (!(typeof registrationKey === 'string' && registrationKey.length > 0)) await refuse('registration-key', 'missing', 'The registration key is missing');
+  if (!/^[a-f0-9]{64}$/.test(registrationKey)) await refuse('registration-key', 'malformed', 'The registration key is malformed: expected 64 lowercase hexadecimal digits');
+  if (!hook && !(typeof argv[3] === 'string' && argv[3].length > 0)) await refuse('request-file', 'missing', 'The request file is missing');
   let bytes;
   try {
     bytes = fs.readFileSync(hook ? 0 : argv[3]);
   } catch (error) {
     if (hook) throw error;
-    await refuseRequestFile('malformed', `The second argument ${JSON.stringify(argv[3])} is neither --hook nor a readable request file (${error.code ?? error.message})`);
+    await refuse('request-file', 'malformed', `The second argument ${JSON.stringify(argv[3])} is neither --hook nor a readable request file (${error.code ?? error.message})`);
   }
   requireValue(bytes.length <= 4 * 1024 * 1024, 'Nightshift request exceeds its bound');
 
