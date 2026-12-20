@@ -3,9 +3,10 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { RunStore } = require('./store');
+const { RunStore, storeFile } = require('./store');
 const { obligationBrief, reportNotice, transition } = require('./lifecycle');
 const { exhaustedLimit } = require('./limits');
+const reminders = require('./reminders');
 
 function projectRoot(cwd) {
   let current = path.resolve(cwd);
@@ -39,8 +40,7 @@ function sessionStartContext(context) {
   return { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } };
 }
 
-// The message with which Stop lets a turn end, or null while the run has work that its controller can do, which draws a reminder. The
-// Stop handler and the store's recheck inside the reminder transaction both read it, so the two cannot disagree.
+// The message with which Stop lets a turn end, or null while the run has work that its controller can do, which draws a reminder.
 function yieldMessage(brief) {
   const quiet = brief.next.length === 0 && brief.workers.length === 0;
   const idle = quiet && !brief.finalReconciliationPending;
@@ -48,8 +48,7 @@ function yieldMessage(brief) {
   const userBlockersOnly = brief.blockers.every(entry => entry.blocker.kind === 'user-decision');
   // A conversational pause: the only way forward is an answer from the user, so ask instead of closing first.
   const decisions = idle && userBlockersOnly && brief.blockers.length > 0;
-  // The morning report ends on its triage question, so follow-ups that await the user's disposition are a wait on the user as well,
-  // whether or not the reply that records delivery has arrived. With none left, the remaining closing work is the controller's again.
+  // The morning report ends on its triage question, so follow-ups that await the user's disposition are a wait on the user as well.
   const triage = quiet && userBlockersOnly && brief.closing.stage === 'triage' && brief.followups.length > 0;
   if (decisions || triage) {
     return [
@@ -63,10 +62,20 @@ function yieldMessage(brief) {
   return null;
 }
 
-function reminderEligible(state, root) {
-  if (state.status !== 'running' || !state.handover || exhaustedLimit(state)) return false;
-  // The recheck runs inside the reminder transaction and reads no conditions, so it derives none.
-  return yieldMessage(obligationBrief(state, root, { verifyFreshness: false, conditions: false })) === null;
+// The Stop hook's reading of a run, without the project's write lock: another writer never ends continuation (commitment 10).
+function stop(store, state, root, input) {
+  if (!state.handover) return {};
+  const brief = conditions => obligationBrief(state, root, { verifyFreshness: false, conditions });
+  const message = yieldMessage(brief(false));
+  if (message !== null) return { systemMessage: message };
+  // A wait the controller recorded as its last step silences this end of a turn, and is used up by it.
+  const kindsAfter = revision => store.transitions(state.id).filter(row => row.revision > revision).map(row => row.kind);
+  if (reminders.useWait(root, state, input.session_id, kindsAfter)) return {};
+  const token = reminders.tokenOf(store.db, state.id) ?? `revision:${state.revision}`;
+  const result = reminders.remind(root, state.id, token);
+  if (!result.issued) return { continue: false, stopReason: 'Nightshift continuation made no recorded progress after three reminders. Work remains incomplete. Reconcile the saved state before resumption.' };
+
+  return { decision: 'block', reason: continuationContext(brief(true)) };
 }
 
 function handleHook(input) {
@@ -75,20 +84,18 @@ function handleHook(input) {
   const bindingText = `Nightshift session binding: ${input.session_id}. Use this actual session identity when starting an explicitly authorized Nightshift run.`;
   const sessionBinding = starting ? sessionStartContext(bindingText) : {};
   const root = projectRoot(input.cwd);
-  if (!root || !fs.existsSync(path.join(root, '.nightshift/runs/state.sqlite'))) return sessionBinding;
-  const store = new RunStore(root);
-  let ownerKnown = false;
-  try {
-    if (input.hook_event_name === 'Stop') {
-      const row = store.db.prepare('SELECT r.state FROM runs r JOIN active a ON a.id=r.id WHERE a.singleton=1').get();
-      if (row) {
-        const candidate = JSON.parse(row.state);
-        ownerKnown = candidate.root === store.root && (candidate.kind ?? 'delivery') === 'delivery' && candidate.controller?.session === input.session_id;
-      }
+  if (!root) return sessionBinding;
+  // Hook events are recorded per session outside the revisioned state, as evidence that the hooks run (commitment 11).
+  if (['SessionStart', 'Stop'].includes(input.hook_event_name) && fs.existsSync(path.join(root, '.nightshift'))) {
+    try { reminders.recordHookEvent(fs.realpathSync.native(root), input.session_id, input.hook_event_name); } catch {
+      // Evidence that cannot be recorded leaves the session unconfirmed, which never refuses work.
     }
+  }
+  if (!fs.existsSync(storeFile(root, 'delivery'))) return sessionBinding;
+  const store = new RunStore(root);
+  try {
     const state = store.read(undefined, { hydrate: false });
-    if (!state || state.controller.session !== input.session_id) return sessionBinding;
-    ownerKnown = true;
+    if (!state || state.controller.session !== input.session_id) return starting ? sessionStartContext([bindingText, ...clearedNotice(state, input)].join('\n')) : sessionBinding;
     // Nothing else is restored for a finished run; reportNotice owes no notice for a closed one, so SessionStart gives the binding only.
     if (['complete', 'stopped', 'closed'].includes(state.status)) return starting ? sessionStartContext(withReportNotice(bindingText, reportNotice(state, root))) : sessionBinding;
     const exhausted = exhaustedLimit(state);
@@ -96,34 +103,21 @@ function handleHook(input) {
       store.update(state.controller, state.revision, 'limit-reached', current => transition(current, { action: 'stop', kind: 'resource-limit', reason: exhausted }));
       return { continue: false, stopReason: exhausted };
     }
-    if (input.hook_event_name === 'Interrupt') {
-      store.update(state.controller, state.revision, 'user-interrupt', current => transition(current, { action: 'stop', kind: 'user-stop', reason: 'The host reported an explicit user interruption' }));
-      return {};
-    }
-    const brief = conditions => obligationBrief(state, root, { verifyFreshness: false, conditions });
-    if (input.hook_event_name === 'Stop') {
-      const protectedRun = Boolean(state.handover);
-      if (!protectedRun) return {};
-      // Whether the turn may end reads no conditions; only the continuation the reminder returns carries them.
-      const message = yieldMessage(brief(false));
-      if (message !== null) return { systemMessage: message };
-      const result = store.remind(state.controller, state.revision, current => reminderEligible(current, root));
-      if (!result.issued) {
-        if (result.reason === 'ineligible') return {};
-        const reason = result.reason === 'exhausted' ? 'Nightshift continuation made no recorded progress after three reminders.' : `Nightshift automatic continuation accounting is unavailable (${result.diagnostic}).`;
-        return { continue: false, stopReason: `${reason} Work remains incomplete. Reconcile the saved state and continuation failure before resumption.` };
-      }
-      const reminded = result.state;
-      // The reminder write advances the revision, so the resumed controller's brief is built from the state it wrote.
-      return { decision: 'block', reason: continuationContext(obligationBrief(reminded, root, { verifyFreshness: false })) };
-    }
-    if (starting) return sessionStartContext(withReportNotice(continuationContext(brief(true)), reportNotice(state, root)));
+    if (input.hook_event_name === 'Stop') return stop(store, state, root, input);
+    if (starting) return sessionStartContext(withReportNotice(continuationContext(obligationBrief(state, root, { verifyFreshness: false, conditions: true })), reportNotice(state, root)));
     if (input.hook_event_name === 'PreCompact') return { systemMessage: 'Nightshift saved state is authoritative for outstanding commitments, findings, evidence and ownership. Reconcile it after compaction.' };
     return {};
-  } catch (error) {
-    if (ownerKnown && input.hook_event_name === 'Stop') return { continue: false, stopReason: `Nightshift automatic continuation accounting could not be established (${error.code ?? 'state-unavailable'}). Work remains incomplete; reconcile the saved state before resumption.` };
-    throw error;
   } finally { store.close(); }
+}
+
+// The SessionStart notice after `/clear` on Claude Code (commitment 12): the project's run is marked running and its owner is an earlier
+// session of the process that this hook observed, so this window's earlier session owns the run.
+function clearedNotice(state, input) {
+  if (!state || state.status !== 'running' || state.controller.host !== 'claude' || !input.ownerProcess) return [];
+  const claimed = state.controllerClaim?.process;
+  if (!claimed || claimed.pid !== input.ownerProcess.pid || claimed.created !== input.ownerProcess.created) return [];
+
+  return [`Nightshift run ${state.id} is still running and is owned by this window's earlier session ${state.controller.session}. Return to that session with /resume, or take the run over in this session: ask the user, then adopt it with the previous controller ${JSON.stringify(state.controller)}, or close it through the administrative close.`];
 }
 
 async function main() {
@@ -139,11 +133,11 @@ async function main() {
 }
 
 if (require.main === module) {
-  main().catch(error => {
+  main().catch(() => {
     // A failed state check is not permission to announce completion.
     process.stdout.write(JSON.stringify({}) + '\n');
     process.exitCode = 0;
   });
 }
 
-module.exports = { handleHook, projectRoot };
+module.exports = { handleHook, projectRoot, yieldMessage };

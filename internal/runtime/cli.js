@@ -23,8 +23,6 @@ const { ADOPTION_PROTOCOL, assertControllerClaim, controllerClaim, forbiddenRevi
 const { reservedCheck, reservedOperation } = require('./operations');
 const { continuesRecord, lineageOf, resolveContinuation } = require('./continuation');
 const { information, inspectionFailureDetail } = require('../releases/processes');
-const { LegacyInventory } = require('./legacy-inventory');
-const { tableNames } = require('./legacy-store');
 const { captureReviewModel, reviewModelsForFindings, reviewModelDigest } = require('./review-model');
 const { governedBy, resolveGovernance } = require('./spec-readiness');
 
@@ -47,30 +45,16 @@ function history(store, request) {
   return store.history(id, { fromRevision: from, toRevision: to });
 }
 
-function legacyFollowupBrief(store) {
-  if (store.kind !== 'delivery' || !tableNames(store.db).has('legacy_retirements')) return null;
-  try {
-    const items = new LegacyInventory(store.root, store.db).retiredFollowups();
-
-    return { status: 'available', total: items.length, items: items.slice(0, 20), truncated: items.length > 20 };
-  } catch (error) {
-    return { status: 'unavailable', reason: error.message };
-  }
-}
-
 // A completed delivery cannot be adopted and its owning session may be gone, so another admitted session of the same project,
 // in the run's resource mode and store, may record the recipient's reply to its morning report. Nothing else is opened to it.
-// Reads a status record in full and, for a complete delivery, its closing outcome, its retirement and whether it is the selection, all
-// in one read transaction so they describe one revision. A record-local failure is the record's Unavailable outcome, never discharged; a damaged store is refused.
+// Reads a status record in full and, for a complete delivery, its closing outcome and whether it is the selection, all in one read
+// transaction so they describe one revision. A record-local failure is the record's Unavailable outcome, never discharged.
 function statusRead(store, runId) {
   if (store.kind !== 'delivery') return { state: store.read(runId), judged: null };
   store.db.exec('BEGIN');
   try {
-    // A damaged store is refused as a whole before any of its records is read.
-    require('./legacy-store').requireIntactStore(store.db);
     const state = store.read(runId);
     if (!state || state.status !== 'complete') return { state, judged: null };
-    if (store.isRetired(state.id)) return { state, judged: { retired: true } };
     const outcomes = require('./delivery-outcome');
     // The per-record judgment is total, so a refusal here is the store's own, which status reports as a store-level refusal.
     const entry = outcomes.readOutcomes(store.db, store.root, { ids: [state.id], inTransaction: true }).byId.get(state.id) ?? null;
@@ -87,7 +71,6 @@ function statusRead(store, runId) {
 // read transaction ends, on the state that transaction read.
 function handoverOutcome(state, judged, dependencies) {
   if (!judged) return undefined;
-  if (judged.retired) return { retired: true };
   const outcomes = require('./delivery-outcome');
 
   return outcomes.brief(state.id, judged.judgment, outcomes.routesFor(state, judged.judgment, { current: judged.current, dependencies }).routed);
@@ -136,6 +119,8 @@ async function execute(root, request, dependencies = {}) {
   const creatingDelivery = request.action === 'handover' && Object.hasOwn(request, 'tasks');
   const openingReview = request.action === 'open-review';
   if (openingReview) reviewInput(request);
+  // The user's decision to leave the unfinished work of old stores belongs to the project rather than to a run (commitment 2).
+  if (request.action === 'leave-old-work') return require('./old-store-gate').leaveOldWork(root, request);
   const store = target.kind === 'review'
     ? new ReviewStore(root, { create: openingReview, contextId: request.reviewContextId })
     : new RunStore(root, { create: creatingDelivery });
@@ -151,18 +136,21 @@ async function execute(root, request, dependencies = {}) {
       }
       // Every run created through the runtime carries the docs gate; only fixtures reproducing earlier releases create one without it.
       requireCondition(request.runId === undefined || store.read()?.id === request.runId, 'wrong-run', 'An acceptance selector must name the actual current delivery');
-      const created = store.create({ ...request, resources, resourceMode: resources ? 'bound' : 'development', controllerClaim: controllerClaim(request.controller, observation, 0), docsGate: true, minorClosureAtFreshGate: true, integration: dependencies.resourceContext?.integration });
+      const created = store.create({ ...request, resources, resourceMode: resources ? 'bound' : 'development', controllerClaim: controllerClaim(request.controller, observation, 0), docsGate: true, minorClosureAtFreshGate: true });
+      // A Claude Code handover tells the user when no SessionStart event shows that the hooks run (commitment 11), and every handover names
+      // the release its run uses, so a session that loaded another release's skills learns which instructions apply.
+      const hookEvidence = created.kind === 'delivery' ? require('./reminders').hookEvidence(store.root, created) : null;
+      const release = dependencies.resourceContext?.release ?? null;
 
       // The scratch status carries the warning that .tmp is not ignored before any agent writes scratch there.
-      return { ...created, controllerReady: created.status === 'running', scratch: scratchStatus(store.root) };
+      return { ...created, controllerReady: created.status === 'running', hookEvidence, ...(release ? { release } : {}), scratch: scratchStatus(store.root) };
     }
     if (store.kind === 'review') request = { ...request, runId: store.contextId, taskId: request.taskId ?? REVIEW_TARGET };
     if (request.action === 'status') {
       const { state, judged } = statusRead(store, request.runId);
       requireCondition(state, 'missing-state', 'No saved Nightshift run');
-      const legacyFollowups = legacyFollowupBrief(store);
       // The judgment beside its brief gives each cause's needs, from which the conditions name the owner's ways for that cause.
-      return { ...obligationBrief(state, state.root, { handoverOutcome: handoverOutcome(state, judged, dependencies), handoverJudgment: judged?.judgment }), ...(legacyFollowups ? { legacyFollowups } : {}) };
+      return obligationBrief(state, state.root, { handoverOutcome: handoverOutcome(state, judged, dependencies), handoverJudgment: judged?.judgment });
     }
     if (request.action === 'history') return history(store, request);
     if (request.action === 'inspect') return store.read(request.runId);
@@ -179,11 +167,20 @@ async function execute(root, request, dependencies = {}) {
     const ownedBy = actor => state.controller.session === actor?.session && state.controller.host === actor?.host;
     if (request.action === 'report-delivered' && store.kind === 'delivery' && state.status === 'complete' && !ownedBy(request.actor)) return confirmCompletedReport(store, state, request, resources);
     const currentResources = executionResources(state);
-    if (currentResources) requireCondition(state.resourceMode === 'bound' && isDeepStrictEqual(currentResources, resources), 'bound-runtime-required', 'Mutate this run only through its exact retained resource binding for the current execution owner');
+    // An unfinished run is changed only through the release that created it; a run marked complete counts as finished, so its owner's
+    // closing work runs on the installed release, through the same store, registration and session (commitment 16).
+    const sameOwnerBinding = (left, right) => left?.store === right?.store && left?.registration === right?.registration && left?.session === right?.session;
+    if (currentResources) requireCondition(state.resourceMode === 'bound' && (state.status === 'complete' ? sameOwnerBinding(currentResources, resources) : isDeepStrictEqual(currentResources, resources)), 'bound-runtime-required', 'Mutate this run only through its exact retained resource binding for the current execution owner');
     else requireCondition(!resources, 'legacy-release-reconciliation', 'A bound runtime cannot silently adopt a legacy or development run');
     requireCondition(state?.controller.session === request.actor?.session && state.controller.host === request.actor?.host && state.revision === request.revision, 'stale-owner', 'Read current state and reconcile the controller identity before changing or dispatching work');
-    store.integration = dependencies.resourceContext?.integration;
-    require('./continuation-health').observeIntegration(state, store.integration);
+    // A recorded wait writes no revision and covers the next Stop event the runtime observes (commitment 10).
+    if (request.action === 'record-wait') {
+      requireCondition(store.kind === 'delivery', 'delivery-required', 'Only a delivery run records a wait');
+      requireCondition(typeof request.reason === 'string' && request.reason.trim(), 'invalid-request', 'record-wait.reason must be nonempty text');
+      const wait = require('./reminders').recordWait(store.root, state, request.actor.session, request.reason);
+
+      return { ...obligationBrief(store.read()), recordedWait: { reason: wait.reason, recordedAt: wait.recordedAt } };
+    }
     if (store.kind === 'review' && (request.action === 'repair' || request.action === 'dispose' && request.disposition === 'implement')) assertRepairScope(store.root, request.actor, state);
     assertAction(state, request);
     if (['claim-controller', 'resume'].includes(request.action)) {
@@ -297,14 +294,17 @@ async function execute(root, request, dependencies = {}) {
         const held = continuation?.kind === 'resumed' ? { session: continuation.session, host: candidates[0].host } : { session: null };
         current.workers.push({ id, registeredRevision: current.revision + 1, ...held, ...selection, role: request.review.kind === 'skeptic' ? 'skeptic' : 'reviewer', assignment: closing ? 'Assess the closing tracking edits' : 'Assess ' + task.title, taskId: task.id, writes: [], status: 'starting', phase: 'reserved', artifactDirectory: `.nightshift/runs/reviews/${id}`, runnerPid: process.pid, helperProcess, resources: currentResources, controller: { ...state.controller }, continues: continuesRecord(continuation), lineage: continuation?.lineage ?? id });
         if (closing && !isReviewContext(current)) {
-          current.workers.at(-1).progressOrigin = require('./discharge').origin(current, 'record');
           current.workers.at(-1).progressBinding = structuredClone(task.progressBinding);
           current.workers.at(-1).closingOccurrence = task.occurrence ?? null;
         }
       });
-      const updateWorker = change => store.update(request.actor, store.read().revision, 'dispatch-progress', current => {
+      // A worker's progress writes no revision (commitment 9); its result does, as the dispatch's one further history row.
+      const updateWorker = change => store.recordProgress(registered.id, id, change);
+      const finishWorker = change => store.update(request.actor, store.read().revision, 'dispatch-finished', current => {
         const worker = current.workers.find(candidate => candidate.id === id);
         Object.assign(worker, change);
+        current.dispatches = (current.dispatches ?? 0) + (worker.attemptsLaunched ?? 0);
+        delete worker.attemptsLaunched;
       });
       try {
         updateWorker({ phase: 'preparing' });
@@ -330,22 +330,23 @@ async function execute(root, request, dependencies = {}) {
           onSession: continuation?.kind === 'resumed' ? undefined : session => updateWorker({ session }),
           onFinalizing: () => updateWorker({ phase: 'finalizing' }),
           onPrepared: assignment => updateWorker({ snapshotDigest: assignment.snapshot.digest, reviewModelDigest: reviewModelDigest(assignment.reviewModel), coveredTaskIds: assignment.coveredTaskIds, commitments: assignment.commitments, baseSha: assignment.baseSha, relevance: require('./relevance').relevanceBinding(assignment.relevance) }),
-          onAttempt: () => store.update(request.actor, store.read().revision, 'model-attempt', current => {
+          onAttempt: () => {
+            const current = store.read();
             assertAction(current, request);
-            requireCondition(!exhaustedLimit(current, { dispatch: true }), 'resource-limit', 'The authorized model-dispatch allowance has been reached');
-            current.dispatches = (current.dispatches ?? 0) + 1;
-            current.workers.find(worker => worker.id === id).phase = 'launching';
-          }),
+            const launched = current.workers.find(worker => worker.id === id).attemptsLaunched ?? 0;
+            requireCondition(!exhaustedLimit({ ...current, dispatches: (current.dispatches ?? 0) + launched }, { dispatch: true }), 'resource-limit', 'The authorized model-dispatch allowance has been reached');
+            updateWorker({ attemptsLaunched: launched + 1, phase: 'launching' });
+          },
           deadlineUtc: state.limits?.deadlineUtc,
           operationDeadlineUtc: dependencies.resourceContext?.operationDeadlineUtc,
           timeoutMs: attemptTimeoutMs,
         }, dependencies);
-        updateWorker({ host: result.receipt.host, model: result.receipt.model, effort: result.receipt.effort, session: result.receipt.session, status: 'complete', receipt: result.receiptFile });
+        finishWorker({ host: result.receipt.host, model: result.receipt.model, effort: result.receipt.effort, session: result.receipt.session, status: 'complete', receipt: result.receiptFile });
         const held = beforeEditing(task, result.receipt, skepticFindings ?? []);
 
         return held ? { ...result, beforeEditing: held } : result;
       } catch (error) {
-        updateWorker({ status: error.code === 'termination-unverified' ? 'unverified' : 'failed', evidence: error.message });
+        finishWorker({ status: error.code === 'termination-unverified' ? 'unverified' : 'failed', evidence: error.message });
         throw error;
       }
     }
@@ -365,17 +366,7 @@ async function execute(root, request, dependencies = {}) {
     }
     let prepared = request;
     if (request.action === 'review') {
-      // Only a closing record without an occurrence identity needs the accounting origin, and unreadable accounting establishes none.
-      const originOf = () => {
-        try {
-          const accounting = new (require('./progress-store').ProgressStore)(store);
-          return new (require('./provenance-store').ProvenanceStore)(accounting).read(store.read(undefined, { hydrate: false }))?.bindings?.record ?? null;
-        } catch (error) {
-          if (!(error instanceof require('./errors').RunError)) throw error;
-          return null;
-        }
-      };
-      const review = admitReviewReceipt(store.root, state, request.taskId, request.receipt, originOf);
+      const review = admitReviewReceipt(store.root, state, request.taskId, request.receipt, () => null);
       const task = targetById(state, request.taskId);
       const existing = task.reviews.find(candidate => candidate.requestId === review.requestId);
       if (existing) {
@@ -396,7 +387,7 @@ async function execute(root, request, dependencies = {}) {
       requireCondition(receipt.dialogue && receipt.kind !== 'skeptic', 'dialogue-receipt-required', 'The dialogue operation imports a reviewer\'s dialogue reply; a skeptic\'s reply is imported with validate');
       prepared = { ...request, reply: { requestId: receipt.requestId, lineage: lineageOf(receipt), session: receipt.session, message: receipt.dialogue.message, positions: receipt.positions, kind: receipt.kind, snapshot: receipt.snapshot, contextSnapshot: receipt.contextSnapshot, commitmentBinding: commitmentBindingFor(receipt.commitments) } };
     }
-    const result = store.update(request.actor, request.revision, request.action, (state, integration) => transition(state, prepared, integration));
+    const result = store.update(request.actor, request.revision, request.action, current => transition(current, prepared));
     return obligationBrief(result);
   } finally { store.close(); }
 }

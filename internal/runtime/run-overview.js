@@ -4,13 +4,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { requireValue } = require('../releases/io');
-const { RUN_STORE_WAIT_MS, STORE_VERSIONS } = require('./store');
-const { COMPACT_VERSION } = require('./history-store');
-const { BACKUP, SIDECARS, STORES } = require('./history-compaction');
+const { RUN_STORE_WAIT_MS, STORE_VERSION } = require('./store');
+const { RUNS, SIDECARS, STORES } = require('./store-files');
 const { parseReviewState, reviewDatabase } = require('./review-inventory');
 
 const MAX_STATE_BYTES = 64 * 1024 * 1024;
-const COMPACTION_FLOOR_BYTES = 64 * 1024 * 1024;
 const OPENER_CODES = new Set(['run-resource-state-unavailable', 'review-resource-state-unavailable']);
 const BUSY_MESSAGE = 'A SQLite journal, WAL or shared-memory file survives beside the store';
 const BOUND_MESSAGE = 'Current run states exceed the 64 MiB overview bound';
@@ -18,16 +16,16 @@ const BOUND_MESSAGE = 'Current run states exceed the 64 MiB overview bound';
 // A run store commit keeps readers out while it writes. Launcher operations wait for it as the runtime's own store connections
 // do; a hook's preliminary read, made before it knows whether the session owns a run, passes no wait and keeps its earlier bound.
 function runDatabase(root, waitMs = RUN_STORE_WAIT_MS) {
-  const file = path.join(root, '.nightshift/runs/state.sqlite');
+  const file = path.join(root, RUNS, STORES.delivery);
   if (!fs.existsSync(file)) return null;
   const stat = fs.lstatSync(file);
   requireValue(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1, 'run-resource-state-unavailable', 'Run database is not an ordinary file');
   const database = new DatabaseSync(file, { readOnly: true });
   try {
     database.exec(`PRAGMA busy_timeout=${waitMs};`);
-    // Only formats whose records the runtime reads can be inventoried; anything else holds retirement and collection back.
+    // Only the format this runtime writes can be inventoried; the stores of earlier formats are listed through old-stores.js.
     const version = database.prepare('PRAGMA user_version').get().user_version;
-    requireValue(version > 0 && STORE_VERSIONS.includes(version), 'run-resource-state-unavailable', `Unsupported run database version ${version}`);
+    requireValue(version === STORE_VERSION, 'run-resource-state-unavailable', `Unsupported run database version ${version}`);
   } catch (error) {
     database.close();
     throw error;
@@ -119,16 +117,12 @@ function describe(store, state, current, context, dependencies, outcome = null) 
 }
 
 // Close eligibility as Ready can judge it from a running or stopped record, independently of the pickup's adoption-only routing: the
-// status, the adoption-eligibility evidence and, for a delivery, the saved accounting marker. The older-release guard is left to
-// close-manifest.
+// status and the adoption-eligibility evidence.
 function closeOffer(record, state, dependencies) {
-  const { accountingRemedy, closeVerdict } = require('./close');
   if (!['running', 'stopped'].includes(state.status)) return null;
-  const verdict = closeVerdict(state, dependencies);
-  if (!verdict.eligible) return { offer: 'none', reason: verdict.code, message: verdict.message };
-  if (record.store === 'delivery' && state.progress?.status !== 'current') return { offer: 'none', reason: 'close-accounting-unavailable', message: `Its saved accounting is not current: ${accountingRemedy(state.status, { saved: true })}` };
+  const verdict = require('./close').closeVerdict(state, dependencies);
 
-  return { offer: 'close' };
+  return verdict.eligible ? { offer: 'close' } : { offer: 'none', reason: verdict.code, message: verdict.message };
 }
 
 function reportOwed(state, current) {
@@ -157,17 +151,8 @@ function unavailableFrom(store, error) {
   return { store, code: OPENER_CODES.has(error?.code) ? error.code : 'run-overview-unavailable', message: error?.message ?? String(error) };
 }
 
-function compactionEntry(store, file, version, rows) {
-  const bytes = fs.statSync(file).size;
-  const backup = fs.existsSync(file + BACKUP);
-  const due = version < COMPACT_VERSION && bytes >= COMPACTION_FLOOR_BYTES && !backup;
-  const blockedBy = !due ? [] : rows === null ? null : rows.filter(state => state.status === 'running').map(state => state.id);
-
-  return { store, version, bytes, backup, due, finishDue: version === COMPACT_VERSION && backup, blockedBy };
-}
-
 function readStore(root, definition, context, dependencies, result) {
-  const file = path.join(root, '.nightshift/runs', definition.file);
+  const file = path.join(root, RUNS, definition.file);
   if (SIDECARS.some(suffix => fs.existsSync(file + suffix))) {
     result.unavailable.push({ store: definition.store, code: 'run-overview-busy', message: BUSY_MESSAGE });
     return;
@@ -185,32 +170,23 @@ function readStore(root, definition, context, dependencies, result) {
     // One read transaction holds every row a record is built from, the closing-outcome scan's included, so they share one snapshot;
     // it ends before any record is described.
     database.exec('BEGIN');
-    const version = database.prepare('PRAGMA user_version').get().user_version;
     const total = database.prepare('SELECT coalesce(sum(length(CAST(state AS BLOB))), 0) AS bytes FROM runs').get().bytes;
     if (total > MAX_STATE_BYTES) {
       result.unavailable.push({ store: definition.store, code: 'run-overview-bound', message: BOUND_MESSAGE });
-      result.compaction.push(compactionEntry(definition.store, file, version, null));
       return;
     }
-    // A damaged delivery store is refused as a whole, listed unavailable, before any of its records is read; the byte bound above
-    // still comes first.
-    if (definition.store === 'delivery') require('./legacy-store').requireIntactStore(database);
     const states = database.prepare('SELECT id, state FROM runs').all().map(row => definition.parse(row, root));
     const active = definition.store === 'delivery' ? database.prepare('SELECT id FROM active WHERE singleton=1').get()?.id ?? null : null;
-    const retirements = definition.store === 'delivery' && database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='legacy_retirements'").get();
-    const retired = new Set(retirements ? database.prepare('SELECT run_id FROM legacy_retirements').all().map(row => row.run_id) : []);
     const records = [];
-    const judged = definition.store === 'delivery' && states.some(state => state.status === 'complete' && !retired.has(state.id)) ? scanOutcomes(database, root, result) : new Map();
+    const judged = definition.store === 'delivery' && states.some(state => state.status === 'complete') ? scanOutcomes(database, root, result) : new Map();
     // Every row is read; the eligibility checks below inspect processes, which must not hold the store's read transaction open.
     database.exec('ROLLBACK');
     for (const state of states) {
-      if (retired.has(state.id)) continue;
       const current = definition.store === 'delivery' && state.id === active;
       const outcome = judged.get(state.id)?.judgment ?? null;
       if (isOpen(state, current, outcome)) records.push(describe(definition.store, state, current, context, dependencies, outcome));
     }
     result.records.push(...records);
-    result.compaction.push(compactionEntry(definition.store, file, version, states));
   } catch (error) {
     // Once the opener has admitted the store, a failure is a read error, even when a state check throws an opener's code.
     result.unavailable.push({ store: definition.store, code: 'run-overview-unavailable', message: error?.message ?? String(error) });
@@ -220,13 +196,16 @@ function readStore(root, definition, context, dependencies, result) {
   }
 }
 
-// Read-only summary of a project's open delivery runs and review contexts and its run stores' compaction state, for Ready. Apart from
-// the whole-store check, which reads a surviving accounting table when the other is missing, only the closing-outcome scan of complete
-// deliveries reads history, artifacts and accounting tables, in a read-only transaction that writes no verdict; a store it cannot read
-// is listed as unavailable, never as empty, and a store-level scan shortfall is a notice.
+// Read-only summary of a project's open delivery runs and review contexts, for Ready, and the unfinished work of its old stores that no
+// decision covers (oldStore, or null). Only the closing-outcome scan of complete deliveries reads history and artifacts, in a read-only
+// transaction that writes no verdict; a store it cannot read is listed as unavailable, never as empty, and a store-level scan
+// shortfall is a notice.
 function overview(root, { context = null, dependencies = {} } = {}) {
-  const result = { records: [], compaction: [], unavailable: [], notices: [] };
+  const result = { records: [], unavailable: [], notices: [], oldStore: null };
   for (const definition of DEFINITIONS) readStore(root, definition, context, dependencies, result);
+  try { result.oldStore = require('./old-store-gate').readyList(root); } catch (error) {
+    result.unavailable.push({ store: 'old', code: 'old-store-unavailable', message: error?.message ?? String(error) });
+  }
 
   return result;
 }

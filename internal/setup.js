@@ -7,8 +7,8 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { spawnSync } = require('node:child_process');
 const { hash, projectFile } = require('./runtime/evidence');
-const { RunStore, requireCondition, safeDirectory } = require('./runtime/store');
-const { UnresolvedPathError, hasUnsupportedPathLiterals, relocated, relocationMoves, rewriteReferences } = require('./migration-references');
+const { requireCondition, safeDirectory, storeFile } = require('./runtime/store');
+const { UnresolvedPathError, hasUnsupportedPathLiterals, relocationMoves, rewriteReferences } = require('./migration-references');
 const { discoverUnwrapArtifacts, recoveryDiagnostics, recoverPendingUnwrap } = require('./backlog-catalog');
 const { isLockName, acquireLock, inspectLock } = require('./unwrap-lock');
 const { RECOVERY_SUFFIX } = require('./unwrap-recovery');
@@ -19,7 +19,10 @@ const { REVIEW_MODEL_PATH } = require('./review-model');
 const { applyInbox, validateInboxChoice } = require('./setup-inbox');
 
 const BACKLOG_FILES = ['FEATURES.md', 'BUGS.md', 'QUICK_WINS.md', 'PATTERNS.md', 'FEATURES_HISTORY.md', 'BUGS_HISTORY.md', 'QUICK_WINS_HISTORY.md'];
-const OWNED_DIRECTORIES = ['features', 'bugs', 'patterns', 'inbox', 'plans', 'specs', 'runs'];
+// A run store is never moved: v4 reads an old store where 3.3.x left it and keeps its own beside it.
+const OWNED_DIRECTORIES = ['features', 'bugs', 'patterns', 'inbox', 'plans', 'specs'];
+// Paths of an old run store that a 3.3.x setup journal may still name; v4 setup leaves them alone.
+const OLD_RUNS = '.claude/runs/';
 
 const LITERAL_PATHSPEC_COMMANDS = ['ls-files', 'add'];
 
@@ -160,9 +163,9 @@ function excludedReference(file, policy) {
   return ['.tmp/', '.nightshift/setup/', '.nightshift/runs/', '.claude/runs/'].some(prefix => file.startsWith(prefix)) || ['AGENTS.md', 'CLAUDE.md', '_AGENTS.md', '_CLAUDE.md'].includes(file) || matchesPurpose(file, policy.excludeReferences ?? []);
 }
 
+// Migration moves backlog files, so no v4 run may be writing while it does. Old stores are not read: their sessions are not supported.
 function assertQuiescent(root) {
-  for (const home of ['.claude', '.nightshift']) {
-    const file = projectFile(root, home + '/runs/state.sqlite');
+  for (const file of [storeFile(root, 'delivery')]) {
     if (!fs.existsSync(file)) continue;
     const database = new DatabaseSync(file, { readOnly: true });
     try {
@@ -263,6 +266,8 @@ class Setup {
       this.db.prepare('INSERT INTO migration VALUES (1, ?)').run(JSON.stringify(state));
     }
     this.assertJournalRoot(state);
+    // A journal that a 3.3.x setup left may still name the move of an old run store; v4 setup neither copies nor removes it.
+    state = { ...state, files: state.files.filter(move => !move.source.startsWith(OLD_RUNS)), directories: state.directories.filter(directory => !`${directory}/`.startsWith(OLD_RUNS)) };
     const policy = state.policy ?? migrationPolicy({});
     for (const key of ['ownership', 'excludeReferences', 'historicalReferences', 'activeReferences']) if (options[key] !== undefined) requireCondition(require('node:util').isDeepStrictEqual(options[key], policy[key]), 'migration-policy-drift', 'Resume using the saved ownership and reference policy; reconcile conflicting instructions first');
     const remaining = () => {
@@ -271,7 +276,6 @@ class Setup {
     };
     if (state.status === 'complete') {
       requireCondition(remaining().length === 0, 'new-legacy-content', 'New legacy files appeared after migration; reconcile them before starting work');
-      this.rebindRun(state);
       // Keep the original root in the journal to authenticate a later relocation with the same lock.
       return { ...state, root: this.root };
     }
@@ -310,7 +314,6 @@ class Setup {
     state.status = 'relocated';
     record();
     this.updateReferences(state, { ...options, ...policy });
-    this.rebindRun(state);
     this.preservePolicies(state);
     const leftovers = remaining();
     requireCondition(leftovers.length === 0, 'new-legacy-content', 'New legacy files appeared during migration; reconcile writers before proceeding');
@@ -354,42 +357,6 @@ class Setup {
       }
     }
     return [...new Set(unresolved)];
-  }
-
-  rebindRun(migration) {
-    if (!migration.files.some(move => move.source === '.claude/runs/state.sqlite')) return;
-    const store = new RunStore(this.root);
-    try {
-      const saved = store.read();
-      if (!saved || saved.homeMigration?.to === '.nightshift') return;
-      const moves = relocationMoves(migration);
-      const translate = value => {
-        if (typeof value !== 'string') return value;
-        const absolute = path.isAbsolute(value);
-        const relative = absolute ? path.relative(this.root, value).split(path.sep).join('/') : value;
-        const suffixAt = relative.search(/[?#]/);
-        const name = suffixAt < 0 ? relative : relative.slice(0, suffixAt);
-        const mapped = relocated(name, moves);
-        if (mapped === name) return value;
-        return (absolute ? path.join(this.root, mapped) : mapped) + (suffixAt < 0 ? '' : relative.slice(suffixAt));
-      };
-      store.update(saved.controller, saved.revision, 'project-home-migrated', state => {
-        for (const task of state.tasks) {
-          if (task.agreement.spec) task.agreement.spec = translate(task.agreement.spec);
-          for (const reference of task.probeEvidence ?? []) reference.path = translate(reference.path);
-          for (const finding of task.findings) if (finding.route) finding.route = translate(finding.route);
-          // Historical snapshots/receipts retain original provenance. Relocated inputs
-          // and commitments must be checked again through the normal review gate.
-          task.requirementsRevision = state.revision + 1;
-        }
-        for (const worker of state.workers) {
-          for (const key of ['artifactDirectory', 'receipt']) if (worker[key]) worker[key] = translate(worker[key]);
-          worker.writes = worker.writes.map(translate);
-        }
-        for (const followup of state.followups) if (followup.route) followup.route = translate(followup.route);
-        state.homeMigration = { from: '.claude', to: '.nightshift', previousRevision: state.revision };
-      });
-    } finally { store.close(); }
   }
 
   updateReferences(state, options) {
@@ -537,7 +504,8 @@ function initialize(root, options = {}) {
       completed.push(...recoverPendingUnwrap([path.join(root, '.nightshift')]));
     }
     const migration = setup.apply(options);
-    for (const directory of ['features', 'bugs', 'patterns', 'runs']) safeDirectory(setup.root, '.nightshift/' + directory, true);
+    for (const directory of ['features', 'bugs', 'patterns']) safeDirectory(setup.root, '.nightshift/' + directory, true);
+    require('./runtime/store-files').runsDirectory(setup.root);
     for (const file of BACKLOG_FILES) {
       const target = projectFile(setup.root, '.nightshift/' + file);
       if (fs.existsSync(target)) continue;

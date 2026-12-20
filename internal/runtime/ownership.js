@@ -127,12 +127,19 @@ function workerTermination(root, worker, state, dependencies = {}, nativePath) {
 
 // Read-only: Ready runs it with an empty request to decide whether to offer adoption, so it never changes the state.
 // Request validation by nativeEvidenceRequests still throws; only inactivity that cannot be proven is an ineligible verdict.
+// Whether a live former controller process is the requesting session's own process on Claude Code: after /clear a new session starts in
+// the same process, and the host describes each session as its own process, so the earlier session can no longer act (commitment 12).
+function clearedOwner(state, claim, requester) {
+  return state.controller.host === 'claude' && requester?.host === 'claude' && requester.session !== state.controller.session && processIdentity(requester.process) && requester.process.pid === claim.process.pid && requester.process.created === claim.process.created;
+}
+
 function adoptionEligibility(state, request, dependencies = {}) {
   let controller = null;
   if (state.status === 'running') {
     const claim = isReviewContext(state) ? state.ownerObservation : state.controllerClaim;
     if (!isDeepStrictEqual(claim?.controller, state.controller) || !processIdentity(claim?.process)) return { eligible: false, code: 'controller-activity-unknown', message: 'The running source has no usable controller claim; stop it through its owner or preserve the blocked run' };
-    if ((dependencies.ownerAlive ?? processes.ownerAlive)(claim.process, state.root) !== false) return { eligible: false, code: 'controller-not-inactive', message: 'The exact former controller process is live or its inactivity is unknown' };
+    const requester = dependencies.requester ?? null;
+    if (!clearedOwner(state, claim, requester) && (dependencies.ownerAlive ?? processes.ownerAlive)(claim.process, state.root) !== false) return { eligible: false, code: 'controller-not-inactive', message: 'The exact former controller process is live or its inactivity is unknown' };
     controller = structuredClone(claim);
   }
   const nativeEvidence = nativeEvidenceRequests(state, request);
@@ -165,7 +172,9 @@ function adoptState(state, request, resources, dependencies = {}) {
     requireCondition(resources === null && previousResources === null, 'adoption-resource-conflict', 'Development adoption cannot convert a bound or legacy run');
     if (state.operationReservations !== ADOPTION_PROTOCOL) text(request.quiescenceEvidence, 'adoption.quiescenceEvidence: factual accounting of legacy development operations');
   }
-  const verdict = adoptionEligibility(state, request, dependencies);
+  // The adopting session's own process, which the takeover after /clear compares with the former controller's claim.
+  const observed = state.controller.host === 'claude' && request.actor.host === 'claude' ? observeController(state.root, request.actor, dependencies) : null;
+  const verdict = adoptionEligibility(state, request, { ...dependencies, requester: observed?.process ? { ...request.actor, process: observed.process } : null });
   requireCondition(verdict.eligible, verdict.code, verdict.message);
   const eligibility = { sourceStatus: state.status, controller: verdict.controller, workers: verdict.workers, quiescenceEvidence: request.quiescenceEvidence ?? null };
   const adoption = { previousController: { ...state.controller }, controller: { ...request.actor }, previousExecutionResources: previousResources, executionResources: resources, authority: request.authority, observedRevision: state.revision, revision: state.revision + 1, observedAt: new Date().toISOString(), eligibility };

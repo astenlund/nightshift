@@ -3,16 +3,23 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { admitEntry } = require('../releases/entry');
-const { isMigrationAction } = require('./migration-actions');
+const { createHash } = require('node:crypto');
+const { admitEntry, validateContext } = require('../releases/entry');
+const { isMigrationAction, unknownMigrationMessage } = require('./migration-actions');
 const { requireCondition } = require('./errors');
-const { sha256 } = require('./legacy-store');
+const { close, closeManifest } = require('./close');
 
-function execute(root, request, context) {
-  requireCondition(request && isMigrationAction(request.action), 'invalid-migration-request', 'Choose inventory, manifest, raw-inspect, retire, compact-history, close-manifest or close');
-  requireCondition(!context || context.administrative === true, 'migration-admission-required', 'Use the current administrative migration entry');
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
-  return require('./legacy-migration').execute(root, request, context);
+function execute(root, request, context, dependencies = {}) {
+  requireCondition(request && isMigrationAction(request.action), 'invalid-migration-request', unknownMigrationMessage(request?.action));
+  if (context) {
+    requireCondition(context.administrative === true, 'migration-admission-required', 'Use the current administrative entry');
+    validateContext(context, path.resolve(__dirname, '../..'), root, true, { action: request.action, hash: sha256(Buffer.from(JSON.stringify(request))) });
+  }
+  if (request.action === 'close-manifest') return closeManifest(root, request, context, dependencies);
+
+  return close(root, request, context, dependencies);
 }
 
 function main() {

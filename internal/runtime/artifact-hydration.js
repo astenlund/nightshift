@@ -79,4 +79,38 @@ function verifyArtifacts(db, value, pass, path = new Set()) {
   pass.verified.add(id);
 }
 
-module.exports = { MAX_VERIFIED_BODY_BYTES, hydrateArtifact, verificationPass, verifyArtifacts };
+// The byte allowance of one record's evidence reads in a judgment, and a budget that tracks it. Each distinct body is charged once.
+const MAX_JUDGED_EVIDENCE_BYTES = 8 * 1024 * 1024;
+
+function evidenceBudget(limit = MAX_JUDGED_EVIDENCE_BYTES) {
+  return { bytes: 0, artifacts: new Set(), artifactLimit: limit };
+}
+
+// Reads one stored body by its identity, checking that it still matches it and charging its size to `budget` before reading it, so a
+// body past the allowance is never read. The refusals name the evidence by its identity, which a closed record lists as lost.
+function artifactBody(db, id, budget) {
+  requireCondition(/^[a-f0-9]{64}$/.test(id ?? ''), 'invalid-evidence', 'An evidence identity is malformed');
+  const size = db.prepare('SELECT length(CAST(body AS BLOB)) AS bytes FROM artifacts WHERE id=?').get(id)?.bytes;
+  requireCondition(size !== undefined, 'missing-evidence', `Referenced evidence ${id} is missing`);
+  if (budget && !budget.artifacts.has(id)) {
+    const error = budget.bytes + size > budget.artifactLimit ? Object.assign(new (require('./errors').RunError)('evidence-bound', `Referenced evidence ${id} exceeds the judgment's read allowance`), { limitExceeded: true, evidenceId: id }) : null;
+    if (error) throw error;
+    budget.bytes += size;
+    budget.artifacts.add(id);
+  }
+  const row = db.prepare('SELECT body FROM artifacts WHERE id=?').get(id);
+  requireCondition(row && createHash('sha256').update(row.body).digest('hex') === id, 'changed-evidence', `Referenced evidence ${id} no longer matches its content identity`);
+
+  return JSON.parse(row.body);
+}
+
+// Turns a stored evidence reference into its value, following nested references, within `budget`.
+function resolveArtifact(db, value, budget, seen = new Set()) {
+  if (!value || typeof value !== 'object' || !Object.hasOwn(value, '$artifact')) return value;
+  requireCondition(Object.keys(value).length === 1 && !seen.has(value.$artifact), 'invalid-evidence', 'An evidence envelope is malformed or recursive');
+  seen.add(value.$artifact);
+
+  return resolveArtifact(db, artifactBody(db, value.$artifact, budget), budget, seen);
+}
+
+module.exports = { MAX_JUDGED_EVIDENCE_BYTES, MAX_VERIFIED_BODY_BYTES, artifactBody, evidenceBudget, hydrateArtifact, resolveArtifact, verificationPass, verifyArtifacts };

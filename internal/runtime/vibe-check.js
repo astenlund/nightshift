@@ -70,11 +70,13 @@ function recordedCheck(store, request, helperProcess, dependencies = {}) {
       try { fs.rmSync(isolation.directory, { recursive: true, force: true }); } catch { /* the refusal below names the original cause */ }
       throw error;
     }
-    const update = change => write('operation-progress', state => {
-      const worker = state.workers.find(item => item.id === id);
+    // The check's progress writes no revision (commitment 9); its reservation and its result do.
+    const update = change => {
+      const current = store.read(undefined, { hydrate: false });
+      const worker = current.workers.find(item => item.id === id);
       requireCondition(worker && ['starting', 'running', 'unverified'].includes(worker.status), 'operation-not-active', 'The pre-launch check no longer owns its work');
-      Object.assign(worker, change);
-    });
+      store.recordProgress(current.id, id, change);
+    };
     let termination = null;
     const writeTermination = result => {
       termination = { runId: store.read().id, workerId: id, helperProcess, descendantsReclaimed: result.descendantsReclaimed === true, exitCode: result.code ?? null, observedAt: new Date().toISOString() };

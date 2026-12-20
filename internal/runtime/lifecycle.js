@@ -54,10 +54,9 @@ function closingRecord(baseline, progressBinding) {
   return { id: CLOSING_TARGET, kind: 'closing', occurrence: randomUUID(), baseline, progressBinding: progressBinding ? structuredClone(progressBinding) : null, reviews: [], findings: [], checks: [], probeEvidence: [] };
 }
 
-// Whether asynchronous work pinned to a closing record still belongs to it. A record minted with an occurrence identity is
-// fenced by it; an earlier record without one can only be identified through the accounting origin the work captured.
-function sameClosingRecord(record, pinned, origin) {
-  return record.occurrence ? pinned.closingOccurrence === record.occurrence : Boolean(pinned.progressOrigin) && pinned.progressOrigin === origin;
+// Whether asynchronous work pinned to a closing record still belongs to it: every closing record carries an occurrence identity.
+function sameClosingRecord(record, pinned) {
+  return Boolean(record.occurrence) && pinned.closingOccurrence === record.occurrence;
 }
 
 // Lead assessments a target accepts: a spec task its spec review, a lore task its code review, code and docs tasks either lens, and the
@@ -530,7 +529,6 @@ function recordRetrospective(state, evidence) {
   text(evidence, 'retrospective.evidence');
   resetClosing(state);
   state.closing.retrospectiveEvidence = evidence;
-  state.closing.progressBindings.retrospective = require('./progress').captureClosingBinding(state);
 }
 
 function closingStage(state) {
@@ -1602,8 +1600,13 @@ function light(check) {
 
 const CONTINUATION_REQUIRED = 'Attempt host continuation and record its observed result or failure before dependent work';
 
+// Only a Codex controller records its continuation outcome; on Claude Code the Stop hook's events stand in for it (commitment 11).
+function continuationRequired(state) {
+  return state.kind === 'delivery' && state.controller?.host === 'codex' && !require('./continuation-health').continuationOutcomeCurrent(state);
+}
+
 function continuationRefusal(state) {
-  return state.kind === 'delivery' && !require('./continuation-health').continuationOutcomeCurrent(state) ? refusal('continuation-observation-required', CONTINUATION_REQUIRED, () => [operation('continuation')]) : null;
+  return continuationRequired(state) ? refusal('continuation-observation-required', CONTINUATION_REQUIRED, () => [operation('continuation')]) : null;
 }
 
 function blockedRefusal(task) {
@@ -2133,13 +2136,13 @@ function buildObligationBrief(state, root, options) {
   return {
     id: state.id, kind: recordKind(state), ...(isReviewContext(state) ? { reviewContextId: state.id } : {}), revision: state.revision, status: state.status, controller: state.controller,
     objective: state.objective, authority: state.authority, limits: state.limits, publication: state.publication, hold: state.hold ?? null,
-    ...(!isReviewContext(state) ? { handover: state.handover ?? null, report: reportStatus(state, root, options), continuation: state.continuation ?? null, hookIntegration: state.hookIntegration ?? null } : {}),
+    ...(!isReviewContext(state) ? { handover: state.handover ?? null, report: reportStatus(state, root, options), continuation: state.continuation ?? null, hookEvidence: require('./reminders').hookEvidence(root, state), wait: require('./reminders').latestWait(root, state.id) } : {}),
     scratch: options.verifyFreshness === false ? 'reconcile at acceptance' : scratchStatus(root, state.baseSha ?? null),
     resourceMode: state.resourceMode ?? 'legacy', resources: state.resources ?? null,
     executionResources: require('../releases/entry').executionResources(state), ...(!isReviewContext(state) ? { controllerClaim: state.controllerClaim ?? null } : { ownerObservation: state.ownerObservation ?? null }), adoption: state.adoption ?? null,
     next: ready.map(task => ({
       id: task.id, title: task.title,
-      stage: state.kind === 'delivery' && !require('./continuation-health').continuationOutcomeCurrent(state) ? 'continuation-observation' : task.stage,
+      stage: continuationRequired(state) ? 'continuation-observation' : task.stage,
       agreement: { source: task.agreement.source, outcome: task.agreement.outcome, decisions: task.agreement.decisions, spec: task.agreement.spec, specReviewTaskId: specLink(task) },
       ...(typeof task.agreement.spec === 'string' ? { specAcceptance: specAcceptanceStatus(root, task, options) } : {}),
       unresolvedFindings: unresolvedFindings(task).map(finding => ({ id: finding.id, consequence: finding.consequence, verdict: finding.validation?.verdict ?? null, validationCommitmentsCurrent: finding.validation ? evidenceCommitmentsCurrent(state, task, finding.validation) : null, disposition: finding.disposition, pendingClosure: Boolean(finding.pendingClosure), evidence: finding.evidence.slice(0, 600), ...(surfaceVerdicts(finding) ? { surfaceVerdicts: surfaceVerdicts(finding) } : {}) })),
@@ -2204,7 +2207,7 @@ function assertClosingAction(state, request) {
   const record = targetById(state, request.taskId);
   requireCondition(state.status === 'complete' || state.closing.triageEvidence, 'closing-review-unavailable', 'A closing docs review is admitted once triage evidence is recorded');
   if (state.kind === 'delivery' && state.status === 'running' && !['review', 'validate', 'dialogue'].includes(request.action)) {
-    requireCondition(require('./continuation-health').continuationOutcomeCurrent(state), 'continuation-observation-required', 'Attempt host continuation and record its outcome before new dependent closing execution');
+    requireCondition(!continuationRequired(state), 'continuation-observation-required', 'Attempt host continuation and record its outcome before new dependent closing execution');
   }
   const exhausted = exhaustedLimit(state, { dispatch: request.action === 'dispatch' });
   requireCondition(!exhausted, 'resource-limit', exhausted);
@@ -2289,13 +2292,12 @@ function assertAction(state, request) {
   return withRefusalConditions(state, request, () => checkAction(state, request));
 }
 
-function transition(state, request, integration = null) {
-  return withRefusalConditions(state, request, () => applyTransition(state, request, integration));
+function transition(state, request) {
+  return withRefusalConditions(state, request, () => applyTransition(state, request));
 }
 
-function applyTransition(state, request, integration) {
+function applyTransition(state, request) {
   const task = checkAction(state, request);
-  const dischargeBefore = require('./discharge').capture(state);
   const canonical = ['start-task', 'repair'].includes(request.action) || request.action === 'dispose' && request.disposition === 'implement';
   if (canonical || !isReviewContext(state) && ['claim-controller', 'resume'].includes(request.action)) {
     if (isReviewContext(state)) require('./review-context').assertRepairScope(state.root, state.controller, state);
@@ -2641,13 +2643,14 @@ function applyTransition(state, request, integration) {
       break;
     }
     case 'continuation':
-      state.continuation = continuationForRequest(state, request.mechanism, integration);
+      requireCondition(state.controller.host === 'codex', 'invalid-request', 'A Claude Code controller records no continuation outcome; the Stop hook\'s events show whether it protects the run');
+      state.continuation = continuationForRequest(state, request.mechanism);
       break;
     case 'handover':
       text(request.authority, 'handover.authority');
-      if (request.mechanism !== undefined) {
+      if (request.mechanism !== undefined && state.controller.host === 'codex') {
         // The mechanism travels with the handover so an earlier verified flag is never reused as proof, and one write leaves no partial transition.
-        state.continuation = continuationForRequest(state, request.mechanism, integration);
+        state.continuation = continuationForRequest(state, request.mechanism);
       }
       state.handover ??= { authority: request.authority, revision: state.revision + 1 };
       break;
@@ -2731,7 +2734,6 @@ function applyTransition(state, request, integration) {
     default:
       requireCondition(false, 'invalid-request', unknownActionMessage(request.action));
   }
-  require('./discharge').admittedAction(state, request, dischargeBefore);
 }
 
 module.exports = { causeText, docsCause, reviewGateCause, staleCause, CLOSING_COVERAGE, DIMENSIONS, acceptableAssessment, closingCoverageText, assertAction, closingStage, commitmentBindingFor, commitmentsFor, completeAssessment, dispatchCoverage, coversDimensions, dischargeCauses, dispositionCurrencyOf, findingKind, historicalDischarge, isDocumentationPath, latestChecks, latestClosingReview, leadEntry, obligationBrief, reportNotice, reportStatus, requiresReview, reviewGate, assessedRevision, admitReviewReceipt, admitValidationReceipt, assessmentRoute, continuedImport, importAdmitted, prepareImport, closingWorkerBelongs, deriveConditions, freshAssessmentTask, repairUnseen, repairedAfter, reviewGateFailure, reviewKind, reviewProgress, sameClosingRecord, settled, sharesCumulativeAssessment, targetById, taskById, transition, unresolvedFindings };

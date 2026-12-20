@@ -15,7 +15,6 @@ const { composeFile, sectionOrder, sectionSpan } = require('./compose');
 const { entriesProblem } = require('./entries');
 const { loadRetired, loadTemplates } = require('./templates');
 const { DECISIONS_FILE, decisionsBytes, keyOf, leftoverTemporaries, preservedCopies, preservedPath, readDecisions, replaceAtomically } = require('./storage');
-const { ACTIVE_INDEXES, boundDestinations, plannedChanges } = require('./certificates');
 
 const TEMPLATE_NEWLINE = String.fromCharCode(13, 10);
 const HASH = /^[a-f0-9]{64}$/;
@@ -128,25 +127,14 @@ function decodeIndex(root, file) {
   catch { return { bytes, text: null, recovery: fs.existsSync(target + RECOVERY_SUFFIX) }; }
 }
 
-// The operation a single difference's recommended edit would make, used to find certificate holds before any answer.
-function defaultOperation(difference) {
-  if (difference.kind === 'missing-block') return { type: 'insert-block', difference };
-  if (difference.kind === 'missing-section') return difference.rename ? { type: 'rename', difference } : { type: 'insert-section', difference };
-  if (difference.kind === 'retired-block') return { type: 'remove-block', difference };
-
-  return difference.removable ? { type: 'remove-section', difference } : null;
-}
-
 // What inspect reports about template text (commitment 8). validate runs the Ready parser over the current backlog.
 function inspectTemplates(root, { validate, context = loadContext() } = {}) {
   root = fs.realpathSync.native(root);
   const decisions = readDecisions(root);
   const ready = validate ? validate() : { ok: true, report: { structuralErrors: [] } };
-  const certificates = boundDestinations(root);
   const report = {
     decisionsFile: decisions.status === 'unreadable' ? { status: 'unreadable', reason: decisions.reason, path: DECISIONS_FILE } : { status: decisions.status, path: DECISIONS_FILE },
     ready: ready.ok ? { ok: true, structuralErrors: ready.report.structuralErrors } : { ok: false, error: ready.error },
-    certificates: { status: certificates.status, reason: certificates.reason ?? null },
     leftovers: leftoverTemporaries(root).map(entry => ({ ...entry, safeToDelete: entry.targetState === 'readable' })),
     preserved: preservedCopies(root),
     files: [],
@@ -176,20 +164,9 @@ function inspectTemplates(root, { validate, context = loadContext() } = {}) {
     const holds = [];
     if (index.recovery) holds.push({ reason: 'unwrap-recovery-pending' });
     if (lineEnding(index.text, TEMPLATE_NEWLINE) === null) holds.push({ reason: 'ambiguous-newline' });
-    if (ACTIVE_INDEXES.has(relative(file)) && certificates.status === 'unverifiable') holds.push({ reason: 'certificate-unverifiable' });
     const entry = { file, holds, kept: analysis.differences.filter(difference => kept.has(difference.templateHash)).map(difference => difference.templateHash), count: presented.length };
     if (decisions.status !== 'unreadable' && ready.ok) {
-      entry.differences = presented.map(difference => {
-        const described = describeDifference(difference, analysis, template);
-        const operation = defaultOperation(difference);
-        if (operation && certificates.status === 'ok' && certificates.destinations.length > 0 && ACTIVE_INDEXES.has(relative(file))) {
-          const planned = Buffer.from(composeFile(index.text, analysis, template, [operation], lineEnding(index.text, TEMPLATE_NEWLINE) ?? TEMPLATE_NEWLINE), 'utf8');
-          const { changed } = plannedChanges(root, certificates.destinations, new Map([[relative(file), planned]]));
-          if (changed.length > 0) described.certificateBound = changed.map(change => change.destination);
-        }
-
-        return described;
-      });
+      entry.differences = presented.map(difference => describeDifference(difference, analysis, template));
     }
     report.files.push(entry);
   }
@@ -339,7 +316,6 @@ function adjudicate(root, decisions, { validate, context = loadContext(), earlie
     const backlogInvalid = !ready.ok || ready.report.structuralErrors.length > 0;
     const runKeeps = new Set(decisions.filter(decision => decision.action === 'keep').map(decision => keyOf(decision.file, decision.templateHash)));
     const kept = new Set([...state.kept, ...runKeeps]);
-    const certificates = boundDestinations(root);
     const outcomes = new Map();
     const plans = [];
     for (const decision of decisions.filter(entry => entry.action === 'keep')) outcomes.set(decision, { outcome: 'kept' });
@@ -368,8 +344,7 @@ function adjudicate(root, decisions, { validate, context = loadContext(), earlie
       fileReport.pendingDifferences = undecided(analysis);
       if (fileDecisions.length === 0) continue;
       const newline = lineEnding(index.text, TEMPLATE_NEWLINE);
-      const reason = backlogInvalid ? 'backlog-invalid' : index.recovery ? 'unwrap-recovery-pending' : newline === null ? 'ambiguous-newline'
-        : ACTIVE_INDEXES.has(relative(file)) && certificates.status === 'unverifiable' ? 'certificate-unverifiable' : null;
+      const reason = backlogInvalid ? 'backlog-invalid' : index.recovery ? 'unwrap-recovery-pending' : newline === null ? 'ambiguous-newline' : null;
       if (reason) {
         hold(reason);
         continue;
@@ -387,17 +362,7 @@ function adjudicate(root, decisions, { validate, context = loadContext(), earlie
       // A difference an applied operation resolved through another decision is no longer pending once the file is written.
       else plans.push({ file, bytes: index.bytes, planned: Buffer.from(planned, 'utf8'), operations, analysis, newline, report: fileReport, remaining: undecided(check) });
     }
-    if (certificates.status === 'ok' && certificates.destinations.length > 0 && plans.length > 0) {
-      const { changed, stale } = plannedChanges(root, certificates.destinations, new Map(plans.map(plan => [relative(plan.file), plan.planned])));
-      report.staleCertificates = stale;
-      for (const plan of plans) {
-        const charged = changed.filter(change => change.files.includes(relative(plan.file)));
-        if (charged.length === 0) continue;
-        plan.held = true;
-        plan.operations.forEach(operation => outcomes.set(operation.decision, { outcome: 'pending', reason: 'certificate-bound', destinations: charged.map(change => change.destination) }));
-      }
-    }
-    for (const plan of plans.filter(entry => !entry.held)) {
+    for (const plan of plans) {
       lock.validate();
       try { replaceAtomically(root, relative(plan.file), plan.planned, plan.bytes); }
       catch (error) {

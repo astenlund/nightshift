@@ -58,17 +58,17 @@ async function reservedOperation(store, request, work, dependencies = {}) {
       const target = targetById(state, request.taskId);
       if (target.kind === 'closing') {
         pending.progressBinding = structuredClone(target.progressBinding);
-        pending.progressOrigin = require('./discharge').origin(state, 'record');
         pending.closingOccurrence = target.occurrence ?? null;
       }
       target.checks.push(pending);
     }
   });
-  const update = change => store.update(request.actor, store.read().revision, 'operation-progress', state => {
-    const worker = state.workers.find(item => item.id === id);
+  // A command's progress writes no revision (commitment 9); its reservation and its result do.
+  const update = change => {
+    const worker = store.read(registered.id, { hydrate: false }).workers.find(item => item.id === id);
     requireCondition(worker && ['starting', 'running', 'unverified'].includes(worker.status), 'operation-not-active', 'The reserved execution no longer owns work');
-    Object.assign(worker, change);
-  });
+    store.recordProgress(registered.id, id, change);
+  };
   let termination = null;
   let launchAttempted = false;
   const writeTermination = result => {
@@ -115,11 +115,9 @@ async function reservedOperation(store, request, work, dependencies = {}) {
         requireCondition(index >= 0, 'operation-not-active', 'The reserved check attempt is missing');
         const pinned = task.checks[index];
         const origin = pinned.progressBinding;
-        const source = pinned.progressOrigin;
-        requireCondition(task.kind !== 'closing' || sameClosingRecord(task, pinned, require('./discharge').origin(state, 'record')), 'closing-origin-changed', 'Check belongs to a replaced closing record');
+        requireCondition(task.kind !== 'closing' || sameClosingRecord(task, pinned), 'closing-origin-changed', 'Check belongs to a replaced closing record');
         requireCondition(task.kind !== 'closing' || require('node:util').isDeepStrictEqual(origin, task.progressBinding), 'closing-origin-changed', 'Check belongs to a different closing cycle');
-        task.checks[index] = { ...evidence, attemptId: id, ...(task.kind === 'closing' ? { progressBinding: structuredClone(origin), progressOrigin: source, closingOccurrence: pinned.closingOccurrence ?? null } : {}) };
-        if (task.kind === 'closing' && evidence.passed === true) require('./discharge').register(state, 'check/' + id);
+        task.checks[index] = { ...evidence, attemptId: id, ...(task.kind === 'closing' ? { progressBinding: structuredClone(origin), closingOccurrence: pinned.closingOccurrence ?? null } : {}) };
       }
       else task.probeEvidence = [...(task.probeEvidence ?? []), evidence];
       Object.assign(worker, { status: 'complete', phase: 'terminated', terminationEvidence: termination, evidence: 'Command result and terminal worker state committed together' });

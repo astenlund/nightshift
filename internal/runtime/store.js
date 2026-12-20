@@ -7,8 +7,8 @@ const { safeDirectory } = require('./safe-directory');
 const { recordKind } = require('./records');
 const { isClosed, isFinished } = require('./statuses');
 const { acceptanceInput, replayAcceptance } = require('./delivery-acceptance');
-const { ACTIVE_TABLE_SQL } = require('./legacy-store');
-const { COMPACT_VERSION, HISTORY_SQL, HistoryReader, appendRevision, hasHistory, metadata, transitions } = require('./history-store');
+const { HISTORY_SQL, HistoryReader, appendRevision, hasHistory, metadata, transitions } = require('./history-store');
+const { RUNS, STORES, WRITE_LEASE, runsDirectory } = require('./store-files');
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -17,16 +17,32 @@ const { DatabaseSync } = require('node:sqlite');
 
 // How long a connection to a project's run store waits for another process's commit before failing with "database is locked".
 const RUN_STORE_WAIT_MS = 5000;
-// The database formats a run store opens; version 0 is a fresh file this runtime initializes, so only later ones hold records.
-// Version 3 keeps history compact (see history-store.js); a fresh store starts there, and an earlier one reaches it only through
-// the administrative compact-history migration.
-const STORE_VERSIONS = Object.freeze([0, 1, 2, 3]);
-const REMINDER_WRITES = new WeakMap();
+// The store format this runtime writes (.nightshift/specs/store-v4-cut.md, commitment 1). A v4 store lives in its own file beside the
+// stores of earlier formats, which this runtime only reads through old-stores.js. Version 0 is a fresh file this runtime initializes.
+const STORE_VERSION = 4;
+const STORE_VERSIONS = Object.freeze([0, STORE_VERSION]);
+const ACTIVE_TABLE_SQL = 'CREATE TABLE active (singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL REFERENCES runs(id))';
+// The progress a worker reports while it runs, kept beside its run rather than in the revisioned state (commitment 9). A read overlays
+// it on the saved workers, and the next save of the run takes it into the state and clears it.
+const WORKER_PROGRESS_SQL = 'CREATE TABLE worker_progress (run_id TEXT NOT NULL, worker_id TEXT NOT NULL, fields TEXT NOT NULL, PRIMARY KEY(run_id, worker_id))';
+// What the reminder cap counts from: for each delivery, the credits of the steps that restore the reminders and the token they make,
+// which changes when a new credit appears or control passes to a resumed, completed or transferred run (commitment 8). The Stop hook
+// counts its reminders against the token in a file of its own.
+const PROGRESS_SQL = 'CREATE TABLE continuation_progress (run_id TEXT PRIMARY KEY, token TEXT NOT NULL, credits TEXT NOT NULL, revision INTEGER NOT NULL)';
+// The user's decisions to leave the unfinished work of old stores (commitment 2): each keeps the user's words and the list it covered.
+// A decision covers only the list the user was shown, which each refusal that reports old work records.
+const DECISIONS_SQL = 'CREATE TABLE old_store_decisions (id TEXT PRIMARY KEY, recorded_at TEXT NOT NULL, authority TEXT NOT NULL, covered TEXT NOT NULL, digest TEXT NOT NULL)';
+const SHOWN_SQL = 'CREATE TABLE old_store_reports (shown_at TEXT NOT NULL, keys TEXT NOT NULL, digest TEXT NOT NULL)';
 
-function schemaStatements(kind, version) {
+function schemaStatements(kind) {
   return [
-    ...(version < 2 ? ['CREATE TABLE artifacts (id TEXT PRIMARY KEY, body TEXT NOT NULL)', 'PRAGMA user_version=2'] : []),
-    ...(kind === 'delivery' ? ['CREATE TABLE IF NOT EXISTS accounting_commits (run_id TEXT NOT NULL, revision INTEGER NOT NULL, artifact TEXT NOT NULL, PRIMARY KEY(run_id, revision))', 'CREATE TABLE IF NOT EXISTS discharge_index (run_id TEXT NOT NULL, occurrence TEXT NOT NULL, evidence_hash TEXT NOT NULL, binding_hash TEXT NOT NULL, artifact TEXT NOT NULL, PRIMARY KEY(run_id, occurrence, evidence_hash, binding_hash, artifact))'] : []),
+    'CREATE TABLE runs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, state TEXT NOT NULL)',
+    ACTIVE_TABLE_SQL,
+    HISTORY_SQL,
+    'CREATE TABLE artifacts (id TEXT PRIMARY KEY, body TEXT NOT NULL)',
+    WORKER_PROGRESS_SQL,
+    ...(kind === 'delivery' ? [PROGRESS_SQL, DECISIONS_SQL, SHOWN_SQL] : []),
+    `PRAGMA user_version=${STORE_VERSION}`,
   ];
 }
 
@@ -36,14 +52,14 @@ function requireReplaceableDelivery(context) {
   requireCondition(context.replaceable, 'overlapping-run', `A surviving delivery still has unresolved obligations${context.blocking ? context.blocking : '; reconcile, resume or explicitly finish it'}`);
 }
 
-function reminderContent(state) {
-  const { progress, stopRecovery, revision, updatedAt, ...content } = state;
-  return require('./progress').fingerprint(content);
-}
-
 function nextRevision(state) {
   requireCondition(Number.isSafeInteger(state.revision) && state.revision >= 0 && state.revision < Number.MAX_SAFE_INTEGER, 'revision-overflow', 'Run revision cannot be safely advanced');
   return state.revision + 1;
+}
+
+// The path of a project's store of the given kind.
+function storeFile(root, kind) {
+  return path.join(root, RUNS, STORES[kind]);
 }
 
 class RunStore {
@@ -51,16 +67,9 @@ class RunStore {
     this.root = fs.realpathSync.native(root);
     this.kind = options.review === true ? 'review' : 'delivery';
     this.contextId = options.review === true ? options.contextId : undefined;
-    if (options.create && !options.legacy) {
-      const legacy = path.join(this.root, '.claude/runs/state.sqlite');
-      requireCondition(!fs.existsSync(legacy), 'legacy-run-state', 'Legacy run state exists at .claude/runs/state.sqlite; inspect and migrate it before creating a current run');
-    }
-    const relative = options.legacy ? '.claude/runs' : '.nightshift/runs';
-    const existed = fs.existsSync(path.join(this.root, relative));
-    requireCondition(options.create || existed, 'missing-state', 'No Nightshift run database exists');
-    this.directory = safeDirectory(this.root, relative, options.create === true);
-    if (options.create && !existed) fs.writeFileSync(path.join(this.directory, '.gitignore'), '*\r\n', { flag: 'wx' });
-    const database = path.join(this.directory, options.review === true ? 'review-state.sqlite' : 'state.sqlite');
+    const database = storeFile(this.root, this.kind);
+    requireCondition(options.create || options.open || fs.existsSync(database), 'missing-state', 'No Nightshift run database exists');
+    this.directory = options.create || options.open ? runsDirectory(this.root) : safeDirectory(this.root, RUNS);
     const present = new Set();
     for (const candidate of [database, database + '-journal', database + '-wal', database + '-shm']) {
       const stat = fs.lstatSync(candidate, { throwIfNoEntry: false });
@@ -69,43 +78,21 @@ class RunStore {
       requireCondition(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1, 'unsafe-path', 'Run database must be an ordinary unlinked file');
     }
     requireCondition(present.has(database) || !(present.has(database + '-journal') || present.has(database + '-wal') || present.has(database + '-shm')), 'missing-predecessor', 'Run database is missing while SQLite sidecars survive');
-    requireCondition(options.create || present.has(database), 'missing-state', 'No Nightshift run database exists');
     this.db = new DatabaseSync(database);
     this.db.exec(`PRAGMA busy_timeout=${RUN_STORE_WAIT_MS}; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;`);
-    let version = this.db.prepare('PRAGMA user_version').get().user_version;
+    const version = this.db.prepare('PRAGMA user_version').get().user_version;
     if (!STORE_VERSIONS.includes(version)) {
       this.db.close();
       requireCondition(false, 'state-version', `Unsupported run database version ${version}`);
     }
-    if (version === 0 && present.has(database)) {
+    if (version === 0 && present.has(database) && this.db.prepare("SELECT 1 FROM sqlite_master LIMIT 1").get()) {
       this.db.close();
       requireCondition(false, 'state-version', 'A pre-existing uninitialized run database requires reconciliation before creation');
     }
-    const fresh = version === 0;
-    if (fresh) {
-      this.db.exec(`BEGIN IMMEDIATE; CREATE TABLE runs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, state TEXT NOT NULL); ${ACTIVE_TABLE_SQL}; ${HISTORY_SQL}; CREATE TABLE artifacts (id TEXT PRIMARY KEY, body TEXT NOT NULL); PRAGMA user_version=${COMPACT_VERSION}; COMMIT;`);
-      version = COMPACT_VERSION;
-    }
-    const deferSchema = !fresh && this.kind === 'delivery';
-    if (!deferSchema) {
-      const statements = schemaStatements(this.kind, version);
-      if (statements.length) this.db.exec(`BEGIN IMMEDIATE; ${statements.join('; ')}; COMMIT;`);
-    }
+    if (version === 0) this.db.exec(`BEGIN IMMEDIATE; ${schemaStatements(this.kind).join('; ')}; COMMIT;`);
   }
 
   close() { this.db.close(); }
-
-  isRetired(id) {
-    return this.kind === 'delivery' && Boolean(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='legacy_retirements'").get()) && Boolean(this.db.prepare('SELECT 1 FROM legacy_retirements WHERE run_id=?').get(id));
-  }
-
-  ensureSchema() {
-    requireCondition(this.writing, 'invalid-runtime-transaction', 'Schema changes require the project transaction');
-    const version = this.db.prepare('PRAGMA user_version').get().user_version;
-    const statements = schemaStatements(this.kind, version);
-    if (statements.length) this.db.exec(statements.join('; ') + ';');
-    if (this.kind === 'delivery') require('./settled-verdicts').restoreTable(this.db);
-  }
 
   read(id, options = {}) {
     id ??= this.contextId;
@@ -119,18 +106,45 @@ class RunStore {
     requireCondition(Number.isSafeInteger(row.revision) && row.revision >= 0 && state.revision === row.revision, 'invalid-revision', 'Runtime state has an invalid or contradictory revision');
     // Every reader of a worker reads its fields, so an entry that is not an object refuses here rather than failing each of them.
     requireCondition(Array.isArray(state.workers) && state.workers.every(worker => worker && typeof worker === 'object'), 'invalid-state', 'Saved workers are not a list of worker records');
+    this.overlayProgress(state);
+
     return options.hydrate === false ? state : this.hydrate(state);
+  }
+
+  // Applies the progress the run's workers reported since its last save.
+  overlayProgress(state) {
+    for (const row of this.db.prepare('SELECT worker_id, fields FROM worker_progress WHERE run_id=?').all(state.id)) {
+      const worker = state.workers.find(candidate => candidate.id === row.worker_id);
+      if (worker) Object.assign(worker, JSON.parse(row.fields));
+    }
+  }
+
+  // Records progress that a worker reports, such as its process, session or phase, without a revision. Each call merges its fields into
+  // the worker's pending progress.
+  recordProgress(runId, workerId, fields) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.db.prepare('SELECT fields FROM worker_progress WHERE run_id=? AND worker_id=?').get(runId, workerId);
+      const merged = { ...(row ? JSON.parse(row.fields) : {}), ...fields };
+      this.db.prepare('INSERT INTO worker_progress VALUES (?, ?, ?) ON CONFLICT(run_id, worker_id) DO UPDATE SET fields=excluded.fields').run(runId, workerId, JSON.stringify(merged));
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   hydrate(value, seen = new Set()) {
     return require('./artifact-hydration').hydrateArtifact(this.db, value, seen);
   }
 
-  encode(state) {
+  // Stores each evidence body once by its content identity. A reference the state already holds is checked first, unless `keepReferences`
+  // is set, as for the close of a record whose evidence is lost or too large, which keeps its references as they stand.
+  encode(state, { keepReferences = false } = {}) {
     const copy = structuredClone(state);
     const stash = value => {
       if (value && typeof value === 'object' && Object.hasOwn(value, '$artifact')) {
-        this.hydrate(value);
+        if (!keepReferences) this.hydrate(value);
         return value;
       }
       const body = JSON.stringify(value);
@@ -174,36 +188,29 @@ class RunStore {
   }
 
   transaction(action) {
-    const lock = require('../unwrap-lock').acquireLock(this.directory, { name: 'write-ownership.sqlite', label: 'runtime project', codePrefix: 'runtime-ownership' });
+    const lock = require('../unwrap-lock').acquireLock(this.directory, { name: WRITE_LEASE, label: 'runtime project', codePrefix: 'runtime-ownership' });
     try {
       this.db.exec('BEGIN IMMEDIATE');
       this.writing = true;
-      this.writeCapability = Symbol('runtime transaction');
       try {
         const result = action();
         requireCondition(!result?.then, 'invalid-runtime-transaction', 'Runtime transactions cannot cross asynchronous boundaries');
         lock.validate();
         this.db.exec('COMMIT');
         this.writing = false;
-        this.writeCapability = null;
         return result;
       } catch (error) {
-        this.db.exec('ROLLBACK');
-        this.writing = false;
-        this.writeCapability = null;
-        // A refusal may carry writes of its own that outlive the refused operation, as the creation gate's verdicts do when its
-        // shared allowance refuses a pass; they commit together in a fresh transaction under the same ownership lock.
-        if (typeof error.persistAfterRollback === 'function') {
-          this.db.exec('BEGIN IMMEDIATE');
+        // A creation pass refused after it saved verdicts keeps them, so the next handover judges less (commitment 5).
+        if (error.keepWrites) {
           try {
-            error.persistAfterRollback(this.db);
             lock.validate();
             this.db.exec('COMMIT');
-          } catch (persisting) {
+          } catch {
             this.db.exec('ROLLBACK');
-            error.message = `${error.unkeptMessage ?? error.message}; its settled-record verdicts could not be kept: ${persisting.message}`;
+            error.message = error.unkeptMessage ?? error.message;
           }
-        }
+        } else this.db.exec('ROLLBACK');
+        this.writing = false;
         throw error;
       }
     } finally {
@@ -211,12 +218,11 @@ class RunStore {
     }
   }
 
-  save(state, kind, internal) {
+  save(state, kind, { keepReferences = false } = {}) {
     requireCondition(this.writing, 'invalid-runtime-transaction', 'Saving a run requires the project transaction');
     requireCondition(state.schema === 1 && state.root === this.root && recordKind(state) === this.kind && Number.isSafeInteger(state.revision) && state.revision >= 0, 'invalid-state', 'Saved state identity or revision is invalid');
     const row = this.db.prepare('SELECT revision, state FROM runs WHERE id=?').get(state.id);
     const previous = row ? JSON.parse(row.state) : null;
-    requireCondition(!previous || !this.isRetired(state.id), 'retired-run', 'A retired delivery is read-only');
     // A closed record is final in this release; the close write itself saves over a running or stopped predecessor.
     requireCondition(!previous || !isClosed(previous), 'run-closed', 'A closed record is read-only');
     if (previous) {
@@ -226,52 +232,16 @@ class RunStore {
       requireCondition(state.revision === 0 && !hasHistory(this.db, state.id), 'missing-predecessor', 'Missing current state with surviving history is not creation');
       if (this.kind === 'delivery') requireReplaceableDelivery(require('./creation-consistency').creationAssessment(this));
     }
-    const reminder = internal && REMINDER_WRITES.get(internal);
-    if (reminder) {
-      REMINDER_WRITES.delete(internal);
-      requireCondition(reminder.store === this && reminder.transaction === this.writeCapability && reminder.candidate === state && previous && reminder.predecessorHash === require('./progress').encodedHash(previous) && reminderContent(state) === reminder.contentHash, 'invalid-reminder-state', 'Reminder capability is stale, foreign, replayed or its candidate changed');
-    } else requireCondition(internal === undefined, 'invalid-reminder-state', 'Unknown internal save capability');
-    this.ensureSchema();
-    const encoded = reminder ? structuredClone(state) : this.encode(state);
-    if (this.kind === 'delivery') {
-      const accounting = new (require('./progress-store').ProgressStore)(this);
-      const account = reminder ? accounting.reminder(previous, encoded, reminder.account) : accounting.derive(previous, encoded, require('./discharge').registrations(state, encoded));
-      accounting.persist(encoded, account);
-      new (require('./provenance-store').ProvenanceStore)(accounting).persist(encoded, account, account.provenance);
-      state.progress = structuredClone(encoded.progress);
-      if (encoded.stopRecovery) state.stopRecovery = structuredClone(encoded.stopRecovery);
-      else delete state.stopRecovery;
-    }
+    const encoded = this.encode(state, { keepReferences });
     const bytes = JSON.stringify(encoded);
     this.db.prepare('INSERT INTO runs VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, state=excluded.state').run(state.id, state.revision, bytes);
     appendRevision(this.db, { runId: state.id, revision: state.revision, kind, recordedAt: state.updatedAt, text: bytes, previous: row ? { revision: row.revision, text: row.state } : null });
-  }
-
-  remind(actor, revision, eligible) {
-    return this.transaction(() => {
-      const state = this.read(undefined, { hydrate: false });
-      requireCondition(state && state.revision === revision, 'stale-state', 'Run changed before reminder issuance');
-      requireCondition(!this.isRetired(state.id), 'retired-run', 'A retired delivery is read-only');
-      requireCondition(this.kind === 'delivery' && state.controller.host === actor?.host && state.controller.session === actor?.session, 'wrong-owner', 'Only the owning delivery controller can receive a reminder');
-      const captured = structuredClone(state);
-      const eligibility = eligible(state);
-      requireCondition(require('./progress').fingerprint(state) === require('./progress').fingerprint(captured), 'invalid-reminder-state', 'Eligibility inspection changed the reminder candidate');
-      if (!eligibility) return { issued: false, reason: 'ineligible', state };
-      const accounting = new (require('./progress-store').ProgressStore)(this);
-      let account;
-      try { account = accounting.read(state); }
-      catch (error) { return { issued: false, reason: 'unavailable', diagnostic: error.code ?? 'progress-evidence-unavailable', state }; }
-      if (account.marker.status !== 'current') return { issued: false, reason: 'unavailable', diagnostic: account.marker.reason, state };
-      const previous = account.reminder;
-      const count = previous?.token === account.marker.token ? previous.reminders : 0;
-      if (count >= 3) return { issued: false, reason: 'exhausted', state };
-      state.revision = nextRevision(state);
-      state.updatedAt = new Date().toISOString();
-      const capability = {};
-      REMINDER_WRITES.set(capability, { store: this, transaction: this.writeCapability, candidate: state, predecessorHash: require('./progress').encodedHash(captured), contentHash: reminderContent(captured), account: structuredClone(account) });
-      this.save(state, 'continuation-reminder', capability);
-      return { issued: true, state };
-    });
+    // The saved state carries every progress its workers reported, so the pending progress is cleared.
+    this.db.prepare('DELETE FROM worker_progress WHERE run_id=?').run(state.id);
+    if (this.kind !== 'delivery') return;
+    require('./reminders').recordProgress(this.db, previous, state);
+    // The write that completes or closes a delivery, or changes a completed one, saves the creation gate's verdict on it (commitment 5).
+    if (['complete', 'closed'].includes(state.status)) require('./creation-consistency').saveVerdict(this.db, this.root, state.id);
   }
 
   create(input) {
@@ -300,22 +270,20 @@ class RunStore {
         requireCondition(require('node:util').isDeepStrictEqual(previous.controller, input.controller), 'wrong-owner', 'Only the current owner can reconcile an existing handover');
         requireCondition(require('node:util').isDeepStrictEqual(previous.executionResources ?? previous.resources ?? null, input.resources ?? null), 'bound-runtime-required', 'Acceptance replay requires the current execution resource binding');
         if (isFinished(previous)) return previous;
-        const health = require('./continuation-health');
         const changedProcess = input.controllerClaim && !require('node:util').isDeepStrictEqual(previous.controllerClaim?.process, input.controllerClaim.process);
         if (previous.status === 'running') require('./project-ownership').assertCanonicalWriteScope(previous);
-        if (changedProcess || input.integration !== undefined) {
+        if (changedProcess) {
           const revision = nextRevision(previous);
-          if (changedProcess) {
-            previous.controllerClaim = input.controllerClaim;
-            health.invalidateContinuation(previous, 'The controller process changed during acceptance recovery; observe native continuation');
-          }
-          health.observeIntegration(previous, input.integration);
+          previous.controllerClaim = input.controllerClaim;
+          if (previous.controller.host === 'codex') require('./continuation-health').invalidateContinuation(previous, 'The controller process changed during acceptance recovery; observe native continuation');
           previous.revision = revision;
           previous.updatedAt = new Date().toISOString();
           this.save(previous, 'acceptance-reconciled');
         }
         return previous;
       }
+      // The old stores' unfinished work waits for the user's decision before any new record is created (commitment 2).
+      require('./old-store-gate').requireOldStoresSettled(this);
       text(input.controller?.host, 'controller.host');
       requireCondition(['claude', 'codex'].includes(input.controller.host), 'unsupported-host', 'Use a supported Windows host');
       text(input.controller.session, 'controller.session');
@@ -374,9 +342,8 @@ class RunStore {
         state.ownerObservation = input.ownerObservation;
         state.opening = { authority: input.authority, objective: input.objective, kind: input.tasks[0].kind, agreement: structuredClone(input.tasks[0].agreement), limits: structuredClone(input.limits ?? {}), resources: structuredClone(input.resources ?? null) };
       }
-      const health = require('./continuation-health');
-      health.observeIntegration(state, input.integration);
-      if (this.kind === 'delivery' && input.mechanism !== undefined) state.continuation = health.continuationForRequest(state, input.mechanism, input.integration);
+      // A Codex controller records its native goal as before; a Claude Code controller records no continuation outcome (commitment 11).
+      if (this.kind === 'delivery' && input.mechanism !== undefined && input.controller.host === 'codex') state.continuation = require('./continuation-health').continuationForRequest(state, input.mechanism);
       this.save(state, 'created');
       this.db.prepare('INSERT INTO active VALUES (1, ?) ON CONFLICT(singleton) DO UPDATE SET id=excluded.id').run(state.id);
       return state;
@@ -384,10 +351,9 @@ class RunStore {
   }
 
   update(actor, revision, kind, change, { recipientConfirmation = false } = {}) {
-    const updated = this.transaction(() => {
+    return this.transaction(() => {
       const state = this.read();
       requireCondition(state !== null, 'missing-state', 'No active run');
-      requireCondition(!this.isRetired(state.id), 'retired-run', 'A retired delivery is read-only');
       requireCondition(!isClosed(state), 'run-closed', 'A closed record is read-only');
       requireCondition(state.revision === revision, 'stale-state', 'Run changed; read current obligations before retrying');
       const owner = state.controller.session === actor?.session && state.controller.host === actor?.host;
@@ -395,43 +361,18 @@ class RunStore {
       const confirming = recipientConfirmation && this.kind === 'delivery' && state.status === 'complete' && kind === 'report-delivered';
       requireCondition(owner || confirming, 'wrong-owner', 'Only the owning controller can change this run');
       const next = nextRevision(state);
-      if (this.kind === 'delivery') {
-        const capability = this.writeCapability;
-        let bindings = {};
-        try {
-          const accounting = new (require('./progress-store').ProgressStore)(this);
-          bindings = new (require('./provenance-store').ProvenanceStore)(accounting).read(this.read(undefined, { hydrate: false }))?.bindings ?? {};
-        } catch {
-          // Unresolved provenance supplies no source capability; independently admitted work remains available.
-        }
-        require('./discharge').begin(state, candidate => this.encode(candidate), () => this.writing === true && this.writeCapability === capability, bindings);
-        try {
-          const accounting = new (require('./progress-store').ProgressStore)(this).read(this.read(undefined, { hydrate: false }));
-          require('./progress').establishClosingContext(state, accounting.frontier);
-        } catch {
-          // Unknown accounting cannot supply closing provenance; otherwise admitted work retains its authority.
-        }
-      }
-      const health = require('./continuation-health');
-      if (!this.integrationRecorded) {
-        health.observeIntegration(state, this.integration);
-      }
-      change(state, this.integration);
+      change(state);
       state.revision = next;
       state.updatedAt = new Date().toISOString();
       this.save(state, kind);
       return state;
     });
-    this.integrationRecorded = true;
-
-    return updated;
   }
 
   adopt(request, resources, dependencies) {
     return this.transaction(() => {
       const state = this.read();
       requireCondition(state, 'missing-state', 'No current run is available to adopt');
-      requireCondition(!this.isRetired(state.id), 'retired-run', 'A retired delivery cannot be adopted');
       requireCondition(!isClosed(state), 'run-closed', 'A closed record cannot be adopted');
       const last = state.adoption;
       if (state.id === request.runId && state.controller.host === request.actor?.host && state.controller.session === request.actor?.session && last?.observedRevision === request.revision && last.previousController.host === request.previousController?.host && last.previousController.session === request.previousController?.session && last.authority === request.authority) return state;
@@ -446,4 +387,4 @@ class RunStore {
   }
 }
 
-module.exports = { RUN_STORE_WAIT_MS, STORE_VERSIONS, RunStore, RunError, requireCondition, safeDirectory, text };
+module.exports = { RUN_STORE_WAIT_MS, STORE_VERSION, STORE_VERSIONS, RunStore, RunError, requireCondition, safeDirectory, storeFile, text };

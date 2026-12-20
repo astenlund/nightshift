@@ -4,13 +4,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { UUID } = require('./record-ids');
-const { RUN_STORE_WAIT_MS, STORE_VERSIONS } = require('./store');
+const { RUN_STORE_WAIT_MS, STORE_VERSION } = require('./store');
+const { RUNS, STORES } = require('./store-files');
 const { requireCondition } = require('./errors');
 
 const REVIEW_REFERENCE_PREFIX = 'review:';
-// Formats whose records the inventory can read; anything else, including a future format, is unsupported state that holds
-// retirement and collection back rather than being read as an inventory.
-const READABLE_VERSIONS = Object.freeze(STORE_VERSIONS.filter(version => version > 0));
+// The format whose records the inventory can read; anything else, including a future format, is unsupported state rather than an
+// empty inventory.
+const READABLE_VERSIONS = Object.freeze([STORE_VERSION]);
 
 function referenceId(record) {
   return record.kind === 'review' ? REVIEW_REFERENCE_PREFIX + record.id : record.id;
@@ -28,7 +29,7 @@ function requestedReferenceId(request) {
 }
 
 function reviewDatabase(root, waitMs) {
-  const file = path.join(root, '.nightshift/runs/review-state.sqlite');
+  const file = path.join(root, RUNS, STORES.review);
   if (!fs.existsSync(file)) return null;
   requireCondition(fs.realpathSync.native(root) === root, 'review-resource-state-unavailable', 'Review project root changed');
   const stat = fs.lstatSync(file);

@@ -7,7 +7,8 @@ const { describeBlocks } = require('../backlog-catalog');
 const { relativePath } = require('../releases/io');
 const { projectFile } = require('./evidence');
 const { requireCondition } = require('./errors');
-const { sha256 } = require('./legacy-store');
+
+const sha256 = bytes => require('node:crypto').createHash('sha256').update(bytes).digest('hex');
 
 const ACTIVE_INDEXES = new Set(['.nightshift/FEATURES.md', '.nightshift/BUGS.md', '.nightshift/QUICK_WINS.md', '.nightshift/PATTERNS.md']);
 const ACTIVE_RECORD_DIRECTORIES = ['.nightshift/features/', '.nightshift/bugs/', '.nightshift/patterns/'];
@@ -127,4 +128,22 @@ function targetEntry(root, destination, budget = { bytes: 0, maximum: MAX_TARGET
   return { path: relative, anchor: destination.anchor, entryHash: sha256(Buffer.from(normalized(entry), 'utf8')) };
 }
 
-module.exports = { MAX_ENTRY_BYTES, MAX_TARGET_READ_BYTES, backlogDestinationPath, targetEntry };
+// The follow-up dispositions of one close approval: every pending follow-up of the record tracked to a backlog entry or dismissed, once
+// each.
+function normalizeFollowups(root, recordId, saved, supplied, targetBudget) {
+  // Omitted and null both mean no selections.
+  const selections = supplied ?? [];
+  const pending = (saved ?? []).filter(item => item.status !== 'resolved');
+  requireCondition(Array.isArray(selections) && selections.length === pending.length && selections.every(item => item && typeof item === 'object' && !Array.isArray(item) && typeof item.id === 'string') && new Set(selections.map(item => item.id)).size === pending.length, 'migration-decision-unavailable', `Pending follow-ups of ${recordId} need distinct dispositions`);
+
+  return pending.map(item => {
+    const selected = selections.find(candidate => candidate.id === item.id);
+    requireCondition(selected && ['tracked', 'dismissed'].includes(selected.disposition), 'migration-decision-unavailable', `Follow-up ${item.id} lacks a disposition`);
+    const destination = selected.disposition === 'tracked' ? targetEntry(root, selected.destination, targetBudget) : null;
+    requireCondition(selected.disposition !== 'dismissed' || selected.destination == null, 'migration-decision-unavailable', `Dismissed follow-up ${item.id} has a destination`);
+
+    return { id: item.id, sourceHash: require('./progress').fingerprint(item), disposition: selected.disposition, destination };
+  }).sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+}
+
+module.exports = { MAX_ENTRY_BYTES, MAX_TARGET_READ_BYTES, backlogDestinationPath, normalizeFollowups, targetEntry };
