@@ -114,6 +114,29 @@ test('an old store whose path the filesystem refuses to describe is an unreadabl
   try { assert.equal(oldStores.refusal(pending({ kind: 'delivery', db: store.db, root: store.root })), null); } finally { store.close(); }
 });
 
+test('the list reports the follow-ups and recorded report of an unfinished record, and no report a run has not recorded yet', t => {
+  // Arrange: a stopped delivery that recorded a pending follow-up and its report before it stopped, and a running delivery that has
+  // recorded neither, as 3.3.x leaves them.
+  const root = fixture(t);
+  const { file, id: stopped } = oldStore(root, { version: 2, kinds: ['stopped'] });
+  const running = addRecord(file, root, 'running');
+  const db = new DatabaseSync(file);
+  try {
+    const state = JSON.parse(db.prepare('SELECT state FROM runs WHERE id=?').get(stopped).state);
+    state.followups = [{ id: 'old-followup', status: 'pending', summary: 'Recorded before the stop' }];
+    state.closing = { reportEvidence: { path: `.nightshift/runs/reports/old-${stopped}.md`, sha256: 'a'.repeat(64) } };
+    db.prepare('UPDATE runs SET state=? WHERE id=?').run(JSON.stringify(state), stopped);
+  } finally { db.close(); }
+
+  // Act
+  const found = oldStores.report(root);
+
+  // Assert
+  const reasons = id => found.items.filter(item => item.id === id).map(item => item.reason).sort();
+  assert.deepEqual(reasons(stopped), ['1 pending follow-up', 'morning report not delivered', 'stopped delivery']);
+  assert.deepEqual(reasons(running), ['running delivery']);
+});
+
 test('an old store with a row whose saved state does not parse is an unreadable store that the decision settles', t => {
   // Arrange: a finished record beside one whose saved text was damaged, so the damaged one is the only work left to report.
   const root = fixture(t);

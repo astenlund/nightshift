@@ -33,19 +33,21 @@ function present(file) {
   return Boolean(fs.lstatSync(file, { throwIfNoEntry: false }));
 }
 
-// The record and its unfinished parts, each an item the report lists and a decision covers by its key.
+// The record and its unfinished parts, each an item the report lists and a decision covers by its key. The report and follow-ups a
+// record states are listed whatever its status, since a run records them before it completes; a delivery that is not complete owes
+// its report only once it has recorded one.
 function itemsOf(storeFile, kind, state, retired) {
   if (!state || typeof state !== 'object' || typeof state.id !== 'string') return [];
   if (retired.has(state.id) || state.status === 'closed') return [];
   const base = { store: storeFile, kind, id: state.id, revision: Number.isSafeInteger(state.revision) ? state.revision : null, objective: typeof state.objective === 'string' ? state.objective.slice(0, 200) : null };
   const items = [];
+  const complete = state.status === 'complete';
   if (state.status === 'running' || state.status === 'stopped') items.push({ ...base, reason: kind === 'review' ? `open review context (${state.status})` : `${state.status} delivery` });
-  else if (state.status !== 'complete') items.push({ ...base, reason: `record with status ${String(state.status)}` });
-  else {
-    if (kind === 'delivery' && state.handover && !validReportDelivery(state, state.closing?.reportEvidence?.sha256)) items.push({ ...base, reason: 'morning report not delivered' });
-    const pending = Array.isArray(state.followups) ? state.followups.filter(item => item && item.status !== 'resolved').length : 0;
-    if (pending > 0) items.push({ ...base, reason: `${pending} pending follow-up${pending === 1 ? '' : 's'}` });
-  }
+  else if (!complete) items.push({ ...base, reason: `record with status ${String(state.status)}` });
+  const reportEvidence = state.closing?.reportEvidence;
+  if (kind === 'delivery' && state.handover && (complete || reportEvidence) && !validReportDelivery(state, reportEvidence?.sha256)) items.push({ ...base, reason: 'morning report not delivered' });
+  const pending = Array.isArray(state.followups) ? state.followups.filter(item => item && item.status !== 'resolved').length : 0;
+  if (pending > 0) items.push({ ...base, reason: `${pending} pending follow-up${pending === 1 ? '' : 's'}` });
 
   return items.map(item => ({ ...item, key: `${item.store}|${item.kind}|${item.id}|${item.reason}|${item.revision}` }));
 }
