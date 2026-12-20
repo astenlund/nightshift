@@ -13,6 +13,8 @@ module.exports = {
   // Commitment 2: the refusal when an old store stays busy after the retries. It asks for a retry and offers no decision to leave work
   // that it could not list.
   OLD_STORE_BUSY: 'old-store-busy',
+  // Commitment 12: the warning in the notice after /clear that Nightshift checks only the workers the run recorded.
+  CLEARED_WARNING: /checks only the workers the run recorded/i,
   // Commitment 2: how the report of unfinished work names a compaction that 3.3.x left interrupted as its cause.
   INTERRUPTED_COMPACTION: /interrupted compaction|compaction .*interrupted|pre-compaction/i,
   // Commitment 2: how the report names an old store that the runtime could not read as its cause. It is a structured cause, not a

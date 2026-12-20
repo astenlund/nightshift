@@ -110,6 +110,10 @@ function handleHook(input) {
   } finally { store.close(); }
 }
 
+// Given to the user before they choose a takeover or a close after `/clear`: a command the earlier session started outside the run's
+// workers may still be writing to the project.
+const CLEARED_WARNING = 'Before the user chooses, warn them that Nightshift checks only the workers the run recorded: a command the earlier session started in some other way may still be running and writing to the project.';
+
 // The SessionStart notice after `/clear` on Claude Code (commitment 12): the project's run is marked running and its owner is an earlier
 // session of the process that this hook observed, so this window's earlier session owns the run.
 function clearedNotice(state, input) {
@@ -117,7 +121,7 @@ function clearedNotice(state, input) {
   const claimed = state.controllerClaim?.process;
   if (!claimed || claimed.pid !== input.ownerProcess.pid || claimed.created !== input.ownerProcess.created) return [];
 
-  return [`Nightshift run ${state.id} is still running and is owned by this window's earlier session ${state.controller.session}. Return to that session with /resume, or take the run over in this session: ask the user, then adopt it with the previous controller ${JSON.stringify(state.controller)}, or close it through the administrative close.`];
+  return [`Nightshift run ${state.id} is still running and is owned by this window's earlier session ${state.controller.session}. Return to that session with /resume, or take the run over in this session: ask the user, then adopt it with the previous controller ${JSON.stringify(state.controller)}, or close it through the administrative close. ${CLEARED_WARNING}`];
 }
 
 async function main() {

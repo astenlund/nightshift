@@ -52,9 +52,10 @@ test('after /clear with a complete previous run, a new run starts and the Stop h
   assert.equal(facts.evidence?.state, contract.HOOK_CONFIRMED, expected('status confirms the protection after the Stop event', facts.evidence));
 });
 
-test('after /clear with an unfinished previous run, the notice names it and the new session takes it over', async t => {
+test('after /clear with an unfinished previous run, the notice names it and warns, and the new session takes it over', async t => {
   const facts = await candidateFacts(t, MODULE, 'clearTakeover', CLAUDE);
   assert.match(facts.notice ?? '', new RegExp(facts.runId), expected('the SessionStart notice names the unfinished run', facts.notice));
+  assert.match(facts.notice ?? '', contract.CLEARED_WARNING, expected('the notice warns that Nightshift checks only the workers the run recorded', facts.notice));
   assert.equal(facts.takeover.ok, true, expected('the new session in the same process takes the run over', facts.takeover));
 });
 

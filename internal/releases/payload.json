@@ -65,8 +65,8 @@
     },
     {
       "path": "internal/releases/REFERENCE.md",
-      "bytes": 40216,
-      "sha256": "bc4eac82617a49f46e4bc98cf7814ec2087432d420041e7d2f116e0125a47371"
+      "bytes": 30239,
+      "sha256": "edb35533269a1c31a1cd78cab09e89b63ccb224534f1db040986eaed2f9a5a20"
     },
     {
       "path": "internal/releases/administration.js",
@@ -290,8 +290,8 @@
     },
     {
       "path": "internal/runtime/hook.js",
-      "bytes": 9171,
-      "sha256": "5ff15d6e89a4e363909aa0d047ac2a3ed7ea6cf818cb1d30e89decab8908d4b6"
+      "bytes": 9598,
+      "sha256": "95546394744b4aa90ff095b22385f8931a48a8006f1f726feac757b0704b1f2e"
     },
     {
       "path": "internal/runtime/hosts.js",
@@ -570,8 +570,8 @@
     },
     {
       "path": "internal/workflow.md",
-      "bytes": 49965,
-      "sha256": "e4bef8adbe08eed8f4866ef4b2add911edd2cd384e47a92c8b5c5a2618fdbc51"
+      "bytes": 50764,
+      "sha256": "e81cd25b59643fe8daa5340d51544e2a0b5a380c4429186012ae1ef949025c83"
     },
     {
       "path": "skills/exploring/SKILL.md",
