@@ -3,6 +3,7 @@
 const { isDeepStrictEqual } = require('node:util');
 const { requireCondition, text } = require('./errors');
 const { validateLimits } = require('./limits');
+const { sameReplayResources } = require('./delivery-acceptance');
 
 const REVIEW_TARGET = '#review';
 const REVIEW_KINDS = new Set(['code', 'spec', 'docs', 'lore']);
@@ -37,8 +38,9 @@ function openReview(store, request, resources, resourceMode, ownerObservation = 
   const input = reviewInput(request);
   const existing = store.read();
   if (existing) {
-    const opening = { authority: input.authority, objective: input.objective, kind: request.kind, agreement: input.tasks[0].agreement, limits: input.limits, resources };
-    requireCondition(isDeepStrictEqual(existing.controller, request.controller) && isDeepStrictEqual(existing.opening, opening), 'review-context-conflict', 'This identity already belongs to another standalone revision; reconcile its original request');
+    const opening = { authority: input.authority, objective: input.objective, kind: request.kind, agreement: input.tasks[0].agreement, limits: input.limits };
+    const { resources: savedResources, ...saved } = existing.opening;
+    requireCondition(isDeepStrictEqual(existing.controller, request.controller) && isDeepStrictEqual(saved, opening) && sameReplayResources(existing, savedResources, resources),'review-context-conflict', 'This identity already belongs to another standalone revision; reconcile its original request');
     return existing;
   }
   return store.create({ ...input, resources, resourceMode, ownerObservation });

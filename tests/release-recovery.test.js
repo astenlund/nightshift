@@ -449,8 +449,9 @@ test('the hook bootstrap waits out a busy registry for a running run\'s owner, w
 });
 
 // Another writer never ends continuation (commitment 10): a commit that keeps readers out of the run store while the owner's Stop reads
-// it must not make the bootstrap read the owner as nobody, which would skip the registry wait and end the turn with no output.
-test('the hook bootstrap waits out a run store commit for the owner\'s Stop, so a busy registry still gets its wait and the turn its reminder', async t => {
+// it must not make the bootstrap read the owner as nobody, which would skip the registry wait and end the turn with no output. A hold
+// longer than the hook's five-second bound must still be waited out in the Stop's one long wait.
+for (const holdMs of [3000, 8000]) test(`the hook bootstrap waits out a run store commit of ${holdMs / 1000} seconds for the owner's Stop, so a busy registry still gets its wait and the turn its reminder`, async t => {
   // Arrange
   const value = fixture(t);
   const source = packageCopy(value.root, '1.0.0');
@@ -462,7 +463,7 @@ test('the hook bootstrap waits out a run store commit for the owner\'s Stop, so 
   const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: HANDOVER });
   assert.equal(created.code, 0, created.stderr);
   const trace = path.join(value.root, 'owner-stop.trace.jsonl');
-  const runStoreHeld = await holdDatabase(deliveryStore(value.project), 3000, 'exclusive');
+  const runStoreHeld = await holdDatabase(deliveryStore(value.project), holdMs, 'exclusive');
   const registryHeld = await holdDatabase(path.join(value.store, 'registry.sqlite'), 60000);
   t.after(() => { runStoreHeld.child.kill(); registryHeld.child.kill(); });
 
@@ -496,6 +497,28 @@ test('the release hook gives a Stop\'s ownership read the run store wait and oth
 
   // Assert
   assert.deepEqual(waits, { SessionStart: 0, PreCompact: 0, Stop: RUN_STORE_WAIT_MS });
+});
+
+// A run store that stays busy through the release service's read leaves unknown whether the session owns a running run, so a later
+// failure must not end that turn silently (commitment 10), while a session known to own nothing still gets no output.
+test('the release hook reports a failure to a Stop whose ownership read failed and stays quiet for a known non-owner', async t => {
+  // Arrange
+  const value = fixture(t);
+  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const setup = await service.setup({ host: 'codex', profile: value.profile });
+  const base = service.registry(registry => registry.get('bundle', registry.get('registration', setup.registration).baseBundle));
+  fs.appendFileSync(path.join(base.root, 'internal/runtime/hook.js'), '\n');
+  const stop = { cwd: value.project, session_id: 'owner', hook_event_name: 'Stop' };
+
+  // Act
+  service.dependencies.readRun = () => { throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR' }); };
+  const unknown = await service.hook(setup.registration, stop);
+  service.dependencies.readRun = () => null;
+  const nobody = await service.hook(setup.registration, stop);
+
+  // Assert
+  assert.match(unknown.systemMessage, /could not read this project's run store: .*If this session owns a running run, its work remains incomplete/);
+  assert.deepEqual(nobody, {});
 });
 
 test('an operation reads only its own project\'s runs, however many bindings name other projects', async t => {

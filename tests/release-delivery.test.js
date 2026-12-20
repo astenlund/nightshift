@@ -408,12 +408,13 @@ async function upgradedAfterRecord(t, record, refresh = true) {
 }
 
 // A controller that did not receive the result of its opening or handover repeats the identical request; after an update that request
-// still continues the record it created, so it returns that record rather than a conflict (commitment 16).
-for (const record of ['open review', 'delivery']) {
-  test(`after an update, an identical retry of the creation of ${record === 'delivery' ? 'a completed delivery' : 'an unfinished review context'} returns the saved record`, async t => {
+// still continues the record it created, so it returns that record rather than a conflict. An unfinished record keeps its own release,
+// and a finished one, like every operation on it, uses the installed release (commitment 16).
+for (const [record, title, version] of [['open review', 'an unfinished review context', '3.3.10'], ['review', 'a completed review context', '3.3.11'], ['delivery', 'a completed delivery', '3.3.11']]) {
+  test(`after an update, an identical retry of the creation of ${title} returns the saved record on ${version}`, async t => {
     // Arrange
     const { call, current, requests, service } = await upgradedAfterRecord(t, record);
-    assert.equal(current.status, record === 'delivery' ? 'complete' : 'running');
+    assert.equal(current.status, record === 'open review' ? 'running' : 'complete');
 
     // Act
     const replayed = await call('owner', record === 'delivery' ? requests.handover : requests.opening);
@@ -422,7 +423,7 @@ for (const record of ['open review', 'delivery']) {
     assert.equal(replayed.id, current.id);
     assert.equal(replayed.revision, current.revision);
     assert.equal(replayed.status, current.status);
-    assert.equal((await service.status()).sessions.find(binding => binding.session === 'owner').identity.split('-')[0], '3.3.10', 'the retry runs on the release that created the record');
+    assert.equal((await service.status()).sessions.find(binding => binding.session === 'owner').identity.split('-')[0], version);
   });
 }
 

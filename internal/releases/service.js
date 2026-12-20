@@ -336,9 +336,9 @@ class ReleaseService {
     // A project decision continues no run, so it never takes the release of the run that happens to be active.
     const projectAction = request.entry === 'runtime' && PROJECT_ACTIONS.has(request.request?.action);
     const continuing = !projectAction && (!creating || replay);
-    // A replay uses the release that created its record even once the record is finished, so that the resources it presents match the
-    // saved ones and it returns the saved record after an update (commitment 16).
-    const runResources = continuing && (unfinished(requestedRun) || replay) ? executionResources(requestedRun) : null;
+    // Every operation on a finished record uses the installed release, a replay of its creation included; the runtime accepts such a
+    // replay when only the executing release differs from the saved one (commitment 16).
+    const runResources = continuing && unfinished(requestedRun) ? executionResources(requestedRun) : null;
     if (continuing && unfinished(requestedRun) && !runResources) requireValue(false, 'legacy-release-reconciliation', 'This run has no retained release identity');
     if (adoption) {
       const current = requestedRun?.kind === 'review' ? this.dependencies.readRun(project, referenceId(requestedRun)) : this.dependencies.readRun(project);
@@ -473,6 +473,8 @@ class ReleaseService {
   // by the run's own release; anything else by the installed release.
   async hook(key, input) {
     let ownerRun = null;
+    // Whether the run store could not be read, which leaves unknown whether this session owns a running run.
+    let ownerUnknown = false;
     let registration;
     try {
       const project = require('../runtime/hook').projectRoot(input.cwd);
@@ -481,7 +483,7 @@ class ReleaseService {
       try { await this.dependencies.isEnabled(registration.host, registration.profile, registration.pluginId, project ?? input.cwd); } catch { return {}; }
       // A Stop waits out a commit in the run store, as the bootstrap's ownership read does, so its owner keeps the run's own release and
       // the recovery message; other hooks do not wait.
-      try { ownerRun = project ? this.dependencies.readRun(project, undefined, input.hook_event_name === 'Stop' ? RUN_STORE_WAIT_MS : 0) : null; } catch { ownerRun = null; }
+      try { ownerRun = project ? this.dependencies.readRun(project, undefined, input.hook_event_name === 'Stop' ? RUN_STORE_WAIT_MS : 0) : null; } catch { ownerUnknown = true; }
       const owned = ownerRun?.controller?.host === registration.host && ownerRun.controller.session === input.session_id;
       const runResources = owned && unfinished(ownerRun) ? executionResources(ownerRun) : null;
       const bundle = this.registry(registry => (runResources ? bundles.availableIdentity(registry, runResources.identity) : bundles.verifiedRecord(registry, registration.baseBundle)));
@@ -496,7 +498,12 @@ class ReleaseService {
       }
       return result;
     } catch (error) {
-      return ownerRun?.controller?.session === input.session_id && ownerRun.status === 'running' ? { systemMessage: `Nightshift could not reach its retained resources: ${error.message}. Saved work remains incomplete.${registration ? ` Recovery launcher: ${registration.bootstrap}. Registration: ${key}.` : ''}` } : {};
+      const recovery = registration ? ` Recovery launcher: ${registration.bootstrap}. Registration: ${key}.` : '';
+      if (ownerRun?.controller?.session === input.session_id && ownerRun.status === 'running') return { systemMessage: `Nightshift could not reach its retained resources: ${error.message}. Saved work remains incomplete.${recovery}` };
+      // A store that stayed busy leaves the owner unknown, and an owner's turn must not end silently (commitment 10).
+      if (ownerUnknown) return { systemMessage: `Nightshift could not read this project's run store: ${error.message}. If this session owns a running run, its work remains incomplete.${recovery}` };
+
+      return {};
     }
   }
 

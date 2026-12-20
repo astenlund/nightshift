@@ -6,7 +6,7 @@ const { RunError, requireCondition, text } = require('./errors');
 const { safeDirectory } = require('./safe-directory');
 const { recordKind } = require('./records');
 const { isClosed, isFinished } = require('./statuses');
-const { acceptanceInput, replayAcceptance } = require('./delivery-acceptance');
+const { acceptanceInput, replayAcceptance, sameReplayResources } = require('./delivery-acceptance');
 const { HISTORY_SQL, HistoryReader, appendRevision, hasHistory, metadata, transitions } = require('./history-store');
 const { RUNS, STORES, WRITE_LEASE, runsDirectory } = require('./store-files');
 
@@ -14,6 +14,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
+const { isDeepStrictEqual } = require('node:util');
 
 // How long a connection to a project's run store waits for another process's commit before failing with "database is locked".
 const RUN_STORE_WAIT_MS = 5000;
@@ -273,10 +274,10 @@ class RunStore {
       }
       if (this.kind === 'delivery' && replayAcceptance(previous, input)) {
         previous = this.read();
-        requireCondition(require('node:util').isDeepStrictEqual(previous.controller, input.controller), 'wrong-owner', 'Only the current owner can reconcile an existing handover');
-        requireCondition(require('node:util').isDeepStrictEqual(previous.executionResources ?? previous.resources ?? null, input.resources ?? null), 'bound-runtime-required', 'Acceptance replay requires the current execution resource binding');
+        requireCondition(isDeepStrictEqual(previous.controller, input.controller), 'wrong-owner', 'Only the current owner can reconcile an existing handover');
+        requireCondition(sameReplayResources(previous, previous.executionResources ?? previous.resources, input.resources), 'bound-runtime-required', 'Acceptance replay requires the current execution resource binding');
         if (isFinished(previous)) return previous;
-        const changedProcess = input.controllerClaim && !require('node:util').isDeepStrictEqual(previous.controllerClaim?.process, input.controllerClaim.process);
+        const changedProcess = input.controllerClaim && !isDeepStrictEqual(previous.controllerClaim?.process, input.controllerClaim.process);
         if (previous.status === 'running') require('./project-ownership').assertCanonicalWriteScope(previous);
         if (changedProcess) {
           const revision = nextRevision(previous);

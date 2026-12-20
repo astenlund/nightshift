@@ -14,6 +14,9 @@ const { DatabaseSync } = require('node:sqlite');
 // waits LOCK_WAIT_MS for another process's write transaction, while a hook's blocking connection keeps HOOK_LOCK_WAIT_MS.
 const LOCK_WAIT_MS = 30000;
 const HOOK_LOCK_WAIT_MS = 5000;
+// The one long wait of a Stop event, for the run store in the ownership read. It takes a third of the host's 60-second hook budget and
+// leaves the rest to the later connections of the Stop path, which each keep the five-second hook bound.
+const STOP_OWNER_WAIT_MS = 20000;
 const USAGE = `Call ${path.basename(__filename)} with the registration key and then the request file, or with the registration key and --hook for hook input on standard input`;
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -63,8 +66,10 @@ function verify(root, record) {
   return actualRoot;
 }
 
-// Whether the hook's session owns a running run of this registration in its project's v4 store. A Stop waits out a commit that keeps
-// readers out of the store, since a Stop that misses its owner ends the turn without a reminder (commitment 10); other hooks do not wait.
+// Whether the hook's session owns a running run of this registration in its project's v4 store: true or false when the store could be
+// read, and null when it could not, so that a busy store is never taken for a session that owns nothing. A Stop waits out a commit that
+// keeps readers out of the store, since a Stop that misses its owner ends the turn without a reminder (commitment 10); other hooks do
+// not wait.
 function ownsRun(input, registration, store) {
   if (!input?.cwd || !input.session_id) return false;
   let current = path.resolve(input.cwd);
@@ -73,12 +78,12 @@ function ownsRun(input, registration, store) {
     if (fs.existsSync(file)) {
       let database;
       try {
-        database = new DatabaseSync(file, { readOnly: true, timeout: input.hook_event_name === 'Stop' ? HOOK_LOCK_WAIT_MS : 0 });
+        database = new DatabaseSync(file, { readOnly: true, timeout: input.hook_event_name === 'Stop' ? STOP_OWNER_WAIT_MS : 0 });
         const row = database.prepare('SELECT r.state FROM runs r JOIN active a ON a.id=r.id WHERE a.singleton=1').get();
         const state = row && JSON.parse(row.state);
         const resources = state && (Object.hasOwn(state, 'executionResources') ? state.executionResources : state.resources);
         return state?.controller?.session === input.session_id && state.status === 'running' && resources?.registration === registration && resources.store === store;
-      } catch { return false; }
+      } catch { return null; }
       finally { database?.close(); }
     }
     if (fs.existsSync(path.join(current, '.git'))) return false;
@@ -86,6 +91,15 @@ function ownsRun(input, registration, store) {
     if (parent === current) return false;
     current = parent;
   }
+}
+
+// What a hook prints when the router fails: nothing for a session known to own no running run, and otherwise a message, also when the
+// ownership read could not run, so that a failure never ends an owner's turn silently.
+function hookFailure(owned, error) {
+  if (owned === false) return {};
+  if (owned === true) return { systemMessage: `Nightshift retained resources are unavailable: ${error.message}. Saved work remains incomplete; recover its bound resources before dependent operations.` };
+
+  return { systemMessage: `Nightshift could not read this project's run store or reach its retained resources: ${error.message}. If this session owns a running run, its work remains incomplete; recover its bound resources before dependent operations.` };
 }
 
 // Reads the call's arguments and its request: the registration key, then the request file or --hook with hook input on standard input.
@@ -131,9 +145,9 @@ async function main() {
     const registryStat = fs.lstatSync(registryFile);
     requireValue(registryStat.isFile() && !registryStat.isSymbolicLink() && registryStat.nlink === 1, 'Retained registry is not an ordinary file');
     database = new DatabaseSync(registryFile);
-    // The wait applies before the first read, since a commit in progress elsewhere keeps readers out too. A hook waits only where its
-    // session owns a running run.
-    database.exec(`PRAGMA busy_timeout=${hook ? (owned ? HOOK_LOCK_WAIT_MS : 0) : LOCK_WAIT_MS};`);
+    // The wait applies before the first read, since a commit in progress elsewhere keeps readers out too. A hook waits unless its session
+    // is known to own no running run.
+    database.exec(`PRAGMA busy_timeout=${hook ? (owned === false ? 0 : HOOK_LOCK_WAIT_MS) : LOCK_WAIT_MS};`);
     requireValue(database.prepare('PRAGMA user_version').get().user_version === 1, 'Unsupported Nightshift store protocol');
     database.exec('BEGIN IMMEDIATE;');
     const registration = readRecord(database, 'registration', registrationKey);
@@ -150,7 +164,7 @@ async function main() {
     const handler = require(path.join(selected, 'internal/releases/launcher.js'));
     await handler.route({ ...input, action: hook ? 'hook' : input.action, hookInput: hook ? input : undefined }, { store: root, registration: registrationKey, implementationBundle: selectedRecord.key, bootstrapOperation: lease, nativeHook: hook });
   } catch (error) {
-    if (call?.hook) process.stdout.write(JSON.stringify((owned ?? ownsRun(call.input, call.registrationKey, root)) ? { systemMessage: `Nightshift retained resources are unavailable: ${error.message}. Saved work remains incomplete; recover its bound resources before dependent operations.` } : {}) + '\n');
+    if (call?.hook) process.stdout.write(JSON.stringify(hookFailure(owned, error)) + '\n');
     else {
       // A refusal from the started release keeps its code and message; only the router's own failures use its own code.
       process.stderr.write(JSON.stringify({ error: error.code ?? 'retained-bootstrap-unavailable', message: error.message, ...(error.fields ?? {}), ...(error.conditions ? { conditions: error.conditions } : {}) }) + '\n');
