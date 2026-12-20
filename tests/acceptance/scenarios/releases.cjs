@@ -87,11 +87,17 @@ async function laterReleaseCloses(context) {
   const runId = await runningDelivery(context, 'owner');
   await must('stop', async () => api.runtime('owner', { action: 'stop', kind: 'user-stop', reason: 'User: "stop here"', revision: await revision(context, 'owner') }));
   // The guard: while the run's own release is the installed one, the close is refused, so the case shows that only the later release
-  // can close it.
-  fact('ownRelease', await closeRecord(context, 'owner', runId));
-  api.update(api.laterVersion(2));
+  // can close it. The release that answered the first attempt is recorded beside its outcome, so the case can require that the run's
+  // own release refused for want of its close entry.
+  fact('runRelease', await runRelease(context, 'owner', runId));
+  api.clearServed();
+  fact('ownRelease', { ...(await closeRecord(context, 'owner', runId)), servedBy: api.servedRelease() });
+  const later = api.laterVersion(2);
+  api.update(later);
   await api.setup();
-  fact('close', await closeRecord(context, 'owner', runId));
+  fact('laterRelease', later);
+  api.clearServed();
+  fact('close', { ...(await closeRecord(context, 'owner', runId)), servedBy: api.servedRelease() });
 }
 
 // What a 3.3.x installation leaves in the store and the profile: its registry and the copies it retained, by content.

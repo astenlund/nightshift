@@ -9,6 +9,8 @@ const { builds, candidateFacts, expected, requireTranscript, runScenario, workFo
 const contract = require('./v4-contract.cjs');
 
 const MODULE = 'scenarios/releases.cjs';
+// The refusal of a release that lacks the administrative entry through which close enters.
+const MISSING_CLOSE_ENTRY = /Cannot find module '[^']*migration-cli\.js'/;
 
 test('an update during a running run changes neither the run\'s release nor its hook text', async t => {
   const facts = await candidateFacts(t, MODULE, 'updateDuringRun', { host: 'claude' });
@@ -40,8 +42,14 @@ test('a session with another release takes over a stalled run and works with the
 
 test('a later release closes a run that its own release cannot close (3.3.58 already does)', async t => {
   const facts = await candidateFacts(t, MODULE, 'laterReleaseCloses');
-  assert.ok(facts.ownRelease.manifest?.ok === false || facts.ownRelease.close?.ok === false, `SETUP: the run's own release closed the run, so the case cannot show that only a later release can: ${JSON.stringify(facts.ownRelease)}`);
+  // The fixture release lacks the administrative entry that close enters through, so the guard holds only when the run's own release
+  // answered the first attempt and refused because that entry is missing, not for some other reason.
+  const refused = facts.ownRelease.manifest?.ok === false ? facts.ownRelease.manifest : facts.ownRelease.close;
+  assert.ok(facts.runRelease && facts.ownRelease.servedBy === facts.runRelease, `SETUP: the run's own release ${facts.runRelease} did not answer the first close attempt: ${JSON.stringify(facts.ownRelease)}`);
+  // Node names the module it could not find in quotes; a missing dependency of the entry would name another module there.
+  assert.ok(refused?.ok === false && MISSING_CLOSE_ENTRY.test(refused.message ?? ''), `SETUP: the run's own release did not refuse the close for want of its close entry, so the case cannot show that only a later release can: ${JSON.stringify(facts.ownRelease)}`);
   assert.equal(facts.close.close?.ok, true, expected('the installed release closes the run', facts.close));
+  assert.equal(facts.close.servedBy, facts.laterRelease, expected(`the installed release ${facts.laterRelease} serves the close`, facts.close));
 });
 
 test('after an update, the installed release serves the closing work and the report confirmation of a run marked complete', async t => {
