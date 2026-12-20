@@ -65,8 +65,8 @@
     },
     {
       "path": "internal/releases/REFERENCE.md",
-      "bytes": 30239,
-      "sha256": "edb35533269a1c31a1cd78cab09e89b63ccb224534f1db040986eaed2f9a5a20"
+      "bytes": 30874,
+      "sha256": "7445d0ee559440a4b66bdc0bf6e3e1230d91c0a1b3da604b6d5f5fb37e16ff06"
     },
     {
       "path": "internal/releases/administration.js",
@@ -80,8 +80,8 @@
     },
     {
       "path": "internal/releases/bootstrap.js",
-      "bytes": 10690,
-      "sha256": "6f738a832b9941b53cc94053b9d1178812265cc7f31fb4835aa67cbd4cb419ef"
+      "bytes": 10981,
+      "sha256": "48ff9567ece2d54e9783b0307ae357937f5cc6b8fc1b4cf60f2254063835e151"
     },
     {
       "path": "internal/releases/bundles.js",
@@ -115,8 +115,8 @@
     },
     {
       "path": "internal/releases/launcher.js",
-      "bytes": 3182,
-      "sha256": "5559957c7de605de8595eba0ac86289f26ad84d2b5826cb9a03d3620e9417b24"
+      "bytes": 3597,
+      "sha256": "87ec487286c31600c17d71a3502bc5f00d7008d8f64bf91791ebd735e58c3f56"
     },
     {
       "path": "internal/releases/manifest.js",
@@ -135,8 +135,8 @@
     },
     {
       "path": "internal/releases/preparation.js",
-      "bytes": 7078,
-      "sha256": "6d178f429d19942695b6864da1d54332d7b5609db7038fb5d1ae98d0b2320abc"
+      "bytes": 7098,
+      "sha256": "37e6ad666d1c70063a0b0714542cb14a88b7c79826ce8d821e8ea11d3311fa56"
     },
     {
       "path": "internal/releases/process-info.ps1",
@@ -155,8 +155,8 @@
     },
     {
       "path": "internal/releases/service.js",
-      "bytes": 40830,
-      "sha256": "3af6ac82d4093dc3275dfabcc560b005673c380f6b591fb79c1a92f9c615ed58"
+      "bytes": 41532,
+      "sha256": "e09e637730151517c8079d81aa7b88a0a14c134a2de1c8eec96d4f6b44124d9b"
     },
     {
       "path": "internal/releases/settings-write.ps1",
@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 202992,
-      "sha256": "9db1db821a079347d6c4e87b9f4d9dc56045680b725f485729934f13bb6fcb1b"
+      "bytes": 204545,
+      "sha256": "1d7de0e0a45de24856c4ce9524fd280827913d247735201611f4e7f29316b075"
     },
     {
       "path": "internal/runtime/actions.js",
@@ -220,8 +220,8 @@
     },
     {
       "path": "internal/runtime/close.js",
-      "bytes": 27239,
-      "sha256": "6bea980b9c583efc309aae875c48b8d0373ce68db6780200eedeaedde95f9828"
+      "bytes": 28425,
+      "sha256": "394dbb0e8c917fd6d0b82bb75133fe23ad77ab15ba8169781d7618195ac28a3d"
     },
     {
       "path": "internal/runtime/closing-hold.js",
@@ -290,8 +290,8 @@
     },
     {
       "path": "internal/runtime/hook.js",
-      "bytes": 9598,
-      "sha256": "95546394744b4aa90ff095b22385f8931a48a8006f1f726feac757b0704b1f2e"
+      "bytes": 9954,
+      "sha256": "caa247b6c4ff0e3a9b273c9495a40a48c2168db54f46c037eb730cce082c947b"
     },
     {
       "path": "internal/runtime/hosts.js",
@@ -335,13 +335,13 @@
     },
     {
       "path": "internal/runtime/old-store-gate.js",
-      "bytes": 6619,
-      "sha256": "c514c50e3608491d1a39c3637d185fb5df6a396faab9114e369290d55d062012"
+      "bytes": 7698,
+      "sha256": "e55ba42b960a90f9a6f8a4fcc9a7aa2e66073340f767b0d1c0cd94a4ff40d30a"
     },
     {
       "path": "internal/runtime/old-stores.js",
-      "bytes": 10872,
-      "sha256": "2e7f718fa86bc444313579ac6163402439696f5ae758a30b18e22953ca08e8bd"
+      "bytes": 11907,
+      "sha256": "4859ffb190a7d1c72915ed34573fec16c9e7cf5135a3b0e95ea786373aa87bad"
     },
     {
       "path": "internal/runtime/operations.js",
@@ -390,8 +390,8 @@
     },
     {
       "path": "internal/runtime/reminders.js",
-      "bytes": 12753,
-      "sha256": "7a016eefde2ee8c974020ac031e137bc8dbb23ea19dc85213303f91ad6e9c373"
+      "bytes": 13254,
+      "sha256": "8aec3d767071f1265c89b96abcd2774326c157a69a032e57c6010a8eb9879457"
     },
     {
       "path": "internal/runtime/report-delivery.js",
@@ -430,8 +430,8 @@
     },
     {
       "path": "internal/runtime/run-overview.js",
-      "bytes": 11781,
-      "sha256": "0317d4e8a15605de0c9bf334b76a332d8bfa91ff51973cfac1eb78030f7342cd"
+      "bytes": 11979,
+      "sha256": "985c34b8a9b3c0642680c6784721e98f64039591f41e6affb85e399eca86dbb1"
     },
     {
       "path": "internal/runtime/safe-directory.js",
@@ -465,8 +465,8 @@
     },
     {
       "path": "internal/runtime/store.js",
-      "bytes": 26490,
-      "sha256": "8e28dce09d73216aa57685389cedb21670b2d725dda4a23910611d1f6c8af771"
+      "bytes": 26680,
+      "sha256": "55584f233d25040d9aff6581caf29bb5f9003154f4c15e447a1a4437032a7e1e"
     },
     {
       "path": "internal/runtime/targets.js",
@@ -580,8 +580,8 @@
     },
     {
       "path": "skills/handover/SKILL.md",
-      "bytes": 13384,
-      "sha256": "da50aab47c549ec115bb9486dd31a0c259723362eb5674b3ee5fdca0536d99fc"
+      "bytes": 13447,
+      "sha256": "95707ddddde4761f9052b02d5adfda60ed95dfa63c3bb49ccaacd10431bca7c9"
     },
     {
       "path": "skills/inbox/SKILL.md",
