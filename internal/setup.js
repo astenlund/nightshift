@@ -171,6 +171,8 @@ function assertQuiescent(root) {
     if (!fs.existsSync(file)) continue;
     const database = new DatabaseSync(file, { readOnly: true });
     try {
+      // An interrupted first open leaves a file at version 0 with no tables; it holds no run, so it reads as absent.
+      if (database.prepare('PRAGMA user_version').get().user_version === 0 && !database.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get()) continue;
       const row = database.prepare('SELECT r.state FROM runs r JOIN active a ON a.id=r.id WHERE a.singleton=1').get();
       if (!row) continue;
       const state = JSON.parse(row.state);

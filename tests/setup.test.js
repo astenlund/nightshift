@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { DatabaseSync } = require('node:sqlite');
 const test = require('node:test');
 const { Setup, initialize, rewriteReferences } = require('../internal/setup');
 const { analyze } = require('../skills/ready/ready');
@@ -521,6 +522,31 @@ test('migration refuses while a v4 run is writing and proceeds once it stops, wh
   } finally { store.close(); }
   assert.equal(fs.existsSync(path.join(root, '.nightshift/QUICK_WINS.md')), true);
   assert.deepEqual(fs.readFileSync(old.file), before);
+});
+
+test('a run store that an interrupted first open left at version 0 with no tables reads as absent', t => {
+  // Arrange
+  const root = fixture(t);
+  write(root, '.claude/QUICK_WINS.md', '# Quick wins\r\n\r\n## Open\r\n\r\nNothing tracked yet.\r\n');
+  const file = storeFile(root, 'delivery');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  // The run store's constructor creates its file before the schema transaction, so a process that stops in between leaves this file.
+  new DatabaseSync(file).close();
+  const setup = new Setup(root);
+
+  // Act
+  let inspected;
+  let applied;
+  try {
+    inspected = setup.inspect();
+    applied = setup.apply();
+  } finally { setup.close(); }
+
+  // Assert
+  assert.ok(fs.existsSync(file));
+  assert.equal(typeof inspected, 'object');
+  assert.equal(applied.status, 'complete');
+  assert.equal(fs.existsSync(path.join(root, '.nightshift/QUICK_WINS.md')), true);
 });
 
 function stagedBlob(root, file) {
