@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { MANIFEST_PATH, loadManifest, payloadFiles, verifyBundle } = require('./manifest');
-const { digest, directory, parseJson, processAlive, readBytes, requireValue, writeNew } = require('./io');
+const { digest, directory, readBytes, requireValue, writeNew } = require('./io');
 
 function bundleRecord(registry, key) {
   const record = registry.get('bundle', key);
@@ -78,25 +78,4 @@ function availableIdentity(registry, identity) {
   return null;
 }
 
-function collectStaging(registry) {
-  const base = path.join(registry.root, 'staging');
-  if (!fs.existsSync(base)) return [];
-  directory(registry.root, 'staging');
-  const removed = [];
-  for (const key of fs.readdirSync(base)) {
-    if (!/^[a-f0-9-]{36}$/.test(key)) continue;
-    const target = directory(registry.root, `staging/${key}`);
-    const entries = fs.readdirSync(target);
-    if (entries.length === 0) { fs.rmdirSync(target); removed.push(key); continue; }
-    let owner;
-    try { owner = parseJson(readBytes(target, 'owner.json', 4096), 'staging owner'); }
-    catch { continue; }
-    if (owner.schema !== 1 || owner.key !== key || processAlive(owner.pid) !== false) continue;
-    requireValue(path.relative(registry.root, target) === path.join('staging', key), 'unsafe-release-path', 'Staging cleanup escaped the retained store');
-    fs.rmSync(target, { recursive: true });
-    removed.push(key);
-  }
-  return removed;
-}
-
-module.exports = { availableIdentity, bundleRecord, capture, collectStaging, reconcileOrphans, verifiedRecord };
+module.exports = { availableIdentity, bundleRecord, capture, reconcileOrphans, verifiedRecord };

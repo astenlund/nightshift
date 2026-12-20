@@ -19,7 +19,7 @@ const { scratchStatus } = require('./scratch');
 const { awaitWorker } = require('./wait');
 const { admitEntry, executionResources, savedResources } = require('../releases/entry');
 const { isReadOnlyAction, isRuntimeAction, unknownActionMessage } = require('./actions');
-const { ADOPTION_PROTOCOL, assertControllerClaim, controllerClaim, forbiddenReviewSessions, observeController } = require('./ownership');
+const { assertControllerClaim, controllerClaim, forbiddenReviewSessions, observeController } = require('./ownership');
 const { reservedCheck, reservedOperation } = require('./operations');
 const { continuesRecord, lineageOf, resolveContinuation } = require('./continuation');
 const { information, inspectionFailureDetail } = require('../releases/processes');
@@ -409,4 +409,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { ADOPTION_PROTOCOL, CONTINUATION_OPTIONAL_ADMISSION: true, execute };
+module.exports = { execute };

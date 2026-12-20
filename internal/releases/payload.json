@@ -45,8 +45,8 @@
     },
     {
       "path": "internal/field-evaluations.md",
-      "bytes": 7020,
-      "sha256": "db07fb4aea73f500f2ee50eed7e2b9eceaaec993bd1bed52b56d46823135a1b0"
+      "bytes": 8234,
+      "sha256": "2fdb1b1bafa83b0ee5975c39da017240056acbae7680e75b87e4e4b7dede922a"
     },
     {
       "path": "internal/filesystem-primitives.js",
@@ -85,8 +85,8 @@
     },
     {
       "path": "internal/releases/bundles.js",
-      "bytes": 5386,
-      "sha256": "90f8aedb634d600f54b87d3f6b301d1a20076091af4f23ba30ffc305f39a0d55"
+      "bytes": 4404,
+      "sha256": "b238dc22f67bbd440dc15b81db184021f549ea79ada03d40339704797e1dd005"
     },
     {
       "path": "internal/releases/codex-executable.js",
@@ -150,8 +150,8 @@
     },
     {
       "path": "internal/releases/registry.js",
-      "bytes": 7973,
-      "sha256": "90a315e7aef030963d79c996a324efd54aa3578c04c41c0247855ca7d042ef48"
+      "bytes": 7751,
+      "sha256": "0714fbdea6a933b66f564c15ec849768e275c86afc09e9344710de141bb65427"
     },
     {
       "path": "internal/releases/service.js",
@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 202746,
-      "sha256": "3c64aaa37faf5377569c6fea8c1d38bf2f10fb29e77c4fc3b8a8b5edcbc58437"
+      "bytes": 202992,
+      "sha256": "9db1db821a079347d6c4e87b9f4d9dc56045680b725f485729934f13bb6fcb1b"
     },
     {
       "path": "internal/runtime/actions.js",
@@ -215,8 +215,8 @@
     },
     {
       "path": "internal/runtime/cli.js",
-      "bytes": 35417,
-      "sha256": "496de6a0b05a29f0d9293fef8ea300e6ee70525098056a795cde30184d867970"
+      "bytes": 35340,
+      "sha256": "6401f1ca32d46cb081281005a748bc941e015e572a27ac35b266847b9d5115ba"
     },
     {
       "path": "internal/runtime/close.js",
@@ -570,8 +570,8 @@
     },
     {
       "path": "internal/workflow.md",
-      "bytes": 50764,
-      "sha256": "e81cd25b59643fe8daa5340d51544e2a0b5a380c4429186012ae1ef949025c83"
+      "bytes": 50922,
+      "sha256": "69a9d5e4bf14f24d887e137dc87d03448f04a903a630c48c539d277e95ae2330"
     },
     {
       "path": "skills/exploring/SKILL.md",
@@ -580,8 +580,8 @@
     },
     {
       "path": "skills/handover/SKILL.md",
-      "bytes": 13320,
-      "sha256": "255209d72c3c4ff06404b81904ad4f61af02cf3134694e4c7e29ef983dc1ddcc"
+      "bytes": 13384,
+      "sha256": "da50aab47c549ec115bb9486dd31a0c259723362eb5674b3ee5fdca0536d99fc"
     },
     {
       "path": "skills/inbox/SKILL.md",
@@ -595,8 +595,8 @@
     },
     {
       "path": "skills/init-backlog/SKILL.md",
-      "bytes": 13714,
-      "sha256": "fbffc09367a3fb0504b1e55e155d680cb5a0eb97cd20f6c1141099aa4726946d"
+      "bytes": 13469,
+      "sha256": "6ee517d8891b009dfbff43c52d539226ac54ad26fd44cd538f1bb5740bd72b34"
     },
     {
       "path": "skills/init-backlog/init-backlog.js",
@@ -675,8 +675,8 @@
     },
     {
       "path": "skills/revise-lore/SKILL.md",
-      "bytes": 2955,
-      "sha256": "c84f84b75d6ef5a10aa3705eac13e10b743108c6f21facc2276ac1e84f1d9751"
+      "bytes": 3454,
+      "sha256": "60a3e59ceb5261dc9eda725cf32af3a2bdd01003d50e89fa781a08f7940a6527"
     },
     {
       "path": "skills/revise-spec/SKILL.md",

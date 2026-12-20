@@ -99,7 +99,6 @@ class Registry {
     this.db.prepare('DELETE FROM records WHERE kind=? AND key=?').run(kind, text(key, 'record key'));
   }
 
-  assertKnownKinds() { requireValue(this.db.prepare('SELECT DISTINCT kind FROM records').all().every(row => KINDS.has(row.kind)), 'unsupported-release-store', 'Unknown retained reference kinds prevent safe collection'); }
 }
 
 module.exports = { BOOTSTRAP, HOOK_LOCK_WAIT_MS, LOCK_WAIT_MS, Registry, registrationKey, sessionKey };
