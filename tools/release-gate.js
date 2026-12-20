@@ -125,7 +125,9 @@ function evaluateRelease(root, baseline, head) {
   const comparison = compareVersions(headVersion, baselineVersion);
   if (comparison < 0) problems.push(`Version decreases from ${baselineManifests[0].version} to ${headManifests[0].version}`);
   else if (comparison === 0 && (shipped.length > 0 || manifestFieldsChanged.length > 0)) problems.push(`Shipped plugin behavior changed without a version increase over ${baselineManifests[0].version}: ${[...shipped, ...manifestFieldsChanged].join(', ')}`);
-  if (git(root, ['ls-tree', '--name-only', head, '--', 'internal/releases/launcher.js']).trim()) {
+  // The manifest check runs whenever the tree holds any file of the release machinery, so renaming one of them, the launcher included,
+  // cannot make it skip (.nightshift/specs/store-v4-cut.md); only a tree with no release machinery at all, as a fixture is, has none.
+  if (git(root, ['ls-tree', '-r', '--name-only', head, '--', 'internal/releases']).trim()) {
     try { require('./release-manifest').checkTree(root, head); }
     catch (error) { problems.push(`Retained release manifest is invalid: ${error.message}`); }
   }

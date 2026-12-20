@@ -92,6 +92,18 @@ test('moving or test-renaming a shipped file still counts as a shipped change', 
   assert.deepEqual(evaluateRelease(root, 'HEAD~2', 'HEAD').shipped, ['internal/runtime/hosts.js']);
 });
 
+test('renaming the launcher does not skip the retained manifest check', t => {
+  const root = fixture(t);
+  write(root, 'internal/releases/launcher.js', "'use strict';\n");
+  release(root, '1.2.4');
+  commit(root, 'release machinery without its manifest');
+  git(root, ['mv', 'internal/releases/launcher.js', 'internal/releases/launcher-renamed.js']);
+  release(root, '1.2.5');
+  commit(root, 'rename the launcher');
+  const result = evaluateRelease(root, 'HEAD~1', 'HEAD');
+  assert.ok(result.problems.some(problem => /Retained release manifest is invalid/.test(problem)), JSON.stringify(result.problems));
+});
+
 test('manifest metadata changes count as shipped behavior', t => {
   const root = fixture(t);
   write(root, '.codex-plugin/plugin.json', manifest('1.2.3', 'Changed description'));
