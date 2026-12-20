@@ -18,6 +18,7 @@ const { handleHook } = require('../internal/runtime/hook');
 const { awaitWorker } = require('../internal/runtime/wait');
 const { assertQuiescent } = require('../internal/setup');
 const { fixtureContinuation } = require('./fixtures/continuation');
+const { completeReflection } = require('./fixtures/completion');
 
 const scratch = path.resolve(__dirname, '../.tmp/runtime-close');
 const owner = { host: 'codex', session: 'former-owner' };
@@ -445,6 +446,78 @@ test('a contained worker with a valid termination file is reconciled by close, a
   assert.equal(retry.records[0].workers[0].reconciles, 'contained-termination');
   assert.equal(close(f.root, request, f.context, noInspection).state, 'closed');
   assert.equal(readState(f.root, 'delivery', created.id).revision, after.revision);
+});
+
+test('close and Ready judge a reserved worker on the phase it reported since, so a dead helper past its reservation refuses the close', async t => {
+  const f = fixture(t);
+  const created = await delivery(f);
+  await f.call({ action: 'stop', kind: 'user-stop', reason: 'User paused' });
+  const helperProcess = { pid: 7301, created: '400', name: 'node.exe' };
+  update(f, current => { current.workers.push({ id: 'operation', role: 'operation', status: 'starting', phase: 'reserved', helperProcess, terminationPath: '.nightshift/runs/operations/operation/termination.json' }); });
+  const members = [{ store: 'delivery', id: created.id }];
+  // Control: a helper that ended while its run still reads reserved never launched, so close reconciles the worker.
+  const { manifest, request } = approve(f, members);
+  assert.equal(manifest.records[0].workers[0].reconciles, 'pre-launch-helper-ended');
+  // The helper then reported preparation, which writes only the worker's progress and no revision, before it ended.
+  const handle = new RunStore(f.root);
+  try { handle.recordProgress(created.id, 'operation', { phase: 'preparing' }); } finally { handle.close(); }
+  const message = 'Worker operation has active or uncertain work; reconcile or prove that worker\'s termination before the close';
+  const refused = closeManifest(f.root, { members }, f.context, f.dependencies);
+  assert.deepEqual([refused.ineligible[0]?.code, refused.ineligible[0]?.message], ['worker-activity-unknown', message]);
+  const offered = overview(f.root, { dependencies: f.dependencies }).records.find(item => item.id === created.id);
+  assert.deepEqual([offered.close.reason, offered.close.message], ['worker-activity-unknown', message]);
+  assert.equal(offered.pickup.reason, 'worker-activity-unknown');
+  // The approval given before that progress cannot close the record either: the write judges the same worker.
+  assert.throws(() => close(f.root, request, f.context, f.dependencies), error => error.code === 'worker-activity-unknown' && error.message.includes(message));
+  assert.equal(readState(f.root, 'delivery', created.id).status, 'stopped');
+});
+
+test('a discharged complete delivery whose lost report still awaits its recipient closes with the report waived, freeing the next handover', async t => {
+  const f = fixture(t);
+  const withholdReply = (root, request, dependencies) => (request.action === 'report-delivered' ? execute(root, { action: 'inspect' }, dependencies) : execute(root, request, dependencies));
+  await execute(f.root, { action: 'handover', handoverId: randomUUID(), controller: owner, authority: 'Explicit fixture handover', objective: 'Reflect without proposals', mechanism: fixtureContinuation(), tasks: [{ id: 'reflection', title: 'Reflection', kind: 'lore', agreement: { source: 'Fixture user', outcome: 'Reflect without instruction proposals' } }] }, f.dependencies);
+  const completed = await completeReflection(f.root, owner, withholdReply, f.dependencies);
+  assert.equal(completed.status, 'complete');
+  fs.rmSync(path.join(f.root, completed.closing.reportEvidence.path));
+  assert.deepEqual([assess(f).reportPending, assess(f).replaceable], [true, false]);
+  const members = [{ store: 'delivery', id: completed.id }];
+  const proposal = closeManifest(f.root, { members }, f.context, f.dependencies);
+  assert.deepEqual(proposal.ineligible, []);
+  assert.equal(proposal.records[0].drops.outcome, 'discharged');
+  // The record allows only the waiver of its report.
+  assert.throws(() => closeManifest(f.root, { members, choices: [{ store: 'delivery', id: completed.id, report: { kind: 'already-delivered' }, followups: [] }] }, f.context, f.dependencies), { code: 'migration-decision-unavailable' });
+  const { manifest, request } = approve(f, members);
+  assert.equal(manifest.choices[0].report.kind, 'waived');
+  close(f.root, request, f.context, f.dependencies);
+  assert.equal(readState(f.root, 'delivery', completed.id).closure.previousStatus, 'complete');
+  assert.deepEqual([assess(f).reportPending, assess(f).replaceable], [false, true]);
+});
+
+test('the closure names intact evidence that the closing judgment refused to read under its evidence allowance', async t => {
+  const f = fixture(t);
+  await execute(f.root, { action: 'handover', handoverId: randomUUID(), controller: owner, authority: 'Explicit fixture handover', objective: 'Reflect without proposals', mechanism: fixtureContinuation(), tasks: [{ id: 'reflection', title: 'Reflection', kind: 'lore', agreement: { source: 'Fixture user', outcome: 'Reflect without instruction proposals' } }] }, f.dependencies);
+  const completed = await completeReflection(f.root, owner, execute, f.dependencies);
+  // A closing check of a project large enough that its snapshot exceeds the judgment's 8 MiB allowance, though not the 64 MiB bound of
+  // one read: its further declared paths name no file, so the snapshot records them as missing, as it records any missing path.
+  const name = 'd'.repeat(5000);
+  const paths = ['README.md', ...Array.from({ length: Math.ceil(9 * 1024 * 1024 / name.length) }, (_, index) => `inventory/${name}-${index}.txt`)];
+  const checking = { ...f.dependencies, information: pid => ({ found: true, pid, created: 'fixture-helper', name: 'node.exe' }), runContained: async (_executable, _args, options) => {
+    options.onFinished({ code: 0, descendantsReclaimed: true });
+    return { code: 0, stdout: '', stderr: '', descendantsReclaimed: true };
+  } };
+  await execute(f.root, { action: 'check', taskId: '#closing', actor: owner, revision: completed.revision, check: { name: 'large project', executable: process.execPath, args: ['--version'], paths, timeoutMs: 5000 } }, checking);
+  const db = new DatabaseSync(storeFile(f.root, 'delivery'), { readOnly: true });
+  let large;
+  try { large = db.prepare('SELECT id, length(CAST(body AS BLOB)) AS bytes FROM artifacts ORDER BY bytes DESC LIMIT 1').get(); } finally { db.close(); }
+  assert.ok(large.bytes > 8 * 1024 * 1024 && large.bytes < 64 * 1024 * 1024, `The snapshot body is ${large.bytes} bytes`);
+  const members = [{ store: 'delivery', id: completed.id }];
+  const { manifest, request } = approve(f, members);
+  assert.equal(manifest.records[0].drops.outcome, 'unavailable');
+  assert.deepEqual(manifest.records[0].drops.causes, [`Referenced evidence ${large.id} exceeds the judgment's read allowance`]);
+  const lost = [{ id: large.id, reason: 'over-judgment-allowance' }];
+  assert.deepEqual(manifest.records[0].lostEvidence, lost);
+  close(f.root, request, f.context, f.dependencies);
+  assert.deepEqual(readState(f.root, 'delivery', completed.id).closure.lostEvidence, lost);
 });
 
 test('close refuses a mismatched actor and admits a complete record without a completion row as unauthenticated', async t => {

@@ -62,6 +62,16 @@ function storeFile(root, kind) {
   return path.join(root, RUNS, STORES[kind]);
 }
 
+// Applies the progress that a run's workers reported since its last save, which a progress write keeps outside the revisioned state.
+function overlayWorkerProgress(database, state) {
+  for (const row of database.prepare('SELECT worker_id, fields FROM worker_progress WHERE run_id=?').all(state.id)) {
+    const worker = state.workers.find(candidate => candidate?.id === row.worker_id);
+    if (worker) Object.assign(worker, JSON.parse(row.fields));
+  }
+
+  return state;
+}
+
 class RunStore {
   constructor(root, options = {}) {
     this.root = fs.realpathSync.native(root);
@@ -111,12 +121,8 @@ class RunStore {
     return options.hydrate === false ? state : this.hydrate(state);
   }
 
-  // Applies the progress the run's workers reported since its last save.
   overlayProgress(state) {
-    for (const row of this.db.prepare('SELECT worker_id, fields FROM worker_progress WHERE run_id=?').all(state.id)) {
-      const worker = state.workers.find(candidate => candidate.id === row.worker_id);
-      if (worker) Object.assign(worker, JSON.parse(row.fields));
-    }
+    overlayWorkerProgress(this.db, state);
   }
 
   // Records progress that a worker reports, such as its process, session or phase, without a revision. Each call merges its fields into
@@ -387,4 +393,4 @@ class RunStore {
   }
 }
 
-module.exports = { RUN_STORE_WAIT_MS, STORE_VERSION, STORE_VERSIONS, RunStore, RunError, requireCondition, safeDirectory, storeFile, text };
+module.exports = { RUN_STORE_WAIT_MS, STORE_VERSION, STORE_VERSIONS, RunStore, RunError, overlayWorkerProgress, requireCondition, safeDirectory, storeFile, text };

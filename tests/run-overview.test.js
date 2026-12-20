@@ -61,11 +61,12 @@ function replaceState(root, id, change) {
   try { db.prepare('UPDATE runs SET state=? WHERE id=?').run(JSON.stringify(state), id); } finally { db.close(); }
 }
 
-// A review store built by hand at a chosen store version; overview reads only its runs table and header.
+// A review store built by hand at a chosen store version; overview reads only its header, its runs and the progress of their workers.
 function reviewStore(root, { version = STORE_VERSION, states = [] } = {}) {
   const db = database(root, 'review');
   try {
     db.exec('CREATE TABLE runs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, state TEXT NOT NULL)');
+    db.exec('CREATE TABLE worker_progress (run_id TEXT NOT NULL, worker_id TEXT NOT NULL, fields TEXT NOT NULL, PRIMARY KEY(run_id, worker_id))');
     for (const state of states) db.prepare('INSERT INTO runs(id, revision, state) VALUES (?, 0, ?)').run(state.id ?? randomUUID(), typeof state === 'string' ? state : JSON.stringify(state));
     db.exec(`PRAGMA user_version=${version}`);
   } finally { db.close(); }

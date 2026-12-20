@@ -175,7 +175,9 @@ function readStore(root, definition, context, dependencies, result) {
       result.unavailable.push({ store: definition.store, code: 'run-overview-bound', message: BOUND_MESSAGE });
       return;
     }
-    const states = database.prepare('SELECT id, state FROM runs').all().map(row => definition.parse(row, root));
+    // Workers are judged on the progress they reported since their run's last save, as close judges them.
+    const { overlayWorkerProgress } = require('./store');
+    const states = database.prepare('SELECT id, state FROM runs').all().map(row => overlayWorkerProgress(database, definition.parse(row, root)));
     const active = definition.store === 'delivery' ? database.prepare('SELECT id FROM active WHERE singleton=1').get()?.id ?? null : null;
     const records = [];
     const judged = definition.store === 'delivery' && states.some(state => state.status === 'complete') ? scanOutcomes(database, root, result) : new Map();

@@ -34,6 +34,7 @@ function validEntry(entry) {
 }
 
 const entryKey = entry => `${entry.store}\n${entry.id}`;
+const byId = (left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
 
 function validateMembers(members) {
   requireCondition(Array.isArray(members) && members.length > 0 && members.length <= MAX_MEMBERS && members.every(validEntry) && new Set(members.map(entryKey)).size === members.length, 'migration-manifest-unavailable', `Close needs one to ${MAX_MEMBERS} distinct {store, id} members, store delivery or review`);
@@ -73,7 +74,23 @@ function lostEvidence(database, state) {
   };
   walk(state);
 
-  return [...lost.values()].sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+  return [...lost.values()].sort(byId);
+}
+
+// The evidence that the closing judgment refused to read under its evidence allowance. A body that close's own scan reads intact can
+// still exceed that allowance, and the judgment names its identity only in its `evidence-bound` cause (artifactBody in
+// artifact-hydration.js).
+function judgmentLostEvidence(outcome) {
+  const ids = (outcome?.causes ?? []).filter(entry => entry.code === 'evidence-bound').map(entry => /^Referenced evidence ([a-f0-9]{64}) /.exec(entry.message)?.[1]).filter(Boolean);
+
+  return [...new Set(ids)].map(id => ({ id, reason: 'over-judgment-allowance' }));
+}
+
+// The lost evidence close's own scan finds, with each identity the judgment refused that the scan did not already name.
+function mergeLost(scanned, judged) {
+  const named = new Set(scanned.map(entry => entry.id));
+
+  return [...scanned, ...judged.filter(entry => !named.has(entry.id))].sort(byId);
 }
 
 // A store whose file is absent with no sidecars holds no records; any other state that cannot be read is unreadable, never empty.
@@ -96,13 +113,13 @@ function readStore(root, store, memberIds = []) {
       const state = JSON.parse(row.state);
       const kindMatches = store === 'review' ? state?.kind === 'review' : state?.kind === undefined || state?.kind === 'delivery';
       if (!(state?.schema === 1 && state.id === row.id && state.revision === row.revision && state.root === root && kindMatches && isRecordStatus(state.status) && Array.isArray(state.workers))) return { store, unreadable: `Record ${row.id} fails its state check` };
-      states.push(state);
+      states.push(require('./store').overlayWorkerProgress(database, state));
     }
     const members = states.filter(state => memberIds.includes(state.id));
     const outcomes = new Map();
     const complete = store === 'delivery' ? members.filter(state => state.status === 'complete') : [];
     if (complete.length) for (const [id, entry] of require('./delivery-outcome').readOutcomes(database, root, { ids: complete.map(state => state.id), inTransaction: true }).byId) if (entry.judgment) outcomes.set(id, entry.judgment);
-    const lost = new Map(members.map(state => [state.id, lostEvidence(database, state)]));
+    const lost = new Map(members.map(state => [state.id, mergeLost(lostEvidence(database, state), judgmentLostEvidence(outcomes.get(state.id)))]));
 
     return { store, absent: false, states, file, outcomes, lost };
   } catch (error) {
@@ -194,11 +211,13 @@ function sameClosure(state, request) {
 
 // The status and adoption-evidence part of close eligibility, worded for close. close, close-manifest, status and Ready's close offer
 // share it. A complete delivery is judged by its closing outcome (`value`, from delivery-outcome.js): one that is held, unauthenticated
-// or unavailable closes as a stopped record does, with no owner liveness check, and a discharged one needs no close.
+// or unavailable closes as a stopped record does, with no owner liveness check. A discharged one needs no close unless its morning
+// report still awaits its recipient, which blocks the next handover; the close then waives that report, as status directs.
 function closeVerdict(state, dependencies, value = null) {
   if (state.status === 'complete') {
     const { DISCHARGED } = require('./delivery-outcome');
-    if (!value || value.outcome === DISCHARGED) return { code: 'close-not-needed', message: `Record ${state.id} is complete and holds nothing back; nothing is left to close` };
+    const reportOwed = value?.outcome === DISCHARGED && require('./creation-consistency').reportAwaitsRecipient(state);
+    if (!value || value.outcome === DISCHARGED && !reportOwed) return { code: 'close-not-needed', message: `Record ${state.id} is complete and holds nothing back; nothing is left to close` };
   }
   if (isClosed(state)) return { code: 'run-closed', message: `Record ${state.id} is already closed` };
   // A later release closes a run that its own release cannot close, through the same takeover rule after /clear (commitment 12).
@@ -348,7 +367,7 @@ function writeStore(root, store, request, context, liveness, dependencies, reque
       const approval = createHash('sha256').update(body).digest('hex');
       handle.db.prepare('INSERT OR IGNORE INTO artifacts VALUES (?, ?)').run(approval, body);
       const closed = [];
-      for (const member of manifest.members.filter(entry => entry.store === store).sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))) {
+      for (const member of manifest.members.filter(entry => entry.store === store).sort(byId)) {
         const held = manifest.states.get(entryKey(member));
         if (held.closed) {
           closed.push({ store, id: member.id, closure: held.closed.closure, written: false });
@@ -357,7 +376,7 @@ function writeStore(root, store, request, context, liveness, dependencies, reque
         // The record is read as it is stored, without its evidence bodies, so lost or oversized evidence cannot refuse the close.
         const state = handle.read(member.id, { hydrate: false });
         requireCondition(state && state.revision === held.state.revision, 'migration-manifest-stale', `Record ${member.id} changed after the manifest was computed`);
-        const reconciledWorkers = [...held.verdict.reconciles].map(([id, evidence]) => ({ id, previousStatus: state.workers.find(worker => worker.id === id).status, evidence: { kind: evidence.kind } })).sort((left, right) => (left.id < right.id ? -1 : 1));
+        const reconciledWorkers = [...held.verdict.reconciles].map(([id, evidence]) => ({ id, previousStatus: state.workers.find(worker => worker.id === id).status, evidence: { kind: evidence.kind } })).sort(byId);
         const closure = { authority: request.authority, reason: request.reason, manifestHash: request.manifestHash, approval, reconciledWorkers, previousStatus: state.status, previousRevision: state.revision, recordedAt: new Date().toISOString(), actor: { host: context.host, session: context.session }, lostEvidence: held.lost };
         requireCondition(Buffer.byteLength(JSON.stringify(progress.canonical(closure))) <= MAX_CLOSURE_BYTES, 'migration-closure-bound', `The closure for ${member.id} exceeds 64 KiB; give a shorter reply or reason`);
         handle.save(closeState(state, closure, held.verdict.reconciles), 'close', { keepReferences: true });
