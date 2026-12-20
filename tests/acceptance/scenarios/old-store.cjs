@@ -135,6 +135,21 @@ async function replyToList(context) {
   fact('decision', outcome(await step('decision', () => api.runtime('owner', decision))));
 }
 
+// A decision made at one entry point covers the same unchanged list at the other: a handover's decision admits a new review
+// context, and a review context's decision admits a handover (commitment 2).
+async function decisionAcrossEntries(context) {
+  const { api, step, fact } = context;
+  const { id } = oldStore(api.project, { version: 2, kinds: ['stopped'] });
+  fact('oldId', id);
+  await begin(context);
+  const first = context.options.first;
+  const request = kind => (kind === 'handover' ? handoverRequest(api) : opening());
+  fact('first', outcome(await step(`${first} with old work`, () => api.runtime('owner', request(first)))));
+  fact('decision', outcome(await step('decision', () => api.runtime('owner', decision))));
+  const other = first === 'handover' ? 'review' : 'handover';
+  fact('other', outcome(await step(`${other} after the decision`, () => api.runtime('owner', request(other)))));
+}
+
 async function laterWork3x(context) {
   await begin(context);
   context.fact('id', (await context.must('open review later', () => context.api.runtime('owner', opening()))).id);
@@ -256,4 +271,4 @@ async function reviewContext(context) {
   fact('second', outcome(await step('open review after decision', () => api.runtime('owner', opening()))));
 }
 
-module.exports = { busy, busyThroughRetries, decideOldWork, replyToList, showOldWork, finishedOnly, freshStoreAfterSwap3x, interruptCompaction3x, interruptFirstRename3x, interruptedFrom3x, laterWork3x, nextHandover, reviewContext, stoppedWork3x, unfinished, unfinishedFrom3x, unreadable, writeFinished3x, writeUnfinished3x };
+module.exports = { busy, busyThroughRetries, decideOldWork, decisionAcrossEntries, replyToList, showOldWork, finishedOnly, freshStoreAfterSwap3x, interruptCompaction3x, interruptFirstRename3x, interruptedFrom3x, laterWork3x, nextHandover, reviewContext, stoppedWork3x, unfinished, unfinishedFrom3x, unreadable, writeFinished3x, writeUnfinished3x };

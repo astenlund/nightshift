@@ -137,6 +137,15 @@ test('an old store that stays busy after the retries is refused with a request t
   assert.ok(!(facts.first.ways ?? []).includes(contract.LEAVE_OLD_WORK), expected('the refusal offers no decision to leave work it could not list', facts.first));
 });
 
+for (const first of ['handover', 'review']) {
+  test(`a decision made at a ${first} covers the same unchanged list at the other entry point`, async t => {
+    const facts = await candidateFacts(t, MODULE, 'decisionAcrossEntries', { first });
+    assertWaits(facts.first, [facts.oldId], `the ${first} over the stopped old delivery`);
+    assert.equal(facts.decision.ok, true, expected('the runtime records the decision', facts.decision));
+    assert.equal(facts.other.ok, true, expected('the other entry point proceeds on the same decision', facts.other));
+  });
+}
+
 test('a new review context waits for the decision as a handover does', async t => {
   const facts = await candidateFacts(t, MODULE, 'reviewContext');
   assertWaits(facts.first, [facts.oldId], 'a new review context over unfinished old work');
