@@ -202,7 +202,8 @@ function recordHookEvent(root, session, event) {
 // run, "unavailable" when the file cannot be read, otherwise "unconfirmed" with the reason. `since` is when the session took the run.
 function hookEvidence(root, state) {
   const session = state.controller?.session;
-  const since = state.adoption?.observedAt ?? state.controllerClaim?.observedAt ?? state.createdAt;
+  // A controller claim refreshes every turn without changing who owns the run, so only creation and adoption move the start.
+  const since = state.adoption?.observedAt ?? state.createdAt;
   return read(root, db => {
     const events = db ? db.prepare('SELECT event, recorded_at FROM hook_events WHERE session=?').all(session) : [];
     if (events.some(entry => entry.event === 'Stop' && entry.recorded_at >= since)) return { state: 'confirmed' };

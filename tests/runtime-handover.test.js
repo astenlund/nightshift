@@ -80,11 +80,15 @@ test('hook evidence turns from no SessionStart to no Stop yet to confirmed as th
   const started = obligationBrief(f.store.read(), f.root).hookEvidence;
   f.hook('Stop');
   const stopped = obligationBrief(f.store.read(), f.root).hookEvidence;
+  // A new turn claims the controller again, which stamps the claim later than the Stop, without changing who owns the run.
+  const state = f.store.read();
+  const claimed = obligationBrief({ ...state, controllerClaim: { ...state.controllerClaim, observedAt: new Date(Date.now() + 60000).toISOString() } }, f.root).hookEvidence;
 
   // Assert
   assert.equal(otherSession.reason, 'no-session-start');
   assert.deepEqual(started, { state: 'unconfirmed', reason: 'no-stop-yet' });
   assert.deepEqual(stopped, { state: 'confirmed' });
+  assert.deepEqual(claimed, { state: 'confirmed' }, 'a controller claim in a later turn leaves the confirmation standing');
 });
 
 test('a Codex handover with a verified goal records a fresh observation in the same write and preserves everything else', t => {
