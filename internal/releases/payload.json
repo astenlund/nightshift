@@ -65,8 +65,8 @@
     },
     {
       "path": "internal/releases/REFERENCE.md",
-      "bytes": 33985,
-      "sha256": "387f07ca09af31ed3671ed3ce4b9da8f10698bf3315dba929c1b2240d9714af7"
+      "bytes": 34166,
+      "sha256": "e08b8de024c7f3f400db5679bfe3edcc3768fa68ab319ae9cbf8b441d9e4d3ed"
     },
     {
       "path": "internal/releases/administration.js",
@@ -80,8 +80,8 @@
     },
     {
       "path": "internal/releases/bootstrap.js",
-      "bytes": 15524,
-      "sha256": "665fc05f3b5fe6b1d726b7827576e92d2209f378b722a18f8e172b1d9b121e71"
+      "bytes": 15596,
+      "sha256": "a80d7d8bc4b8e839bf59a11dba9b9d184de4fb40b02864f42deb842c8a80b4b6"
     },
     {
       "path": "internal/releases/bundles.js",
@@ -155,8 +155,8 @@
     },
     {
       "path": "internal/releases/service.js",
-      "bytes": 47105,
-      "sha256": "ff68153950ed43e3fa04dba1e590710f10f679557951aec04ca18025125ca19b"
+      "bytes": 47296,
+      "sha256": "3b46050852d77352d753c984a7904ab17e0092c19c7c73f50a15ac30c40ca963"
     },
     {
       "path": "internal/releases/settings-write.ps1",
@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 205907,
-      "sha256": "091a9e94fedad71a3fe449b002c7223c8c878c8bc0d5bc497c2d431c5cca6acc"
+      "bytes": 206116,
+      "sha256": "03ac93fe1a2dd681c9db363e63dfc18d49c82930dba003c6a445359cd0d83439"
     },
     {
       "path": "internal/runtime/actions.js",
@@ -390,8 +390,8 @@
     },
     {
       "path": "internal/runtime/reminders.js",
-      "bytes": 16667,
-      "sha256": "6c5cb9da2faba8f2dc4dc95a49be5f0240b280750056fcc6642fe2a152c8d8fb"
+      "bytes": 17215,
+      "sha256": "6b434d236900f8098d4155a09110cdd8299258ca69a1df8a40182673eaa9d5a9"
     },
     {
       "path": "internal/runtime/report-delivery.js",
@@ -520,8 +520,8 @@
     },
     {
       "path": "internal/setup.js",
-      "bytes": 32376,
-      "sha256": "c87c3ced0e23709bc0b65e171a2bc40ac84d23b8ef89266e47fce53ddeedae1e"
+      "bytes": 32617,
+      "sha256": "f2a0f147c98b856adeeb0abc02834cca6998d990b809c63b1dc1daa0f4504caf"
     },
     {
       "path": "internal/template-text/compose.js",
