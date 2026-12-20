@@ -59,6 +59,18 @@ function readRunStore(root) {
 
 function activeWorkers(run) { return (run?.workers ?? []).some(workerIsActive); }
 
+// Whether SQLite refused a read or a write because another connection held the database past the wait, which is transient contention
+// rather than a defect of the saved state.
+function isBusy(error) {
+  return [5, 6].includes(error?.errcode) || /database (?:table )?is locked|database is busy/i.test(error?.message ?? '');
+}
+
+// The Stop decision for a session known to own the running run when another Nightshift process kept the hook from its saved state:
+// the turn continues, since another writer never ends continuation (commitment 10).
+function contendedStop(error, bootstrap, key) {
+  return { decision: 'block', reason: `Nightshift could not read its saved state because another Nightshift process held it: ${error.message}. This session owns the project's running run, whose work remains incomplete. Read the run's status again through the retained launcher ${bootstrap} with registration ${key}, then continue the remaining work.` };
+}
+
 // A run that its own release continues: marked running or stopped. A run marked complete counts as finished (commitment 16).
 function unfinished(run) {
   return Boolean(run) && ['running', 'stopped'].includes(run.status);
@@ -270,7 +282,7 @@ class ReleaseService {
   async status(key, session, project) {
     let saved;
     try {
-      saved = this.registry(registry => ({ registrations: registry.list('registration').map(entry => ({ key: entry.key, host: entry.value.host, profile: entry.value.profile, state: entry.value.state, bootstrap: entry.value.bootstrap, pending: entry.value.pending ? { remove: entry.value.pending.remove, error: entry.value.pending.error, journal: entry.value.pending.journal } : null })), sessions: registry.list('session').map(entry => ({ key: entry.key, ...entry.value })), operations: registry.list('operation').map(entry => ({ key: entry.key, ...entry.value })), bundles: registry.list('bundle').map(entry => ({ key: entry.key, identity: entry.value.identity, root: entry.value.root })) }));
+      saved = this.registry(registry => ({ registrations: registry.list('registration').map(entry => ({ key: entry.key, host: entry.value.host, profile: entry.value.profile, state: entry.value.state, bootstrap: entry.value.bootstrap, baseBundle: entry.value.baseBundle ?? null, pending: entry.value.pending ? { remove: entry.value.pending.remove, error: entry.value.pending.error, journal: entry.value.pending.journal, baseBundle: entry.value.pending.baseBundle ?? null } : null })), sessions: registry.list('session').map(entry => ({ key: entry.key, ...entry.value })), operations: registry.list('operation').map(entry => ({ key: entry.key, ...entry.value })), bundles: registry.list('bundle').map(entry => ({ key: entry.key, identity: entry.value.identity, root: entry.value.root })) }));
     } catch (error) {
       if (error.code === 'release-setup-required') return { state: 'not-configured', store: this.store };
       throw error;
@@ -473,8 +485,10 @@ class ReleaseService {
   // by the run's own release; anything else by the installed release.
   async hook(key, input) {
     let ownerRun = null;
-    // Whether the run store could not be read, which leaves unknown whether this session owns a running run.
-    let ownerUnknown = false;
+    // Whether this service read the run store, and the error of a read that failed. Until the read succeeds, the bootstrap's own
+    // ownership read (true, false, or null when it could not read the store) says whether this session owns a running run.
+    let ownerRead = false;
+    let readError = null;
     let registration;
     try {
       const project = require('../runtime/hook').projectRoot(input.cwd);
@@ -483,7 +497,10 @@ class ReleaseService {
       try { await this.dependencies.isEnabled(registration.host, registration.profile, registration.pluginId, project ?? input.cwd); } catch { return {}; }
       // A Stop waits out a commit in the run store, as the bootstrap's ownership read does, so its owner keeps the run's own release and
       // the recovery message; other hooks do not wait.
-      try { ownerRun = project ? this.dependencies.readRun(project, undefined, input.hook_event_name === 'Stop' ? RUN_STORE_WAIT_MS : 0) : null; } catch { ownerUnknown = true; }
+      try {
+        ownerRun = project ? this.dependencies.readRun(project, undefined, input.hook_event_name === 'Stop' ? RUN_STORE_WAIT_MS : 0) : null;
+        ownerRead = true;
+      } catch (error) { readError = error; }
       const owned = ownerRun?.controller?.host === registration.host && ownerRun.controller.session === input.session_id;
       const runResources = owned && unfinished(ownerRun) ? executionResources(ownerRun) : null;
       const bundle = this.registry(registry => (runResources ? bundles.availableIdentity(registry, runResources.identity) : bundles.verifiedRecord(registry, registration.baseBundle)));
@@ -499,9 +516,14 @@ class ReleaseService {
       return result;
     } catch (error) {
       const recovery = registration ? ` Recovery launcher: ${registration.bootstrap}. Registration: ${key}.` : '';
-      if (ownerRun?.controller?.session === input.session_id && ownerRun.status === 'running') return { systemMessage: `Nightshift could not reach its retained resources: ${error.message}. Saved work remains incomplete.${recovery}` };
-      // A store that stayed busy leaves the owner unknown, and an owner's turn must not end silently (commitment 10).
-      if (ownerUnknown) return { systemMessage: `Nightshift could not read this project's run store: ${error.message}. If this session owns a running run, its work remains incomplete.${recovery}` };
+      const owner = ownerRead ? ownerRun?.controller?.session === input.session_id && ownerRun.status === 'running' : this.context.ownsRun ?? null;
+      if (owner === true) {
+        if (input.hook_event_name === 'Stop' && (isBusy(error) || isBusy(readError))) return contendedStop(isBusy(error) ? error : readError, registration?.bootstrap ?? path.join(this.store, V4_BOOTSTRAP), key);
+        return { systemMessage: `Nightshift could not reach its retained resources: ${error.message}. Saved work remains incomplete.${recovery}` };
+      }
+      // An owner that stays unknown gets a message rather than a block, which could keep a non-owner's turn going, and an owner's turn
+      // must not end silently (commitment 10).
+      if (owner === null) return { systemMessage: `Nightshift could not read this project's run store or its registration: ${(readError ?? error).message}. If this session owns a running run, its work remains incomplete.${recovery}` };
 
       return {};
     }

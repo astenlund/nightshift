@@ -93,38 +93,68 @@ function ownsRun(input, registration, store) {
   }
 }
 
+// The contention test of internal/releases/service.js, repeated because this router imports nothing: SQLite refused because another
+// connection held the database past the wait.
+function isBusy(error) {
+  return [5, 6].includes(error?.errcode) || /database (?:table )?is locked|database is busy/i.test(error?.message ?? '');
+}
+
 // What a hook prints when the router fails: nothing for a session known to own no running run, and otherwise a message, also when the
-// ownership read could not run, so that a failure never ends an owner's turn silently.
-function hookFailure(owned, error) {
+// ownership read could not run, so that a failure never ends an owner's turn silently. A Stop of the known owner that another Nightshift
+// process kept from the registry continues the turn, since another writer never ends continuation (commitment 10); an unknown owner
+// gets the message, because a block could keep a non-owner's turn going.
+function hookFailure(owned, error, input, registrationKey) {
   if (owned === false) return {};
+  if (owned === true && input?.hook_event_name === 'Stop' && isBusy(error)) return { decision: 'block', reason: `Nightshift could not read its saved state because another Nightshift process held it: ${error.message}. This session owns the project's running run, whose work remains incomplete. Read the run's status again through the retained launcher ${__filename} with registration ${registrationKey}, then continue the remaining work.` };
   if (owned === true) return { systemMessage: `Nightshift retained resources are unavailable: ${error.message}. Saved work remains incomplete; recover its bound resources before dependent operations.` };
 
   return { systemMessage: `Nightshift could not read this project's run store or reach its retained resources: ${error.message}. If this session owns a running run, its work remains incomplete; recover its bound resources before dependent operations.` };
 }
 
+// How long a refused call waits for a request on standard input, so that a caller that leaves an unused input open still gets the refusal.
+const STDIN_PROBE_MS = 1000;
+
+// Whether a request arrived on standard input, asked only when the request file is refused. A console carries none. The probe takes the
+// first chunk or waits STDIN_PROBE_MS at most, and then closes the stream, so that an input the caller keeps open never holds the refusal.
+async function stdinCarriesData() {
+  try {
+    if (fs.fstatSync(0).isCharacterDevice()) return false;
+  } catch { return false; }
+
+  return new Promise(resolve => {
+    const input = process.stdin;
+    const finish = carried => {
+      clearTimeout(timer);
+      input.off('data', onData).off('end', onEnd).off('error', onEnd);
+      input.destroy();
+      resolve(carried);
+    };
+    const onData = chunk => finish(chunk.length > 0);
+    const onEnd = () => finish(false);
+    const timer = setTimeout(() => finish(false), STDIN_PROBE_MS);
+    input.on('data', onData).once('end', onEnd).once('error', onEnd);
+  });
+}
+
 // Reads the call's arguments and its request: the registration key, then the request file or --hook with hook input on standard input.
 // Each refusal names the argument that is missing or malformed, and a request on standard input outside hook mode, apart from the
 // message that states the expected call.
-function readCall(argv) {
+async function readCall(argv) {
   const registrationKey = argv[2];
   const hook = argv[3] === '--hook';
-  // Standard input is read only when the request file is refused, to say whether a request arrived there; a console has none.
-  const stdinPiped = () => {
-    try { return !fs.fstatSync(0).isCharacterDevice() && fs.readFileSync(0).length > 0; } catch { return false; }
-  };
-  const refuseRequestFile = (problem, statement) => {
-    const piped = stdinPiped();
+  const refuseRequestFile = async (problem, statement) => {
+    const piped = await stdinCarriesData();
     throw new RouterError('launcher-arguments-invalid', `${statement}${piped ? '; a request arrived on standard input, which only hook mode reads' : ''}. ${USAGE}`, { argument: 'request-file', problem, ...(piped ? { input: 'standard-input' } : {}) });
   };
   requireValue(typeof registrationKey === 'string' && registrationKey.length > 0, `The registration key is missing. ${USAGE}`, 'launcher-arguments-invalid', { argument: 'registration-key', problem: 'missing' });
   requireValue(/^[a-f0-9]{64}$/.test(registrationKey), `The registration key is malformed: expected 64 lowercase hexadecimal digits. ${USAGE}`, 'launcher-arguments-invalid', { argument: 'registration-key', problem: 'malformed' });
-  if (!hook && !(typeof argv[3] === 'string' && argv[3].length > 0)) refuseRequestFile('missing', 'The request file is missing');
+  if (!hook && !(typeof argv[3] === 'string' && argv[3].length > 0)) await refuseRequestFile('missing', 'The request file is missing');
   let bytes;
   try {
     bytes = fs.readFileSync(hook ? 0 : argv[3]);
   } catch (error) {
     if (hook) throw error;
-    refuseRequestFile('malformed', `The second argument ${JSON.stringify(argv[3])} is neither --hook nor a readable request file (${error.code ?? error.message})`);
+    await refuseRequestFile('malformed', `The second argument ${JSON.stringify(argv[3])} is neither --hook nor a readable request file (${error.code ?? error.message})`);
   }
   requireValue(bytes.length <= 4 * 1024 * 1024, 'Nightshift request exceeds its bound');
 
@@ -138,7 +168,7 @@ async function main() {
   let database;
   let lease;
   try {
-    call = readCall(process.argv);
+    call = await readCall(process.argv);
     const { registrationKey, hook, input } = call;
     if (hook) owned = ownsRun(input, registrationKey, root);
     const registryFile = path.join(root, 'registry.sqlite');
@@ -162,9 +192,9 @@ async function main() {
     database.close();
     database = null;
     const handler = require(path.join(selected, 'internal/releases/launcher.js'));
-    await handler.route({ ...input, action: hook ? 'hook' : input.action, hookInput: hook ? input : undefined }, { store: root, registration: registrationKey, implementationBundle: selectedRecord.key, bootstrapOperation: lease, nativeHook: hook });
+    await handler.route({ ...input, action: hook ? 'hook' : input.action, hookInput: hook ? input : undefined }, { store: root, registration: registrationKey, implementationBundle: selectedRecord.key, bootstrapOperation: lease, nativeHook: hook, ...(hook ? { ownsRun: owned } : {}) });
   } catch (error) {
-    if (call?.hook) process.stdout.write(JSON.stringify(hookFailure(owned, error)) + '\n');
+    if (call?.hook) process.stdout.write(JSON.stringify(hookFailure(owned, error, call.input, call.registrationKey)) + '\n');
     else {
       // A refusal from the started release keeps its code and message; only the router's own failures use its own code.
       process.stderr.write(JSON.stringify({ error: error.code ?? 'retained-bootstrap-unavailable', message: error.message, ...(error.fields ?? {}), ...(error.conditions ? { conditions: error.conditions } : {}) }) + '\n');

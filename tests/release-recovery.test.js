@@ -517,8 +517,72 @@ test('the release hook reports a failure to a Stop whose ownership read failed a
   const nobody = await service.hook(setup.registration, stop);
 
   // Assert
-  assert.match(unknown.systemMessage, /could not read this project's run store: .*If this session owns a running run, its work remains incomplete/);
+  assert.match(unknown.systemMessage, /could not read this project's run store or its registration: .*If this session owns a running run, its work remains incomplete/);
   assert.deepEqual(nobody, {});
+});
+
+// Another writer never ends continuation (commitment 10): when contention keeps the release hook from its saved state, a Stop of a
+// session that the bootstrap found to own the running run continues the turn, also when the registration read failed before the
+// service read ownership itself. An owner that stays unknown gets a message instead, and a known non-owner nothing.
+test('the release hook continues a known owner\'s Stop that contention kept from its saved state', async t => {
+  // Arrange
+  const value = fixture(t);
+  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const setup = await service.setup({ host: 'codex', profile: value.profile });
+  const stop = { cwd: value.project, session_id: 'owner', hook_event_name: 'Stop' };
+  const locked = () => { throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 }); };
+  const registration = service.registration.bind(service);
+  const hookWith = async (ownsRun, failing) => {
+    service.context = { ...service.context, ownsRun };
+    service.registration = failing === 'registration' ? locked : registration;
+    service.dependencies.readRun = failing === 'run store' ? locked : () => null;
+    return service.hook(setup.registration, stop);
+  };
+  const base = service.registry(registry => registry.get('bundle', registry.get('registration', setup.registration).baseBundle));
+
+  // Act
+  const byRegistration = { owner: await hookWith(true, 'registration'), unknown: await hookWith(null, 'registration'), nobody: await hookWith(false, 'registration') };
+  fs.appendFileSync(path.join(base.root, 'internal/runtime/hook.js'), '\n');
+  const byRunStore = await hookWith(true, 'run store');
+
+  // Assert
+  for (const [what, output] of [['a busy registration read', byRegistration.owner], ['a busy run store read', byRunStore]]) {
+    assert.equal(output.decision, 'block', `${what}: ${JSON.stringify(output)}`);
+    assert.match(output.reason, /another Nightshift process held it: database is locked\. This session owns the project's running run/);
+    assert.ok(output.reason.includes(setup.bootstrap), `${what}: the reason names the retained launcher`);
+  }
+  assert.equal(byRegistration.unknown.decision, undefined);
+  assert.match(byRegistration.unknown.systemMessage, /If this session owns a running run, its work remains incomplete/);
+  assert.deepEqual(byRegistration.nobody, {});
+});
+
+// The bootstrap's own registry transaction is the other place contention can end an owner's turn: a registry held past the hook's
+// five-second bound continues the owner's Stop rather than ending it with a message.
+test('the hook bootstrap continues the owner\'s Stop when the registry stays held past its wait', async t => {
+  // Arrange
+  const value = fixture(t);
+  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const setup = await service.setup({ host: 'codex', profile: value.profile });
+  await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
+  const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: HANDOVER });
+  assert.equal(created.code, 0, created.stderr);
+  const trace = path.join(value.root, 'owner-stop.trace.jsonl');
+  const held = await holdDatabase(path.join(value.store, 'registry.sqlite'), 60000);
+  t.after(() => held.child.kill());
+
+  // Act
+  const stopped = await hookThroughBootstrap(value, setup, { session_id: 'owner', hook_event_name: 'Stop' }, trace);
+  const stillHeld = held.child.exitCode === null;
+  held.child.kill();
+  await held.exited;
+
+  // Assert
+  assert.equal(stopped.code, 0, stopped.stderr);
+  assert.equal(stillHeld, true, 'the registry was still held when the hook returned');
+  assert.deepEqual(bootstrapTransaction(trace), { busyTimeout: `PRAGMA busy_timeout=${HOOK_LOCK_WAIT_MS};`, begin: ['start', 'failed'] });
+  assert.equal(stopped.output.decision, 'block', JSON.stringify(stopped.output));
+  assert.match(stopped.output.reason, /another Nightshift process held it: database is locked/);
+  assert.ok(stopped.output.reason.includes(setup.bootstrap), 'the reason names the retained launcher');
 });
 
 test('an operation reads only its own project\'s runs, however many bindings name other projects', async t => {

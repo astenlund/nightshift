@@ -14,7 +14,7 @@ const { inspectionContext } = require('../internal/releases/host-config');
 const { CONTEXT_ENV } = require('../internal/releases/entry');
 const { HOOK_INSPECTION_BUDGET_MS, INSPECTION_BUDGET_MS, MAX_OPERATION_TIMEOUT_MS } = require('../internal/releases/processes');
 const { ReleaseService } = require('../internal/releases/service');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const hostConfiguration = require('../internal/releases/host-config');
 
 // A launcher request that hands over one task from the given session on the given host.
@@ -581,6 +581,63 @@ test('the bootstrap at its one path starts the installed release\'s launcher aft
   assert.equal(route({ action: 'resolve', session: 'old', project: value.project, entry: 'ready' }).routedVersion, '3.1.1');
   assert.equal(route({ action: 'resolve', session: 'old', project: value.project, entry: 'runtime' }).routedVersion, '3.1.1');
   assert.equal(route({}, JSON.stringify({ session_id: 'old', cwd: value.project, hook_event_name: 'SessionStart' })).routedVersion, '3.1.1');
+});
+
+// Commitment 18: the bootstrap names a missing or unreadable request file without waiting for the caller to close a standard input it
+// leaves open, as a process caller that awaits the result before closing the child's input does.
+test('the bootstrap refuses a missing or unreadable request file while the caller keeps standard input open', async t => {
+  // Arrange
+  const value = fixture(t);
+  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const setup = await service.setup({ host: 'codex', profile: value.profile });
+  const refuse = (args, written) => new Promise(resolve => {
+    const child = spawn(process.execPath, [setup.bootstrap, setup.registration, ...args], { cwd: value.project, windowsHide: true });
+    t.after(() => child.kill());
+    const started = Date.now();
+    let stderr = '';
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    const timer = setTimeout(() => child.kill(), 20000);
+    child.on('close', code => { clearTimeout(timer); resolve({ code, elapsed: Date.now() - started, refusal: stderr.trim() ? JSON.parse(stderr.trim().split('\n').at(-1)) : null }); });
+    if (written) child.stdin.write(written);
+  });
+  const piped = JSON.stringify({ action: 'run', entry: 'runtime', session: 'owner', project: value.project, request: { action: 'status' } });
+
+  // Act
+  const missing = await refuse([]);
+  const unreadable = await refuse([path.join(value.root, 'absent-request.json')]);
+  const carried = await refuse([], piped);
+
+  // Assert
+  for (const [what, outcome, problem, input] of [['missing', missing, 'missing', undefined], ['unreadable', unreadable, 'malformed', undefined], ['missing with a request written', carried, 'missing', 'standard-input']]) {
+    assert.equal(outcome.code, 1, `${what}: the bootstrap exited on its own with a refusal: ${JSON.stringify(outcome)}`);
+    assert.ok(outcome.elapsed < 15000, `${what}: the refusal arrived after ${outcome.elapsed} ms`);
+    assert.equal(outcome.refusal.error, 'launcher-arguments-invalid');
+    assert.equal(outcome.refusal.argument, 'request-file');
+    assert.equal(outcome.refusal.problem, problem);
+    assert.equal(outcome.refusal.input, input);
+  }
+});
+
+// Commitment 14: the cleanup guidance tells the user to keep every copy a registration starts from, so status names that copy for each
+// registration, and for a pending one the copy that its interrupted setup would start.
+test('status names the copy that each registration starts from', async t => {
+  // Arrange
+  const value = fixture(t);
+  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const setup = await service.setup({ host: 'codex', profile: value.profile });
+  service.overrides.applyHooks = async () => { throw new Error('interrupted before hooks'); };
+  await assert.rejects(service.setup({ host: 'claude', profile: value.profile }), /interrupted before hooks/);
+
+  // Act
+  const status = await service.status();
+
+  // Assert
+  const registered = status.registrations.find(entry => entry.key === setup.registration);
+  const pending = status.registrations.find(entry => entry.key !== setup.registration);
+  assert.equal(registered.baseBundle, service.registration(setup.registration).baseBundle);
+  assert.equal(pending.pending.baseBundle, service.registration(pending.key).pending.baseBundle);
+  const listed = new Set(status.bundles.map(bundle => bundle.key));
+  for (const key of [registered.baseBundle, pending.pending.baseBundle]) assert.ok(listed.has(key), `status lists the copy ${key} among its bundles`);
 });
 
 test('preparation reports a bounded busy condition while a live owner holds the registration', async t => {
