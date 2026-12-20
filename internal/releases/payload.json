@@ -135,8 +135,8 @@
     },
     {
       "path": "internal/releases/preparation.js",
-      "bytes": 6973,
-      "sha256": "8cb836460db6e4d2fd2f4ffef0652d62bdc38f6bbb90ce5a244d96ddf4fc5c0f"
+      "bytes": 7078,
+      "sha256": "6d178f429d19942695b6864da1d54332d7b5609db7038fb5d1ae98d0b2320abc"
     },
     {
       "path": "internal/releases/process-info.ps1",
@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 227868,
-      "sha256": "caed290f1b76576d1c3fdcb4b589dd6761ee0a40db95f649f6847623d3798f6c"
+      "bytes": 202746,
+      "sha256": "3c64aaa37faf5377569c6fea8c1d38bf2f10fb29e77c4fc3b8a8b5edcbc58437"
     },
     {
       "path": "internal/runtime/actions.js",
@@ -340,8 +340,8 @@
     },
     {
       "path": "internal/runtime/old-stores.js",
-      "bytes": 10882,
-      "sha256": "de7941b965a34d189190ce4c8b31724bf5dddb6c67b6be5bdf3ba82370c7a618"
+      "bytes": 10872,
+      "sha256": "2e7f718fa86bc444313579ac6163402439696f5ae758a30b18e22953ca08e8bd"
     },
     {
       "path": "internal/runtime/operations.js",
