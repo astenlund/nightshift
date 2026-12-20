@@ -65,8 +65,8 @@
     },
     {
       "path": "internal/releases/REFERENCE.md",
-      "bytes": 32824,
-      "sha256": "79229c720a3d61a9adcccdaf6ebfcc0fb5edac2adb1a1a9ab147d4e9ff8caa9d"
+      "bytes": 33118,
+      "sha256": "b82995bc3482fc034dfc5d05f0a96cb780a4fd87ffa80f4afc4ec0229e5d62f9"
     },
     {
       "path": "internal/releases/administration.js",
@@ -80,8 +80,8 @@
     },
     {
       "path": "internal/releases/bootstrap.js",
-      "bytes": 12208,
-      "sha256": "e10819b74a4aa1571824e1c7d8640a5e252303870da9ee15f871905db5195387"
+      "bytes": 14167,
+      "sha256": "7a3604c27c0a9d05e475e39563ff871cfeed4567507fb0bd89ed8f27f555b0ea"
     },
     {
       "path": "internal/releases/bundles.js",
@@ -155,8 +155,8 @@
     },
     {
       "path": "internal/releases/service.js",
-      "bytes": 43502,
-      "sha256": "442d06c72a1c976b61637fe9f5206b02f2b3a806ca798a04b34397a5fefcfc18"
+      "bytes": 45172,
+      "sha256": "c60c2daf5255759e597fe4f08122026332b1819e81e569143b76a1ab1db6c914"
     },
     {
       "path": "internal/releases/settings-write.ps1",
