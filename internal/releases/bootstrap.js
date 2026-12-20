@@ -63,7 +63,8 @@ function verify(root, record) {
   return actualRoot;
 }
 
-// Whether the hook's session owns a running run of this registration in its project's v4 store.
+// Whether the hook's session owns a running run of this registration in its project's v4 store. A Stop waits out a commit that keeps
+// readers out of the store, since a Stop that misses its owner ends the turn without a reminder (commitment 10); other hooks do not wait.
 function ownsRun(input, registration, store) {
   if (!input?.cwd || !input.session_id) return false;
   let current = path.resolve(input.cwd);
@@ -72,7 +73,7 @@ function ownsRun(input, registration, store) {
     if (fs.existsSync(file)) {
       let database;
       try {
-        database = new DatabaseSync(file, { readOnly: true });
+        database = new DatabaseSync(file, { readOnly: true, timeout: input.hook_event_name === 'Stop' ? HOOK_LOCK_WAIT_MS : 0 });
         const row = database.prepare('SELECT r.state FROM runs r JOIN active a ON a.id=r.id WHERE a.singleton=1').get();
         const state = row && JSON.parse(row.state);
         const resources = state && (Object.hasOwn(state, 'executionResources') ? state.executionResources : state.resources);

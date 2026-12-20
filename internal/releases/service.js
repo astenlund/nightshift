@@ -328,12 +328,17 @@ class ReleaseService {
     const runId = request.entry === 'runtime' ? requestedReferenceId(request.request) ?? request.runId : undefined;
     const requestedRun = request.entry === 'runtime' ? (runId ? this.dependencies.readRun(project, runId) : this.dependencies.readRun(project)) : null;
     const creating = request.entry === 'runtime' && isCreationRequest(request.request);
-    // A handover that replays the current run's own acceptance continues that run; any other creation is a new run.
-    const replay = creating && request.request.action === 'handover' && typeof request.request.handoverId === 'string' && request.request.handoverId === requestedRun?.acceptance?.handoverId;
+    // A creation that replays its own record continues that record: a handover that repeats the current run's acceptance, or an opening
+    // that names an existing review context. Any other creation is new work.
+    const replay = creating && (request.request.action === 'open-review'
+      ? reviewId(runId) !== null && Boolean(requestedRun)
+      : typeof request.request.handoverId === 'string' && request.request.handoverId === requestedRun?.acceptance?.handoverId);
     // A project decision continues no run, so it never takes the release of the run that happens to be active.
     const projectAction = request.entry === 'runtime' && PROJECT_ACTIONS.has(request.request?.action);
     const continuing = !projectAction && (!creating || replay);
-    const runResources = continuing && unfinished(requestedRun) ? executionResources(requestedRun) : null;
+    // A replay uses the release that created its record even once the record is finished, so that the resources it presents match the
+    // saved ones and it returns the saved record after an update (commitment 16).
+    const runResources = continuing && (unfinished(requestedRun) || replay) ? executionResources(requestedRun) : null;
     if (continuing && unfinished(requestedRun) && !runResources) requireValue(false, 'legacy-release-reconciliation', 'This run has no retained release identity');
     if (adoption) {
       const current = requestedRun?.kind === 'review' ? this.dependencies.readRun(project, referenceId(requestedRun)) : this.dependencies.readRun(project);
@@ -474,7 +479,9 @@ class ReleaseService {
       registration = this.registration(key);
       if (registration.state !== 'registered' || registration.pending) return {};
       try { await this.dependencies.isEnabled(registration.host, registration.profile, registration.pluginId, project ?? input.cwd); } catch { return {}; }
-      try { ownerRun = project ? this.dependencies.readRun(project, undefined, 0) : null; } catch { ownerRun = null; }
+      // A Stop waits out a commit in the run store, as the bootstrap's ownership read does, so its owner keeps the run's own release and
+      // the recovery message; other hooks do not wait.
+      try { ownerRun = project ? this.dependencies.readRun(project, undefined, input.hook_event_name === 'Stop' ? RUN_STORE_WAIT_MS : 0) : null; } catch { ownerRun = null; }
       const owned = ownerRun?.controller?.host === registration.host && ownerRun.controller.session === input.session_id;
       const runResources = owned && unfinished(ownerRun) ? executionResources(ownerRun) : null;
       const bundle = this.registry(registry => (runResources ? bundles.availableIdentity(registry, runResources.identity) : bundles.verifiedRecord(registry, registration.baseBundle)));

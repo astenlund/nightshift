@@ -10,7 +10,7 @@ const { activate, fixture, packageCopy, refreshPackage, repository, simulatedSer
 const { ReleaseService, readRun } = require('../internal/releases/service');
 const { HOOK_LOCK_WAIT_MS, LOCK_WAIT_MS, Registry } = require('../internal/releases/registry');
 const { processAlive } = require('../internal/releases/io');
-const { storeFile } = require('../internal/runtime/store');
+const { RUN_STORE_WAIT_MS, storeFile } = require('../internal/runtime/store');
 const { completeReflection } = require('./fixtures/completion');
 
 const HANDOVER = { action: 'handover', mechanism: fixtureContinuation(), objective: 'fixture', authority: 'test', tasks: [{ id: 'work', title: 'Work', agreement: { source: 'test', outcome: 'fixture' } }] };
@@ -446,6 +446,56 @@ test('the hook bootstrap waits out a busy registry for a running run\'s owner, w
   assert.equal(stopped.output.decision, 'block');
 
   await unwaited('bystander', { session_id: 'bystander', hook_event_name: 'Stop' });
+});
+
+// Another writer never ends continuation (commitment 10): a commit that keeps readers out of the run store while the owner's Stop reads
+// it must not make the bootstrap read the owner as nobody, which would skip the registry wait and end the turn with no output.
+test('the hook bootstrap waits out a run store commit for the owner\'s Stop, so a busy registry still gets its wait and the turn its reminder', async t => {
+  // Arrange
+  const value = fixture(t);
+  const source = packageCopy(value.root, '1.0.0');
+  fs.copyFileSync(path.join(__dirname, 'fixtures/releases/hook-launcher.cjs'), path.join(source, 'internal/releases/launcher.js'));
+  refreshPackage(source);
+  const { service } = simulatedService(value, source);
+  const setup = await service.setup({ host: 'codex', profile: value.profile });
+  await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
+  const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: HANDOVER });
+  assert.equal(created.code, 0, created.stderr);
+  const trace = path.join(value.root, 'owner-stop.trace.jsonl');
+  const runStoreHeld = await holdDatabase(deliveryStore(value.project), 3000, 'exclusive');
+  const registryHeld = await holdDatabase(path.join(value.store, 'registry.sqlite'), 60000);
+  t.after(() => { runStoreHeld.child.kill(); registryHeld.child.kill(); });
+
+  // Act: the registry is released once the bootstrap has started its transaction, so the hook can finish only if that transaction waited.
+  const hook = hookThroughBootstrap(value, setup, { session_id: 'owner', hook_event_name: 'Stop' }, trace);
+  await untilTraced(trace, 'BEGIN IMMEDIATE;');
+  registryHeld.child.kill();
+  await registryHeld.exited;
+  const stopped = await hook;
+  assert.equal(await runStoreHeld.exited, 0);
+
+  // Assert
+  assert.equal(stopped.code, 0, stopped.stderr);
+  assert.deepEqual(bootstrapTransaction(trace), { busyTimeout: `PRAGMA busy_timeout=${HOOK_LOCK_WAIT_MS};`, begin: ['start', 'done'] });
+  assert.equal(stopped.output.decision, 'block');
+});
+
+// The release service's preliminary read chooses the release that serves the owner's hook and whether a failure names the run, so a
+// Stop waits out a run store commit there too, while the other hooks keep the single attempt.
+test('the release hook gives a Stop\'s ownership read the run store wait and other hooks none', async t => {
+  // Arrange
+  const value = fixture(t);
+  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const setup = await service.setup({ host: 'codex', profile: value.profile });
+  const waits = {};
+  let event;
+  service.dependencies.readRun = (project, id, waitMs) => { waits[event] = waitMs; return null; };
+
+  // Act
+  for (event of ['SessionStart', 'PreCompact', 'Stop']) await service.hook(setup.registration, { cwd: value.project, session_id: 'owner', hook_event_name: event });
+
+  // Assert
+  assert.deepEqual(waits, { SessionStart: 0, PreCompact: 0, Stop: RUN_STORE_WAIT_MS });
 });
 
 test('an operation reads only its own project\'s runs, however many bindings name other projects', async t => {

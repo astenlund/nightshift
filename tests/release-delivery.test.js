@@ -386,9 +386,11 @@ async function upgradedAfterRecord(t, record, refresh = true) {
   const call = caller(service, setup.registration, value.project);
   const agreement = { source: 'Fixture user', outcome: 'Reflect without instruction proposals' };
   const handover = { action: 'handover', handoverId: randomUUID(), authority: 'Explicit fixture handover', objective: 'Reflect without proposals', mechanism: GOAL, tasks: [{ id: 'reflection', title: 'Reflection', kind: 'lore', agreement }] };
+  const opening = { action: 'open-review', reviewContextId: randomUUID(), kind: 'lore', authority: 'Explicit fixture reflection', objective: 'Reflect without proposals', agreement };
   let current;
-  if (record === 'review') {
-    current = await call('owner', { action: 'open-review', reviewContextId: randomUUID(), kind: 'lore', authority: 'Explicit fixture reflection', objective: 'Reflect without proposals', agreement });
+  if (record === 'open review') current = await call('owner', opening);
+  else if (record === 'review') {
+    current = await call('owner', opening);
     current = await call('owner', { action: 'advance', reviewContextId: current.id, revision: current.revision, evidence: 'Reflection found no worthwhile proposal' });
     current = await call('owner', { action: 'complete', reviewContextId: current.id, revision: current.revision });
   } else if (record === 'delivery') {
@@ -402,7 +404,26 @@ async function upgradedAfterRecord(t, record, refresh = true) {
   native.version = '3.3.11';
   if (refresh) await service.setup({ host: 'codex', profile: value.profile });
   const prepare = (session, request, selector = {}) => service.prepare({ host: 'codex', profile: value.profile, session, project: value.project, entry: 'runtime', ...selector, ...(request ? { request } : {}) });
-  return { value, service, setup, call, current, prepare, native };
+  return { value, service, setup, call, current, prepare, native, requests: { handover, opening } };
+}
+
+// A controller that did not receive the result of its opening or handover repeats the identical request; after an update that request
+// still continues the record it created, so it returns that record rather than a conflict (commitment 16).
+for (const record of ['open review', 'delivery']) {
+  test(`after an update, an identical retry of the creation of ${record === 'delivery' ? 'a completed delivery' : 'an unfinished review context'} returns the saved record`, async t => {
+    // Arrange
+    const { call, current, requests, service } = await upgradedAfterRecord(t, record);
+    assert.equal(current.status, record === 'delivery' ? 'complete' : 'running');
+
+    // Act
+    const replayed = await call('owner', record === 'delivery' ? requests.handover : requests.opening);
+
+    // Assert
+    assert.equal(replayed.id, current.id);
+    assert.equal(replayed.revision, current.revision);
+    assert.equal(replayed.status, current.status);
+    assert.equal((await service.status()).sessions.find(binding => binding.session === 'owner').identity.split('-')[0], '3.3.10', 'the retry runs on the release that created the record');
+  });
 }
 
 for (const record of ['delivery', 'review']) {
