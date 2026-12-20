@@ -34,16 +34,21 @@ function flatten(hooks, event) {
   return groups(hooks, event).flatMap((group, groupIndex) => group.hooks.map((definition, index) => ({ definition, groupIndex, index })));
 }
 
-// A hook an earlier release registered for the same registration: it starts a bootstrap.js with the registration key and the hook flag,
-// as every release's definitions do, but names another bootstrap path. Setup replaces it (.nightshift/specs/store-v4-cut.md, commitment 17).
+// A hook an earlier release registered for the same registration: it is the definition this release writes, except that it names
+// another bootstrap.js. Setup replaces it (.nightshift/specs/store-v4-cut.md, commitment 17). A definition that differs in any other
+// field, such as a timeout the user changed, is an edited hook, which setup reports as a conflict to reconcile.
 function earlierOwned(definition, expected) {
   if (definition?.type !== 'command' || expected?.type !== 'command') return false;
-  if (Array.isArray(expected.args)) return definition.command === 'node' && Array.isArray(definition.args) && definition.args.length === 3 && /bootstrap\.js$/i.test(String(definition.args[0])) && definition.args[1] === expected.args[1] && definition.args[2] === '--hook' && definition.args[0] !== expected.args[0];
+  if (Array.isArray(expected.args)) {
+    const bootstrap = Array.isArray(definition.args) ? definition.args[0] : undefined;
+
+    return /bootstrap\.js$/i.test(String(bootstrap)) && bootstrap !== expected.args[0] && isDeepStrictEqual({ ...definition, args: [expected.args[0], ...definition.args.slice(1)] }, expected);
+  }
   const key = expected.command.split(' ').at(-2);
   const pattern = /^node "[^"]+bootstrap\.js" ([a-f0-9]{64}) --hook$/i;
   const match = pattern.exec(definition.command ?? '');
 
-  return Boolean(match) && match[1] === key && definition.command !== expected.command;
+  return Boolean(match) && match[1] === key && definition.command !== expected.command && isDeepStrictEqual({ ...definition, command: expected.command }, expected);
 }
 
 function owned(definition, expected, previous) {

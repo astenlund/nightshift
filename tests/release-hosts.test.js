@@ -43,6 +43,22 @@ test('edited owned hooks conflict and absent removal is a no-op', () => {
   assert.deepEqual(planHooks({}, desired, undefined, true, source).hooks, {});
 });
 
+for (const host of ['claude', 'codex']) test(`${host} setup replaces an unedited earlier-release hook and refuses an edited one as a conflict`, () => {
+  // Arrange
+  const desired = definitions(host, 'C:/store/v4/bootstrap.js', key);
+  const earlier = definitions(host, 'C:/store/launchers/hash/bootstrap.js', key);
+  const edited = { ...earlier.SessionStart, timeout: 300 };
+
+  // Act
+  const replaced = planHooks({ SessionStart: [{ hooks: [earlier.SessionStart] }] }, desired, undefined, false, null);
+  const refusal = (() => { try { planHooks({ SessionStart: [{ hooks: [edited] }] }, desired, undefined, false, null); return null; } catch (error) { return error; } })();
+
+  // Assert
+  assert.deepEqual(replaced.hooks.SessionStart, [{ hooks: [desired.SessionStart] }]);
+  assert.equal(refusal?.code, 'hook-configuration-conflict');
+  assert.match(refusal.message, /owned SessionStart hook was edited/);
+});
+
 test('Claude configuration preserves unrelated values and has replayable recovery', async t => {
   const value = fixture(t);
   const target = path.join(value.profile, 'settings.json');
