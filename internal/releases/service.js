@@ -284,8 +284,17 @@ class ReleaseService {
 
   // The installed release, captured from the enabled installation; it becomes the registration's base, which the bootstrap starts.
   // A maintenance operation that bears on no saved record reuses that base without capturing it again.
-  async installed(registration, project, reuseBase) {
-    if (reuseBase && registration.baseBundle) return this.registry(registry => bundles.verifiedRecord(registry, registration.baseBundle));
+  // `reuseBase` serves the saved base without discovering the installed release; `baseOnFailure` falls back to it only when discovery
+  // fails, so maintenance of a finished record keeps working while the plugin is disabled or removed.
+  async installed(registration, project, reuseBase, baseOnFailure = false) {
+    const base = () => this.registry(registry => bundles.verifiedRecord(registry, registration.baseBundle));
+    if (reuseBase && registration.baseBundle) return base();
+    if (baseOnFailure && registration.baseBundle) {
+      try { return await this.installed(registration, project, false); } catch (error) {
+        if (error?.code !== 'installation-unavailable') throw error;
+        return base();
+      }
+    }
 
     return this.captureCurrent(registration, undefined, (registry, bundle) => {
       const current = registry.get('registration', registration.key);
@@ -321,7 +330,9 @@ class ReleaseService {
     const creating = request.entry === 'runtime' && isCreationRequest(request.request);
     // A handover that replays the current run's own acceptance continues that run; any other creation is a new run.
     const replay = creating && request.request.action === 'handover' && typeof request.request.handoverId === 'string' && request.request.handoverId === requestedRun?.acceptance?.handoverId;
-    const continuing = !creating || replay;
+    // A project decision continues no run, so it never takes the release of the run that happens to be active.
+    const projectAction = request.entry === 'runtime' && PROJECT_ACTIONS.has(request.request?.action);
+    const continuing = !projectAction && (!creating || replay);
     const runResources = continuing && unfinished(requestedRun) ? executionResources(requestedRun) : null;
     if (continuing && unfinished(requestedRun) && !runResources) requireValue(false, 'legacy-release-reconciliation', 'This run has no retained release identity');
     if (adoption) {
@@ -332,7 +343,7 @@ class ReleaseService {
     // Operations on a finished record use the installed release (commitment 16), so they capture it, as an update may have changed it.
     const bundle = runResources
       ? this.registry(registry => bundles.availableIdentity(registry, runResources.identity))
-      : await this.installed(registration, project, maintenance && request.entry !== 'migration' && !requestedRun);
+      : await this.installed(registration, project, maintenance && request.entry !== 'migration' && !requestedRun, maintenance && request.entry !== 'migration');
     requireValue(bundle, 'release-unavailable', `The release ${runResources?.identity ?? ''} that this run uses is no longer retained in this store`);
     const binding = this.registry(registry => {
       const value = { ...(registry.get('session', skey) ?? { schema: 1, registration: key, session, projects: [], createdAt: new Date().toISOString() }), state: 'bound', identity: bundle.identity, bundle: bundle.key };

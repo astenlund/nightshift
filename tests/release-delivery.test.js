@@ -402,7 +402,7 @@ async function upgradedAfterRecord(t, record, refresh = true) {
   native.version = '3.3.11';
   if (refresh) await service.setup({ host: 'codex', profile: value.profile });
   const prepare = (session, request, selector = {}) => service.prepare({ host: 'codex', profile: value.profile, session, project: value.project, entry: 'runtime', ...selector, ...(request ? { request } : {}) });
-  return { value, service, setup, call, current, prepare };
+  return { value, service, setup, call, current, prepare, native };
 }
 
 for (const record of ['delivery', 'review']) {
@@ -449,6 +449,30 @@ test('the owner\'s closing work on its completed delivery uses the installed rel
   assert.equal(delivered.status, 'complete');
   assert.deepEqual([delivered.report.delivered, delivered.report.current], [true, true]);
   assert.match((await service.status()).sessions.find(binding => binding.session === 'owner').identity, /^3\.3\.11-/);
+});
+
+test('another session records the old-work decision on the installed release beside a stopped run of an earlier release', async t => {
+  // Arrange: the active delivery is stopped on 3.3.10, and the update installed 3.3.11.
+  const { setup, service, value } = await upgradedAfterRecord(t, 'stopped', false);
+
+  // Act
+  const exit = await service.run(setup.registration, { session: 'fresh', project: value.project, entry: 'runtime', request: { action: 'leave-old-work', authority: 'Fixture user left the old work' } });
+
+  // Assert: the decision continues no run, so it takes the installed release, not the stopped run's.
+  assert.equal(refusal(exit), 'no-old-work');
+  assert.equal((await service.status()).sessions.find(binding => binding.session === 'fresh').identity.split('-')[0], '3.3.11');
+});
+
+test('status on a completed delivery falls back to the saved release while the plugin is disabled', async t => {
+  // Arrange
+  const { setup, service, value, native } = await upgradedAfterRecord(t, 'delivery');
+  native.enabled = false;
+
+  // Act
+  const exit = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'status' } });
+
+  // Assert
+  assert.equal(exit.code, 0, exit.stderr);
 });
 
 for (const [record, version] of [['delivery', '3.3.11'], ['stopped', '3.3.10']]) {
