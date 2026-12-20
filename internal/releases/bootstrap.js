@@ -66,12 +66,14 @@ function verify(root, record) {
   return actualRoot;
 }
 
-// Whether the hook's session owns a running run of this registration in its project's v4 store: true or false when the store could be
-// read, and null when it could not, so that a busy store is never taken for a session that owns nothing. A Stop waits out a commit that
-// keeps readers out of the store, since a Stop that misses its owner ends the turn without a reminder (commitment 10); other hooks do
-// not wait.
-function ownsRun(input, registration, store) {
-  if (!input?.cwd || !input.session_id) return false;
+// Whether the hook's session owns a running run of this registration in its project's v4 store: `owned` is true or false when the store
+// could be read, and null when it could not, so that a busy store is never taken for a session that owns nothing. A Stop waits out a
+// commit that keeps readers out of the store, since a Stop that misses its owner ends the turn without a reminder (commitment 10); other
+// hooks do not wait. For an owner, `run` names the run and the progress token that its reminders count against, as currentToken in
+// internal/runtime/reminders.js reads it, so that the release service can still count a reminder when contention later keeps it from
+// the store (commitment 8); `run` is null when the token could not be read.
+function ownership(input, registration, store) {
+  if (!input?.cwd || !input.session_id) return { owned: false, run: null };
   let current = path.resolve(input.cwd);
   while (true) {
     const file = path.join(current, '.nightshift/runs/store-v4.sqlite');
@@ -79,18 +81,29 @@ function ownsRun(input, registration, store) {
       let database;
       try {
         database = new DatabaseSync(file, { readOnly: true, timeout: input.hook_event_name === 'Stop' ? STOP_OWNER_WAIT_MS : 0 });
-        const row = database.prepare('SELECT r.state FROM runs r JOIN active a ON a.id=r.id WHERE a.singleton=1').get();
+        const row = database.prepare('SELECT r.id, r.revision, r.state FROM runs r JOIN active a ON a.id=r.id WHERE a.singleton=1').get();
         const state = row && JSON.parse(row.state);
         const resources = state && (Object.hasOwn(state, 'executionResources') ? state.executionResources : state.resources);
-        return state?.controller?.session === input.session_id && state.status === 'running' && resources?.registration === registration && resources.store === store;
-      } catch { return null; }
+        const owned = state?.controller?.session === input.session_id && state.status === 'running' && resources?.registration === registration && resources.store === store;
+        if (!owned) return { owned, run: null };
+        let token = null;
+        try {
+          token = database.prepare('SELECT token FROM continuation_progress WHERE run_id=?').get(row.id)?.token ?? `revision:${row.revision}`;
+        } catch { /* A token that cannot be read leaves a later contended Stop uncounted; ownership stays known. */ }
+
+        return { owned, run: token ? { id: row.id, token } : null };
+      } catch { return { owned: null, run: null }; }
       finally { database?.close(); }
     }
-    if (fs.existsSync(path.join(current, '.git'))) return false;
+    if (fs.existsSync(path.join(current, '.git'))) return { owned: false, run: null };
     const parent = path.dirname(current);
-    if (parent === current) return false;
+    if (parent === current) return { owned: false, run: null };
     current = parent;
   }
+}
+
+function ownsRun(input, registration, store) {
+  return ownership(input, registration, store).owned;
 }
 
 // The contention test of internal/releases/service.js, repeated because this router imports nothing: SQLite refused because another
@@ -100,12 +113,11 @@ function isBusy(error) {
 }
 
 // What a hook prints when the router fails: nothing for a session known to own no running run, and otherwise a message, also when the
-// ownership read could not run, so that a failure never ends an owner's turn silently. A Stop of the known owner that another Nightshift
-// process kept from the registry continues the turn, since another writer never ends continuation (commitment 10); an unknown owner
-// gets the message, because a block could keep a non-owner's turn going.
-function hookFailure(owned, error, input, registrationKey) {
+// ownership read could not run, so that a failure never ends an owner's turn silently. The router never continues a turn itself, because
+// only the release service can establish that Nightshift is enabled (commitment 13); a hook reads the registry past another process's
+// write lock, so that contention there still reaches the service.
+function hookFailure(owned, error) {
   if (owned === false) return {};
-  if (owned === true && input?.hook_event_name === 'Stop' && isBusy(error)) return { decision: 'block', reason: `Nightshift could not read its saved state because another Nightshift process held it: ${error.message}. This session owns the project's running run, whose work remains incomplete. Read the run's status again through the retained launcher ${__filename} with registration ${registrationKey}, then continue the remaining work.` };
   if (owned === true) return { systemMessage: `Nightshift retained resources are unavailable: ${error.message}. Saved work remains incomplete; recover its bound resources before dependent operations.` };
 
   return { systemMessage: `Nightshift could not read this project's run store or reach its retained resources: ${error.message}. If this session owns a running run, its work remains incomplete; recover its bound resources before dependent operations.` };
@@ -164,37 +176,55 @@ async function readCall(argv) {
 async function main() {
   const root = fs.realpathSync.native(path.resolve(__dirname, '../..'));
   let call = null;
-  let owned;
+  let owner = { owned: undefined, run: null };
   let database;
   let lease;
   try {
     call = await readCall(process.argv);
     const { registrationKey, hook, input } = call;
-    if (hook) owned = ownsRun(input, registrationKey, root);
+    if (hook) owner = ownership(input, registrationKey, root);
     const registryFile = path.join(root, 'registry.sqlite');
     const registryStat = fs.lstatSync(registryFile);
     requireValue(registryStat.isFile() && !registryStat.isSymbolicLink() && registryStat.nlink === 1, 'Retained registry is not an ordinary file');
     database = new DatabaseSync(registryFile);
     // The wait applies before the first read, since a commit in progress elsewhere keeps readers out too. A hook waits unless its session
     // is known to own no running run.
-    database.exec(`PRAGMA busy_timeout=${hook ? (owned === false ? 0 : HOOK_LOCK_WAIT_MS) : LOCK_WAIT_MS};`);
+    database.exec(`PRAGMA busy_timeout=${hook ? (owner.owned === false ? 0 : HOOK_LOCK_WAIT_MS) : LOCK_WAIT_MS};`);
     requireValue(database.prepare('PRAGMA user_version').get().user_version === 1, 'Unsupported Nightshift store protocol');
-    database.exec('BEGIN IMMEDIATE;');
+    // A hook reads its records without the write lock, which another process's write transaction does not keep from a reader, so that
+    // the release service still checks enablement and answers the hook (commitment 13).
+    database.exec(hook ? 'BEGIN;' : 'BEGIN IMMEDIATE;');
     const registration = readRecord(database, 'registration', registrationKey);
     const plan = registration?.bootstrap ? registration : registration?.pending;
     requireValue(plan && path.resolve(plan.bootstrap) === fs.realpathSync.native(__filename), 'Nightshift bootstrap registration changed');
     const selectedRecord = readRecord(database, 'bundle', plan.baseBundle);
     const selected = verify(root, selectedRecord);
-    lease = randomUUID();
     const session = hook ? input.session_id : input.session;
-    database.prepare('INSERT INTO records(kind,key,value) VALUES(?,?,?)').run('operation', lease, JSON.stringify({ schema: 1, kind: 'bootstrap', state: 'running', pid: process.pid, registration: registrationKey, session: session ?? null, bundle: selectedRecord.key }));
-    database.exec('COMMIT');
+    const leaseKey = randomUUID();
+    const insertLease = () => database.prepare('INSERT INTO records(kind,key,value) VALUES(?,?,?)').run('operation', leaseKey, JSON.stringify({ schema: 1, kind: 'bootstrap', state: 'running', pid: process.pid, registration: registrationKey, session: session ?? null, bundle: selectedRecord.key }));
+    if (hook) {
+      database.exec('COMMIT;');
+      // The lease only lets later operations reconcile this process, so a hook that another writer keeps from it goes on without one.
+      try {
+        database.exec('BEGIN IMMEDIATE;');
+        insertLease();
+        database.exec('COMMIT;');
+        lease = leaseKey;
+      } catch (error) {
+        if (database.isTransaction) database.exec('ROLLBACK;');
+        if (!isBusy(error)) throw error;
+      }
+    } else {
+      insertLease();
+      database.exec('COMMIT');
+      lease = leaseKey;
+    }
     database.close();
     database = null;
     const handler = require(path.join(selected, 'internal/releases/launcher.js'));
-    await handler.route({ ...input, action: hook ? 'hook' : input.action, hookInput: hook ? input : undefined }, { store: root, registration: registrationKey, implementationBundle: selectedRecord.key, bootstrapOperation: lease, nativeHook: hook, ...(hook ? { ownsRun: owned } : {}) });
+    await handler.route({ ...input, action: hook ? 'hook' : input.action, hookInput: hook ? input : undefined }, { store: root, registration: registrationKey, implementationBundle: selectedRecord.key, bootstrapOperation: lease, nativeHook: hook, ...(hook ? { ownsRun: owner.owned, ownedRun: owner.run } : {}) });
   } catch (error) {
-    if (call?.hook) process.stdout.write(JSON.stringify(hookFailure(owned, error, call.input, call.registrationKey)) + '\n');
+    if (call?.hook) process.stdout.write(JSON.stringify(hookFailure(owner.owned, error)) + '\n');
     else {
       // A refusal from the started release keeps its code and message; only the router's own failures use its own code.
       process.stderr.write(JSON.stringify({ error: error.code ?? 'retained-bootstrap-unavailable', message: error.message, ...(error.fields ?? {}), ...(error.conditions ? { conditions: error.conditions } : {}) }) + '\n');
@@ -215,4 +245,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = { ownsRun, verify };
+module.exports = { ownership, ownsRun, verify };

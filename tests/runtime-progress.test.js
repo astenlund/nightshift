@@ -13,7 +13,7 @@ const { RunStore } = require('../internal/runtime/store');
 const { handleHook } = require('../internal/runtime/hook');
 const { transition, DIMENSIONS } = require('../internal/runtime/lifecycle');
 const { snapshotIdentity } = require('../internal/runtime/progress');
-const { tokenOf } = require('../internal/runtime/reminders');
+const { EXHAUSTED_REASON, currentToken, remind, tokenOf } = require('../internal/runtime/reminders');
 const { fixtureContinuation } = require('./fixtures/continuation');
 
 function fixture(t, options = {}) {
@@ -242,6 +242,28 @@ test('a credit stays earned after its proof is removed, so restoring the proof e
   // Assert
   assert.equal(removed, earned);
   assert.equal(f.token(), earned);
+});
+
+// The release service counts a Stop that contention kept from the runtime against the token that currentToken reads, and ends it with
+// the hook's own reason, so the two kinds of reminder spend one allowance.
+test('reminders counted against the current token spend the hook\'s allowance, and progress gives both a new token', t => {
+  // Arrange
+  const f = fixture(t);
+  const id = f.read().id;
+  assert.equal(currentToken(f.root, id), f.token());
+
+  // Act
+  for (let count = 1; count <= 2; count++) assert.equal(remind(f.root, id, currentToken(f.root, id)).issued, true);
+  const third = f.stop();
+  const exhausted = f.stop();
+  f.update(state => transition(state, { action: 'start-task', taskId: 'label' }));
+
+  // Assert
+  assert.equal(third.decision, 'block');
+  assert.deepEqual(exhausted, { continue: false, stopReason: EXHAUSTED_REASON });
+  assert.equal(currentToken(f.root, id), f.token());
+  assert.equal(remind(f.root, id, currentToken(f.root, id)).issued, true);
+  assert.equal(currentToken(f.root, 'no-such-run'), null);
 });
 
 test('explicit resume and an actual owner transfer each make a new token', t => {

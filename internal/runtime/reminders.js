@@ -13,10 +13,12 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 const progress = require('./progress');
 const { validReportDelivery } = require('./report-delivery');
-const { RUNS, runsDirectory } = require('./store-files');
+const { RUNS, STORES, runsDirectory } = require('./store-files');
 
 const FILE = 'continuation-v4.sqlite';
 const MAX_REMINDERS = 3;
+// The reason with which the Stop hook ends continuation once a run's reminders are spent.
+const EXHAUSTED_REASON = 'Nightshift continuation made no recorded progress after three reminders. Work remains incomplete. Reconcile the saved state before resumption.';
 const WAIT_MS = 5000;
 // The history kinds that a worker's result writes, which a wait recorded before them still covers: they are not controller steps.
 const WORKER_RESULTS = new Set(['dispatch-finished', 'operation-completed', 'operation-failed', 'worker-finished']);
@@ -110,6 +112,20 @@ function recordProgress(db, previous, state) {
 // The progress token of a run in the store, or null.
 function tokenOf(storeDb, runId) {
   return storeDb.prepare('SELECT token FROM continuation_progress WHERE run_id=?').get(runId)?.token ?? null;
+}
+
+// The token that the Stop hook counts a run's reminders against, read from the project's delivery store without waiting: the run's
+// progress token, or `revision:N` before it has one, and null when the store holds no such run. A busy store throws, so that a caller
+// that contention keeps from the store can take the token from an earlier read.
+function currentToken(root, runId) {
+  const file = path.join(root, RUNS, STORES.delivery);
+  if (!fs.existsSync(file)) return null;
+  const db = new DatabaseSync(file, { readOnly: true, timeout: 0 });
+  try {
+    const row = db.prepare('SELECT revision FROM runs WHERE id=?').get(runId);
+
+    return row ? tokenOf(db, runId) ?? `revision:${row.revision}` : null;
+  } finally { db.close(); }
 }
 
 // The file in a project's Git directory that keeps the SessionStart events of sessions that began before the project had a `.nightshift`
@@ -257,4 +273,4 @@ function hookEvidence(root, state) {
   }, { state: 'unavailable', reason: 'continuation-unreadable' });
 }
 
-module.exports = { FILE, MAX_REMINDERS, PENDING_FILE, WORKER_RESULTS, credits, hookEvidence, latestWait, recordHookEvent, recordPendingSessionStart, recordProgress, recordWait, remind, tokenOf, useWait };
+module.exports = { EXHAUSTED_REASON, FILE, MAX_REMINDERS, PENDING_FILE, WORKER_RESULTS, credits, currentToken, hookEvidence, latestWait, recordHookEvent, recordPendingSessionStart, recordProgress, recordWait, remind, tokenOf, useWait };

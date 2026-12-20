@@ -15,6 +15,7 @@ const { isCreationRequest, requiresOwnershipInventory, isReadOnlyAction, isRunti
 const { isMigrationAction, isReadOnlyMigrationAction, unknownMigrationMessage } = require('../runtime/migration-actions');
 const { workerIsActive } = require('../runtime/workers');
 const { RUN_STORE_WAIT_MS } = require('../runtime/store');
+const reminders = require('../runtime/reminders');
 const { parseRunState, runDatabase } = require('../runtime/run-overview');
 const { referenceId, reviewId, requestedReferenceId, readReviewStore, readReviewReference } = require('../runtime/review-inventory');
 const { acceptsRuntimeAction, admitReady } = require('./admission');
@@ -65,10 +66,34 @@ function isBusy(error) {
   return [5, 6].includes(error?.errcode) || /database (?:table )?is locked|database is busy/i.test(error?.message ?? '');
 }
 
-// The Stop decision for a session known to own the running run when another Nightshift process kept the hook from its saved state:
-// the turn continues, since another writer never ends continuation (commitment 10).
-function contendedStop(error, bootstrap, key) {
-  return { decision: 'block', reason: `Nightshift could not read its saved state because another Nightshift process held it: ${error.message}. This session owns the project's running run, whose work remains incomplete. Read the run's status again through the retained launcher ${bootstrap} with registration ${key}, then continue the remaining work.` };
+// The run and progress token that a contended Stop counts against: read now when the store allows it, otherwise as the bootstrap read
+// them before it routed the hook, and null when neither names the run.
+function contendedRun(project, runId, bootstrapRun) {
+  if (!project || !runId) return null;
+  try {
+    const token = reminders.currentToken(project, runId);
+    if (token) return { id: runId, token };
+  } catch { /* A store that contention still holds leaves the bootstrap's earlier read. */ }
+
+  return bootstrapRun?.id === runId ? bootstrapRun : null;
+}
+
+// The Stop decision for a session known to own the running run when another Nightshift process kept the hook from its saved state
+// after the hook established that Nightshift is enabled (commitment 13). The turn continues, since another writer never ends
+// continuation (commitment 10), but the block is a reminder: it counts against the run's current progress token as an ordinary
+// reminder does, and once the reminders are spent the turn ends as an ordinary Stop would (commitment 8). Only a count that cannot be
+// taken leaves the block uncounted.
+function contendedStop(project, run, error, bootstrap, key) {
+  const block = { decision: 'block', reason: `Nightshift could not read its saved state because another Nightshift process held it: ${error.message}. This session owns the project's running run, whose work remains incomplete. Read the run's status again through the retained launcher ${bootstrap} with registration ${key}, then continue the remaining work.` };
+  if (!run) return block;
+  let counted;
+  try {
+    counted = reminders.remind(project, run.id, run.token);
+  } catch {
+    return block;
+  }
+
+  return counted.issued ? block : { continue: false, stopReason: reminders.EXHAUSTED_REASON };
 }
 
 // A run that its own release continues: marked running or stopped. A run marked complete counts as finished (commitment 16).
@@ -137,19 +162,21 @@ class ReleaseService {
     return { budgetMs, onFailure };
   }
 
+  // Runs `action` in a registry write transaction, or with `read`, outside one, so that another process's write transaction does not
+  // keep it from the records.
   registry(action, options = {}) {
     const registry = new Registry(this.store, this.context.nativeHook && !options.nonblocking ? { ...options, busyTimeoutMs: HOOK_LOCK_WAIT_MS } : options);
     this.store = registry.root;
-    try { return registry.transaction(action); }
+    try { return options.read ? action(registry) : registry.transaction(action); }
     finally { registry.close(); }
   }
 
-  registration(key) {
+  registration(key, options = {}) {
     return this.registry(registry => {
       const value = registry.get('registration', text(key, 'registration'));
       requireValue(value?.schema === 1 && value.key === key && ['codex', 'claude'].includes(value.host) && path.isAbsolute(value.profile), 'release-setup-required', 'Nightshift host registration is missing or invalid');
       return value;
-    });
+    }, options);
   }
 
   publishLocator(registration) {
@@ -482,7 +509,8 @@ class ReleaseService {
   }
 
   // A registered hook. A disabled plugin's hooks do nothing (commitment 13). An unfinished run that the hook's session owns is served
-  // by the run's own release; anything else by the installed release.
+  // by the run's own release; anything else by the installed release. The hook reads the registry outside a write transaction, so that
+  // another process's write transaction does not keep it from checking enablement.
   async hook(key, input) {
     let ownerRun = null;
     // Whether this service read the run store, and the error of a read that failed. Until the read succeeds, the bootstrap's own
@@ -490,11 +518,15 @@ class ReleaseService {
     let ownerRead = false;
     let readError = null;
     let registration;
+    let project = null;
+    // Only a hook that has established that Nightshift is enabled may continue a turn on contention (commitment 13).
+    let enabled = false;
     try {
-      const project = require('../runtime/hook').projectRoot(input.cwd);
-      registration = this.registration(key);
+      project = require('../runtime/hook').projectRoot(input.cwd);
+      registration = this.registration(key, { read: true });
       if (registration.state !== 'registered' || registration.pending) return {};
       try { await this.dependencies.isEnabled(registration.host, registration.profile, registration.pluginId, project ?? input.cwd); } catch { return {}; }
+      enabled = true;
       // A Stop waits out a commit in the run store, as the bootstrap's ownership read does, so its owner keeps the run's own release and
       // the recovery message; other hooks do not wait.
       try {
@@ -503,7 +535,7 @@ class ReleaseService {
       } catch (error) { readError = error; }
       const owned = ownerRun?.controller?.host === registration.host && ownerRun.controller.session === input.session_id;
       const runResources = owned && unfinished(ownerRun) ? executionResources(ownerRun) : null;
-      const bundle = this.registry(registry => (runResources ? bundles.availableIdentity(registry, runResources.identity) : bundles.verifiedRecord(registry, registration.baseBundle)));
+      const bundle = this.registry(registry => (runResources ? bundles.availableIdentity(registry, runResources.identity) : bundles.verifiedRecord(registry, registration.baseBundle)), { read: true });
       requireValue(bundle, 'release-unavailable', 'The release of the owned run is no longer retained in this store');
       // After /clear on Claude Code a new session starts in the same process: the notice names the run when its owner's saved claim
       // is this process (commitment 12).
@@ -518,7 +550,11 @@ class ReleaseService {
       const recovery = registration ? ` Recovery launcher: ${registration.bootstrap}. Registration: ${key}.` : '';
       const owner = ownerRead ? ownerRun?.controller?.session === input.session_id && ownerRun.status === 'running' : this.context.ownsRun ?? null;
       if (owner === true) {
-        if (input.hook_event_name === 'Stop' && (isBusy(error) || isBusy(readError))) return contendedStop(isBusy(error) ? error : readError, registration?.bootstrap ?? path.join(this.store, V4_BOOTSTRAP), key);
+        if (enabled && input.hook_event_name === 'Stop' && (isBusy(error) || isBusy(readError))) {
+          const run = contendedRun(project, ownerRead ? ownerRun?.id : this.context.ownedRun?.id, this.context.ownedRun);
+
+          return contendedStop(project, run, isBusy(error) ? error : readError, registration.bootstrap, key);
+        }
         return { systemMessage: `Nightshift could not reach its retained resources: ${error.message}. Saved work remains incomplete.${recovery}` };
       }
       // An owner that stays unknown gets a message rather than a block, which could keep a non-owner's turn going, and an owner's turn

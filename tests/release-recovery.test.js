@@ -10,6 +10,7 @@ const { activate, fixture, packageCopy, refreshPackage, repository, simulatedSer
 const { ReleaseService, readRun } = require('../internal/releases/service');
 const { HOOK_LOCK_WAIT_MS, LOCK_WAIT_MS, Registry } = require('../internal/releases/registry');
 const { processAlive } = require('../internal/releases/io');
+const { ownership } = require('../internal/releases/bootstrap');
 const { RUN_STORE_WAIT_MS, storeFile } = require('../internal/runtime/store');
 const { completeReflection } = require('./fixtures/completion');
 
@@ -416,15 +417,17 @@ test('the hook bootstrap waits out a busy registry for a running run\'s owner, w
     t.after(() => held.child.kill());
     return held;
   };
-  // A hook in a session that owns no running run makes a single attempt, which fails while the registry is still held.
+  // A hook in a session that owns no running run makes a single attempt at its lease, which fails while the registry is still held, and
+  // reads its records past the lock, so it answers as it does once the registry is free.
   const unwaited = async (name, input) => {
     const held = await hold();
     const hook = await hookThroughBootstrap(value, setup, input, trace(name));
     const stillHeld = held.child.exitCode === null;
     held.child.kill();
     await held.exited;
+    const free = await hookThroughBootstrap(value, setup, input, trace(`${name}-free`));
     assert.equal(hook.code, 0, hook.stderr);
-    assert.deepEqual(hook.output, {});
+    assert.deepEqual(hook.output, free.output);
     assert.equal(stillHeld, true, 'the registry was still held when the hook returned');
     assert.deepEqual(bootstrapTransaction(trace(name)), { busyTimeout: 'PRAGMA busy_timeout=0;', begin: ['start', 'failed'] });
   };
@@ -521,10 +524,11 @@ test('the release hook reports a failure to a Stop whose ownership read failed a
   assert.deepEqual(nobody, {});
 });
 
-// Another writer never ends continuation (commitment 10): when contention keeps the release hook from its saved state, a Stop of a
-// session that the bootstrap found to own the running run continues the turn, also when the registration read failed before the
-// service read ownership itself. An owner that stays unknown gets a message instead, and a known non-owner nothing.
-test('the release hook continues a known owner\'s Stop that contention kept from its saved state', async t => {
+// Another writer never ends continuation (commitment 10): when contention keeps the release hook from its saved state after it checked
+// enablement, a Stop of a session that the bootstrap found to own the running run continues the turn. A registration read that failed
+// leaves enablement unchecked, so the owner then gets a message rather than a block, which could continue a disabled plugin
+// (commitment 13). An owner that stays unknown gets a message as well, and a known non-owner nothing.
+test('the release hook continues a known owner\'s Stop that contention kept from its saved state only once enablement is checked', async t => {
   // Arrange
   const value = fixture(t);
   const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
@@ -546,22 +550,34 @@ test('the release hook continues a known owner\'s Stop that contention kept from
   const byRunStore = await hookWith(true, 'run store');
 
   // Assert
-  for (const [what, output] of [['a busy registration read', byRegistration.owner], ['a busy run store read', byRunStore]]) {
-    assert.equal(output.decision, 'block', `${what}: ${JSON.stringify(output)}`);
-    assert.match(output.reason, /another Nightshift process held it: database is locked\. This session owns the project's running run/);
-    assert.ok(output.reason.includes(setup.bootstrap), `${what}: the reason names the retained launcher`);
-  }
+  assert.equal(byRunStore.decision, 'block', JSON.stringify(byRunStore));
+  assert.match(byRunStore.reason, /another Nightshift process held it: database is locked\. This session owns the project's running run/);
+  assert.ok(byRunStore.reason.includes(setup.bootstrap), 'the reason names the retained launcher');
+  assert.equal(byRegistration.owner.decision, undefined, JSON.stringify(byRegistration.owner));
+  assert.match(byRegistration.owner.systemMessage, /Saved work remains incomplete/);
   assert.equal(byRegistration.unknown.decision, undefined);
   assert.match(byRegistration.unknown.systemMessage, /If this session owns a running run, its work remains incomplete/);
   assert.deepEqual(byRegistration.nobody, {});
 });
 
-// The bootstrap's own registry transaction is the other place contention can end an owner's turn: a registry held past the hook's
-// five-second bound continues the owner's Stop rather than ending it with a message.
-test('the hook bootstrap continues the owner\'s Stop when the registry stays held past its wait', async t => {
-  // Arrange
+// A package copy whose launcher routes a native hook into its real release service as tests/fixtures/releases/hook-launcher.cjs does,
+// with the plugin enabled or, when `enabled` is false, disabled, so that the service's enablement check refuses the hook.
+function hookLauncherCopy(value, enabled = true) {
+  const source = packageCopy(value.root, '1.0.0');
+  const launcher = fs.readFileSync(path.join(__dirname, 'fixtures/releases/hook-launcher.cjs'), 'utf8');
+  const enablement = 'discover: async () => ({}),';
+  assert.ok(launcher.includes(enablement), 'the hook launcher fixture stubs discovery, which the enablement check uses');
+  fs.writeFileSync(path.join(source, 'internal/releases/launcher.js'), enabled ? launcher : launcher.replace(enablement, 'discover: async () => { throw Object.assign(new Error(\'Nightshift is disabled\'), { code: \'installation-unavailable\' }); },'));
+  refreshPackage(source);
+
+  return source;
+}
+
+// Runs a Stop of the running run's owner through the real bootstrap while another process holds the registry's write lock past the
+// hook's wait, and returns the hook's output with the bootstrap's traced registry transaction.
+async function ownerStopWithRegistryHeld(t, enabled) {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, hookLauncherCopy(value, enabled));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
   const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: HANDOVER });
@@ -569,20 +585,108 @@ test('the hook bootstrap continues the owner\'s Stop when the registry stays hel
   const trace = path.join(value.root, 'owner-stop.trace.jsonl');
   const held = await holdDatabase(path.join(value.store, 'registry.sqlite'), 60000);
   t.after(() => held.child.kill());
-
-  // Act
   const stopped = await hookThroughBootstrap(value, setup, { session_id: 'owner', hook_event_name: 'Stop' }, trace);
   const stillHeld = held.child.exitCode === null;
   held.child.kill();
   await held.exited;
-
-  // Assert
   assert.equal(stopped.code, 0, stopped.stderr);
   assert.equal(stillHeld, true, 'the registry was still held when the hook returned');
-  assert.deepEqual(bootstrapTransaction(trace), { busyTimeout: `PRAGMA busy_timeout=${HOOK_LOCK_WAIT_MS};`, begin: ['start', 'failed'] });
+
+  return { output: stopped.output, transaction: bootstrapTransaction(trace) };
+}
+
+// The bootstrap's own registry transaction is the other place contention can end an owner's turn: a hook reads its records past another
+// process's write lock and goes on without its lease, so a registry held past the hook's five-second bound still lets the release
+// service check enablement and give the owner's Stop its ordinary reminder.
+test('the hook bootstrap reads a registry that another process holds past its wait, so the owner\'s Stop gets its reminder', async t => {
+  // Arrange and Act
+  const stopped = await ownerStopWithRegistryHeld(t, true);
+
+  // Assert
+  assert.deepEqual(stopped.transaction, { busyTimeout: `PRAGMA busy_timeout=${HOOK_LOCK_WAIT_MS};`, begin: ['start', 'failed'] });
   assert.equal(stopped.output.decision, 'block', JSON.stringify(stopped.output));
-  assert.match(stopped.output.reason, /another Nightshift process held it: database is locked/);
-  assert.ok(stopped.output.reason.includes(setup.bootstrap), 'the reason names the retained launcher');
+  assert.match(stopped.output.reason, /^Nightshift continuation\./);
+});
+
+// A disabled plugin's registered hooks do nothing (commitment 13), also when another process holds the registry past the hook's wait:
+// the bootstrap never continues a turn itself, and the release service it still reaches finds the plugin disabled.
+test('the hook bootstrap leaves a disabled plugin\'s Stop inert while the registry stays held past its wait', async t => {
+  // Arrange and Act
+  const stopped = await ownerStopWithRegistryHeld(t, false);
+
+  // Assert
+  assert.deepEqual(stopped.transaction, { busyTimeout: `PRAGMA busy_timeout=${HOOK_LOCK_WAIT_MS};`, begin: ['start', 'failed'] });
+  assert.deepEqual(stopped.output, {});
+});
+
+// A contended Stop is a reminder (commitment 8): it counts against the run's current progress token as an ordinary reminder does, and
+// once three reminders are spent it ends the turn as an ordinary Stop would. The token comes from the store when contention leaves the
+// store readable, and otherwise from the bootstrap's ownership read before it routed the hook.
+test('the release hook counts a contended Stop as a reminder and ends the turn once the reminders are spent', async t => {
+  // Arrange
+  const value = fixture(t);
+  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const setup = await service.setup({ host: 'codex', profile: value.profile });
+  await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
+  const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: HANDOVER });
+  assert.equal(created.code, 0, created.stderr);
+  const stop = { cwd: value.project, session_id: 'owner', hook_event_name: 'Stop' };
+  const owner = ownership(stop, setup.registration, service.store);
+  assert.equal(owner.owned, true);
+  assert.equal(owner.run?.id, JSON.parse(created.stdout).id);
+  // The run store stays held from another process through the contended Stops, so neither the service nor the runtime can read it.
+  const contended = async () => {
+    const held = await holdDatabase(deliveryStore(value.project), 60000, 'exclusive');
+    try {
+      service.context = { ...service.context, ownsRun: true, ownedRun: owner.run };
+      return await service.hook(setup.registration, stop);
+    } finally {
+      service.context = { ...service.context, ownsRun: undefined, ownedRun: undefined };
+      held.child.kill();
+      await held.exited;
+    }
+  };
+  const ordinary = () => service.hook(setup.registration, stop);
+
+  // Act
+  const outputs = [await ordinary(), await ordinary(), await contended(), await contended(), await ordinary()];
+
+  // Assert
+  const [first, second, third, fourth, fifth] = outputs;
+  for (const reminder of [first, second]) assert.match(reminder.reason, /^Nightshift continuation\./);
+  assert.equal(third.decision, 'block', JSON.stringify(third));
+  assert.match(third.reason, /another Nightshift process held it: database is locked/);
+  assert.equal(fifth.continue, false, JSON.stringify(fifth));
+  assert.match(fifth.stopReason, /no recorded progress after three reminders/);
+  assert.deepEqual(fourth, fifth, 'the contended Stop after three reminders ends the turn as an ordinary one does');
+});
+
+test('the release hook counts contended Stops against the token it reads from a store that contention left readable', async t => {
+  // Arrange
+  const value = fixture(t);
+  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const setup = await service.setup({ host: 'codex', profile: value.profile });
+  await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
+  const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: HANDOVER });
+  assert.equal(created.code, 0, created.stderr);
+  const stop = { cwd: value.project, session_id: 'owner', hook_event_name: 'Stop' };
+  const run = readRun(value.project);
+  // The service's ownership read fails busy, and a base release that no longer verifies keeps the runtime from answering, while the
+  // store itself stays readable. The bootstrap's read names the run with a token that progress has since replaced, so the reminders
+  // reach the allowance only when the service counts them against the token it reads now.
+  service.dependencies.readRun = () => { throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 }); };
+  service.context = { ...service.context, ownsRun: true, ownedRun: { id: run.id, token: 'replaced-token' } };
+  const base = service.registry(registry => registry.get('bundle', registry.get('registration', setup.registration).baseBundle));
+  fs.appendFileSync(path.join(base.root, 'internal/runtime/hook.js'), '\n');
+
+  // Act
+  const outputs = [];
+  for (let attempt = 0; attempt < 4; attempt++) outputs.push(await service.hook(setup.registration, stop));
+
+  // Assert
+  for (const reminder of outputs.slice(0, 3)) assert.match(reminder.reason, /another Nightshift process held it/, JSON.stringify(reminder));
+  assert.deepEqual(outputs[3], { continue: false, stopReason: 'Nightshift continuation made no recorded progress after three reminders. Work remains incomplete. Reconcile the saved state before resumption.' });
+  assert.equal(readRun(value.project).revision, run.revision, 'the reminders write no revision');
 });
 
 test('an operation reads only its own project\'s runs, however many bindings name other projects', async t => {
