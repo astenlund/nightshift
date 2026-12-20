@@ -71,15 +71,18 @@ function pass(store) {
   finally { HistoryReader.prototype.text = original; }
 }
 
-const saved = store => store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settled_verdicts'").get() ? store.db.prepare('SELECT * FROM settled_verdicts ORDER BY run_id').all() : [];
+// Every verdict row, and the rows of the current rule, which are the ones a pass reads.
+const allSaved = store => store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settled_verdicts'").get() ? store.db.prepare('SELECT * FROM settled_verdicts ORDER BY run_id, rule').all() : [];
+const saved = store => allSaved(store).filter(row => row.rule === verdicts.IDENTITY.rule);
 const guards = store => store.db.prepare("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND substr(name, 1, 14)='verdict_guard_' ORDER BY name").all();
 const stateBytes = store => store.db.prepare('SELECT coalesce(sum(length(CAST(state AS BLOB))), 0) AS bytes FROM runs').get().bytes;
 
 // Marks verdicts as ones an earlier rule saved, which this runtime counts as missing, as it does after a release that changes what the
 // gate accepts.
 function stale(store, runId = null) {
-  if (runId === null) store.db.prepare('UPDATE settled_verdicts SET rule=?').run(EARLIER_RULE);
-  else store.db.prepare('UPDATE settled_verdicts SET rule=? WHERE run_id=?').run(EARLIER_RULE, runId);
+  // OR REPLACE: an earlier-rule verdict that an earlier call left stays beside the current one, and the update takes its place.
+  if (runId === null) store.db.prepare('UPDATE OR REPLACE settled_verdicts SET rule=?').run(EARLIER_RULE);
+  else store.db.prepare('UPDATE OR REPLACE settled_verdicts SET rule=? WHERE run_id=?').run(EARLIER_RULE, runId);
 }
 
 // Saves a record at its next revision, as later closing work on a completed one does.
@@ -143,7 +146,7 @@ test('a rule identity change stales every verdict, and re-judgment proceeds acro
 
   // Act
   const first = pass(store);
-  const firstRules = saved(store).map(row => row.rule);
+  const firstRules = allSaved(store).map(row => row.rule);
   let next = pass(store);
   const judged = [...first.judged, ...next.judged];
   for (let attempt = 0; attempt < 3 && next.error; attempt++) {
@@ -156,16 +159,46 @@ test('a rule identity change stales every verdict, and re-judgment proceeds acro
   assert.ok(firstRules.includes('settled-record-verdict-fixture-next'), 'The refused pass replaced the verdicts it re-judged');
   assert.equal(next.error, null);
   assert.deepEqual([...new Set(judged)].sort(), ids.sort(), 'Every record under the earlier rule is judged again');
-  assert.ok(saved(store).every(row => row.rule === 'settled-record-verdict-fixture-next'));
+  assert.deepEqual(saved(store).map(row => row.run_id).sort(), ids.sort(), 'Every record has a verdict under the new rule');
+  assert.equal(allSaved(store).filter(row => row.rule !== 'settled-record-verdict-fixture-next').length, ids.length, 'The earlier rule\'s verdicts stay beside them');
+});
+
+// Two hosts can run releases that judge by different rules. Each keeps its own verdicts, so taking turns under a read bound still
+// advances both instead of each release undoing the other's progress.
+test('two rules that judge in turn under a read bound both reach every record', async t => {
+  // Arrange
+  const { root, open } = isolatedProject(t, 'two-rules');
+  const ids = await completedRuns(root, 4);
+  const store = open();
+  const rules = [verdicts.IDENTITY.rule, 'settled-record-verdict-fixture-other'];
+  stale(store);
+  BOUNDS.input = stateBytes(store) - 1;
+  const judgedBy = rule => allSaved(store).filter(row => row.rule === rule).map(row => row.run_id).sort();
+
+  // Act: the releases take turns, as two hosts do, and each turn is one attempt.
+  const outcomes = [];
+  for (let turn = 0; turn < 12 && rules.some(rule => judgedBy(rule).length < ids.length); turn++) {
+    verdicts.IDENTITY.rule = rules[turn % 2];
+    outcomes.push(pass(store));
+  }
+
+  // Assert
+  for (const rule of rules) assert.deepEqual(judgedBy(rule), ids.sort(), `Every record has a verdict under ${rule}`);
+  for (const rule of rules) {
+    verdicts.IDENTITY.rule = rule;
+    assert.deepEqual(pass(store).judged, [], `A later pass under ${rule} judges no settled record again`);
+  }
+  assert.ok(outcomes.some(outcome => outcome.error), 'Fixture precondition: one pass could not read every record');
 });
 
 test('a verdict table past the record bound is not read, so every record is judged and no surplus row is removed', async t => {
-  // Arrange: no runtime writes more verdicts than the store holds records, so the surplus may be a later release's orphans.
+  // Arrange: no runtime writes more verdicts under its rule than the store holds records, so a surplus under this rule is a sign of
+  // damage; rows of another rule are another release's and never count.
   const { root, open } = isolatedProject(t, 'surplus');
   const ids = await completedRuns(root, 3);
   const store = open();
   const [template] = saved(store);
-  store.db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO settled_verdicts SELECT 'later-orphan-' || i, revision, state_bytes, state_digest, latest_revision, latest_bytes, acceptance, outcome, causes, ? FROM n, settled_verdicts WHERE run_id=?`).run(BOUNDS.records - ids.length + 1, LATER_RULE, template.run_id);
+  store.db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO settled_verdicts SELECT 'later-orphan-' || i, revision, state_bytes, state_digest, latest_revision, latest_bytes, acceptance, outcome, causes, ? FROM n, settled_verdicts WHERE run_id=?`).run(BOUNDS.records - ids.length + 1, verdicts.IDENTITY.rule, template.run_id);
   const count = () => store.db.prepare('SELECT count(*) AS count FROM settled_verdicts').get().count;
   const before = count();
   const installed = guards(store);
@@ -182,19 +215,21 @@ test('a verdict table past the record bound is not read, so every record is judg
 });
 
 // Commitment 5: a verdict saved under another rule counts as missing, a later release's included, since v4 releases judge each other's
-// records; the pass judges the record again and saves its own verdict in its place.
-test('a verdict under a rule identity no runtime release here knows counts as missing and is replaced', async t => {
+// records; the pass judges the record again and saves its own verdict beside the other rule's, which stays.
+test('a verdict under a rule identity no runtime release here knows counts as missing and is kept beside this rule\'s', async t => {
   const { root, open } = isolatedProject(t, 'later-rule');
   const ids = await completedRuns(root, 3);
   const store = open();
   const [later] = ids.sort();
   store.db.prepare('UPDATE settled_verdicts SET rule=? WHERE run_id=?').run(LATER_RULE, later);
+  const before = allSaved(store).find(row => row.run_id === later && row.rule === LATER_RULE);
 
   const outcome = pass(store);
 
   assert.equal(outcome.error, null);
   assert.deepEqual(outcome.judged, [later], 'Only the record under the other rule is judged in full');
-  assert.equal(saved(store).find(row => row.run_id === later).rule, verdicts.IDENTITY.rule, 'The pass saves its own verdict in place of the other rule\'s');
+  assert.ok(saved(store).some(row => row.run_id === later && row.rule === verdicts.IDENTITY.rule), 'The pass saves its own verdict');
+  assert.deepEqual(allSaved(store).find(row => row.run_id === later && row.rule === LATER_RULE), before, 'The other rule\'s verdict stays unchanged');
   assert.deepEqual(pass(store).judged, [], 'The next pass judges no settled record again');
 });
 
@@ -204,7 +239,9 @@ test('a verdict stale by each bound value or malformed settles nothing and is re
   const store = open();
   const original = saved(store);
   const [target] = original;
-  const changes = { revision: 'revision+1', state_bytes: 'state_bytes+1', latest_revision: 'latest_revision+1', latest_bytes: 'latest_bytes+1', state_digest: "'not-a-digest'", outcome: "'not-an-outcome'", causes: "'not causes'", rule: "''" };
+  const changes = { revision: 'revision+1', state_bytes: 'state_bytes+1', latest_revision: 'latest_revision+1', latest_bytes: 'latest_bytes+1', state_digest: "'not-a-digest'", outcome: "'not-an-outcome'", causes: "'not causes'" };
+  // A verdict under another rule, an empty one included, is another release's and stays beside this rule's; the rule-change and
+  // later-rule cases cover it.
   for (const [column, value] of Object.entries(changes)) {
     store.db.prepare(`UPDATE settled_verdicts SET ${column}=${value} WHERE run_id=?`).run(target.run_id);
     const outcome = pass(store);

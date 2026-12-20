@@ -102,7 +102,8 @@ function withStore(root, work) {
 // Marks every saved verdict as one an earlier rule wrote, which this runtime counts as missing and judges again, as it does after a
 // release that changes what the gate accepts.
 function staleVerdicts(store) {
-  store.db.prepare("UPDATE settled_verdicts SET rule='settled-record-verdict-3'").run();
+  // OR REPLACE: verdicts are keyed by record and rule, so an earlier-rule verdict left by an earlier call gives way to the update.
+  store.db.prepare("UPDATE OR REPLACE settled_verdicts SET rule='settled-record-verdict-3'").run();
 }
 
 test('creation bounds each completed record\'s completion row on its own rather than against the shared input allowance', async t => {

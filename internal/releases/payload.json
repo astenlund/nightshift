@@ -445,8 +445,8 @@
     },
     {
       "path": "internal/runtime/settled-verdicts.js",
-      "bytes": 8632,
-      "sha256": "b66501b4b6ba85aa1b94caa739a16baceb7509e9e8c8a6fee3d32addb19232e7"
+      "bytes": 9075,
+      "sha256": "043e37615d202e39fcbdcee4765569a8cb7f4344df8da8b41fff4b5b58b4766f"
     },
     {
       "path": "internal/runtime/spec-readiness.js",

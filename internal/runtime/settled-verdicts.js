@@ -10,14 +10,16 @@ const { HistoryReader, latestRevision } = require('./history-store');
 
 // `rule` changes whenever a check whose result a verdict vouches for accepts or refuses differently: the record's identity and shape,
 // the agreement of its state with its latest history row and its closing outcome. A verdict saved under any other identity, earlier or
-// later, counts as missing: the gate judges the record again and saves its own verdict in its place (commitment 5). `earlier` lists the
-// identities that earlier releases wrote, which the verdict tripwire checks.
+// later, counts as missing: the gate judges the record again and saves its own verdict (commitment 5). Verdicts are keyed by record and
+// rule, and a save replaces only the record's verdict under its own rule, so releases that two hosts run by different rules each keep
+// their progress; a read counts only this rule's rows, so the others cost nothing.
+// `earlier` lists the identities that earlier releases wrote, which the verdict tripwire checks.
 // Read at call time so fixtures can stand in for a release that changes the identity. Identity 4, from 4.0.0, is the first in a v4
 // store: it saves the outcome and its causes, and it no longer reads reminder accounting or provenance. A v4 store holds no verdict of
 // the 3.3.x identities, which stay listed as earlier ones.
 const IDENTITY = { rule: 'settled-record-verdict-4', earlier: ['settled-record-verdict-3', 'settled-record-verdict-2', 'settled-record-verdict-1'] };
 const TABLE = 'settled_verdicts';
-const TABLE_SQL = 'CREATE TABLE settled_verdicts (run_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, state_bytes INTEGER NOT NULL, state_digest TEXT NOT NULL, latest_revision INTEGER NOT NULL, latest_bytes INTEGER NOT NULL, acceptance TEXT, outcome TEXT NOT NULL, causes TEXT NOT NULL, rule TEXT NOT NULL)';
+const TABLE_SQL = 'CREATE TABLE settled_verdicts (run_id TEXT NOT NULL, revision INTEGER NOT NULL, state_bytes INTEGER NOT NULL, state_digest TEXT NOT NULL, latest_revision INTEGER NOT NULL, latest_bytes INTEGER NOT NULL, acceptance TEXT, outcome TEXT NOT NULL, causes TEXT NOT NULL, rule TEXT NOT NULL, PRIMARY KEY(run_id, rule))';
 const PREFIX = 'verdict_guard_';
 const HASH = /^[a-f0-9]{64}$/;
 const OUTCOMES = new Set(['discharged', 'held', 'unauthenticated', 'unavailable']);
@@ -59,14 +61,15 @@ function wellFormed(row) {
   return typeof row.run_id === 'string' && row.run_id.length > 0 && integer(row.revision) && integer(row.state_bytes) && HASH.test(row.state_digest ?? '') && integer(row.latest_revision) && integer(row.latest_bytes) && (row.acceptance === null || typeof row.acceptance === 'string') && OUTCOMES.has(row.outcome) && parseCauses(row.causes) !== null && typeof row.rule === 'string' && row.rule.length > 0;
 }
 
-// Every saved verdict row, and a lookup by run, or null when the table holds more rows than the store can hold records.
+// Every verdict row saved under this runtime's rule, and a lookup by run, or null when the rule has more rows than the store can hold
+// records. Rows of another rule belong to another release and are neither read nor replaced.
 function readVerdicts(db, maximum) {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(TABLE)) return { rows: [], byRun: new Map() };
-  if (db.prepare('SELECT count(*) AS count FROM settled_verdicts').get().count > maximum) return null;
-  const statement = db.prepare('SELECT rowid, * FROM settled_verdicts');
+  if (db.prepare('SELECT count(*) AS count FROM settled_verdicts WHERE rule=?').get(IDENTITY.rule).count > maximum) return null;
+  const statement = db.prepare('SELECT rowid, * FROM settled_verdicts WHERE rule=?');
   statement.setReadBigInts(true);
   const decoded = row => Object.fromEntries(Object.entries(row).map(([column, value]) => [column, typeof value === 'bigint' && value >= 0n && value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : value]));
-  const rows = statement.all().map(decoded).map(row => ({ ...row, wellFormed: wellFormed(row), current: row.rule === IDENTITY.rule }));
+  const rows = statement.all(IDENTITY.rule).map(decoded).map(row => ({ ...row, wellFormed: wellFormed(row), current: row.rule === IDENTITY.rule }));
 
   return { rows, byRun: new Map(rows.filter(row => typeof row.run_id === 'string').map(row => [row.run_id, row])) };
 }
@@ -103,8 +106,8 @@ function install(db) {
   for (const guard of TRIGGERS) if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=?").get(guard.name)) db.exec(guard.sql);
 }
 
-// Saves one verdict, replacing any earlier one of the run. The verdict is written only while the record still carries the metadata it
-// was judged at.
+// Saves one verdict, replacing any earlier one of the run under the same rule. The verdict is written only while the record still
+// carries the metadata it was judged at.
 function save(db, verdict) {
   install(db);
   if (!matches(verdict, metadataOf(db, verdict.run_id))) return false;
