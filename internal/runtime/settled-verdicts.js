@@ -9,8 +9,9 @@ const { HistoryReader, latestRevision } = require('./history-store');
 // verdicted revision's rows in place, so a matching verdict still describes what was judged.
 
 // `rule` changes whenever a check whose result a verdict vouches for accepts or refuses differently: the record's identity and shape,
-// the agreement of its state with its latest history row and its closing outcome. `earlier` lists the identities earlier v4 releases
-// wrote, whose verdicts this runtime treats as missing and judges again; any other identity is a later release's and is left unchanged.
+// the agreement of its state with its latest history row and its closing outcome. A verdict saved under any other identity, earlier or
+// later, counts as missing: the gate judges the record again and saves its own verdict in its place (commitment 5). `earlier` lists the
+// identities that earlier releases wrote, which the verdict tripwire checks.
 // Read at call time so fixtures can stand in for a release that changes the identity. Identity 4, from 4.0.0, is the first in a v4
 // store: it saves the outcome and its causes, and it no longer reads reminder accounting or provenance. A v4 store holds no verdict of
 // the 3.3.x identities, which stay listed as earlier ones.
@@ -65,7 +66,7 @@ function readVerdicts(db, maximum) {
   const statement = db.prepare('SELECT rowid, * FROM settled_verdicts');
   statement.setReadBigInts(true);
   const decoded = row => Object.fromEntries(Object.entries(row).map(([column, value]) => [column, typeof value === 'bigint' && value >= 0n && value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : value]));
-  const rows = statement.all().map(decoded).map(row => ({ ...row, wellFormed: wellFormed(row), current: row.rule === IDENTITY.rule, later: typeof row.rule === 'string' && row.rule.length > 0 && row.rule !== IDENTITY.rule && !IDENTITY.earlier.includes(row.rule) }));
+  const rows = statement.all().map(decoded).map(row => ({ ...row, wellFormed: wellFormed(row), current: row.rule === IDENTITY.rule }));
 
   return { rows, byRun: new Map(rows.filter(row => typeof row.run_id === 'string').map(row => [row.run_id, row])) };
 }

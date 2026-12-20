@@ -445,8 +445,8 @@
     },
     {
       "path": "internal/runtime/settled-verdicts.js",
-      "bytes": 8682,
-      "sha256": "fb3474ab966ccda32740a5b7d25438ccb7c0799a486fd085b0689fb01e4b0a66"
+      "bytes": 8632,
+      "sha256": "b66501b4b6ba85aa1b94caa739a16baceb7509e9e8c8a6fee3d32addb19232e7"
     },
     {
       "path": "internal/runtime/spec-readiness.js",
@@ -570,8 +570,8 @@
     },
     {
       "path": "internal/workflow.md",
-      "bytes": 50922,
-      "sha256": "69a9d5e4bf14f24d887e137dc87d03448f04a903a630c48c539d277e95ae2330"
+      "bytes": 50915,
+      "sha256": "8d8cd7b3c4924403f7cec58360142857c6dbe88fd776be91fb5baf704c683380"
     },
     {
       "path": "skills/exploring/SKILL.md",
@@ -655,13 +655,13 @@
     },
     {
       "path": "skills/ready/SKILL.md",
-      "bytes": 11022,
-      "sha256": "06f478dbc502f3535d8200e4c99999bbb635d32178200305e7f66a16e41371c6"
+      "bytes": 9653,
+      "sha256": "dbb358642e60169dc18ba0da8e4e3c1af48e9780ed9bf4b27bbbf30bcb01204a"
     },
     {
       "path": "skills/ready/ready.js",
-      "bytes": 86487,
-      "sha256": "0725c2c04978e141c07d502132c3027ab5ae7ba93638033be5b325dd02fc3b54"
+      "bytes": 86498,
+      "sha256": "917af7afb44506e8328204280a31fe8343a474425ce2c4feb55116c522c1d952"
     },
     {
       "path": "skills/revise-code/SKILL.md",

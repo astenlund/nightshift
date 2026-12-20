@@ -1,5 +1,5 @@
 {
   "rule": "settled-record-verdict-4",
-  "digest": "82c48406044dcea7460ed525fa4566417c7010e597fedb8620fc35306f5fe36e",
-  "statement": null
+  "digest": "adefd1ba3784822fb4e466c504aa52fda1dcd51cfa8a208e4567393d479e7a04",
+  "statement": "A comment now states that a verdict under any other rule counts as missing, and an unread flag is gone; no check that a verdict vouches for accepts or refuses differently"
 }
