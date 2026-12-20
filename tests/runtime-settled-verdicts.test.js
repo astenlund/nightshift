@@ -163,6 +163,26 @@ test('a rule identity change stales every verdict, and re-judgment proceeds acro
   assert.equal(allSaved(store).filter(row => row.rule !== 'settled-record-verdict-fixture-next').length, ids.length, 'The earlier rule\'s verdicts stay beside them');
 });
 
+// A verdict under another rule counts as missing, so the current rule reaches its own decision on the same unchanged record: a record
+// that an earlier rule held back is admitted when the current rule judges it discharged.
+test('a verdict under another rule can lead to another decision on an unchanged record', async t => {
+  // Arrange
+  const { root, open } = isolatedProject(t, 'other-decision');
+  const ids = await completedRuns(root, 2);
+  const store = open();
+  const [held] = ids.sort();
+  store.db.prepare("UPDATE settled_verdicts SET rule=?, outcome='held' WHERE run_id=?").run(EARLIER_RULE, held);
+
+  // Act
+  const outcome = pass(store);
+
+  // Assert
+  assert.equal(outcome.error, null);
+  assert.deepEqual(outcome.judged, [held], 'Only the record under the other rule is judged in full');
+  assert.equal(saved(store).find(row => row.run_id === held).outcome, 'discharged', 'The current rule reaches its own decision');
+  assert.equal(allSaved(store).find(row => row.run_id === held && row.rule === EARLIER_RULE).outcome, 'held', 'The other rule\'s decision stays as it was');
+});
+
 // Two hosts can run releases that judge by different rules. Each keeps its own verdicts, so taking turns under a read bound still
 // advances both instead of each release undoing the other's progress.
 test('two rules that judge in turn under a read bound both reach every record', async t => {
