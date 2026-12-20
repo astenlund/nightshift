@@ -36,9 +36,10 @@ async function main() {
   const scenarios = require(path.resolve(__dirname, '..', input.module));
   const api = adapterFor(input.build).create(input.build, path.join(work, input.name), input.options);
   const roots = [path.join(work, input.name), work, input.build];
+  const stores = api.paths?.store ? [api.paths.store] : [];
   const release = releaseOf(input.build);
   const record = (label, outcome, fields) => {
-    const entry = { step: label, ok: outcome.ok, ...(outcome.ok ? {} : { code: outcome.code }), ...(fields === undefined ? {} : { fields: normalize(fields, roots, release) }) };
+    const entry = { step: label, ok: outcome.ok, ...(outcome.ok ? {} : { code: outcome.code }), ...(fields === undefined ? {} : { fields: normalize(fields, roots, release, stores) }) };
     transcript.steps.push(entry);
 
     return entry;

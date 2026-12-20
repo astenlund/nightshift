@@ -4,17 +4,25 @@
 // differ from run to run and from build to build without saying anything about behavior, so each becomes a placeholder that keeps the
 // value's kind. Identities stay tagged with their value until the comparison numbers them, because which fields name the same record is
 // behavior. The version becomes '<release>', so a report that names its release differs between builds only if it names it
-// differently, not because the candidate is a later release.
+// differently, not because the candidate is a later release. Each build's own release store becomes '<store>' before the roots are
+// replaced, since the harness chooses its folder: a v4 build keeps its store apart from the one 3.3.x uses.
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 const TIME = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g;
 const DIGEST = /\b[0-9a-f]{64}\b|\b[0-9a-f]{40}\b/g;
 const SHORT_ID = /\b[0-9a-f]{8}\b/g;
 
-function normalizeText(text, roots, release) {
+function spellings(folder) {
+  return new Set([folder, folder.split('\\').join('/'), folder.split('\\').join('\\\\')]);
+}
+
+function normalizeText(text, roots, release, stores) {
   let result = text;
+  for (const store of stores) {
+    for (const spelling of spellings(store)) result = result.split(spelling).join('<store>');
+  }
   for (const root of roots) {
-    for (const spelling of new Set([root, root.split('\\').join('/'), root.split('\\').join('\\\\')])) result = result.split(spelling).join('<root>');
+    for (const spelling of spellings(root)) result = result.split(spelling).join('<root>');
   }
   if (release) result = result.split(release).join('<release>');
 
@@ -23,10 +31,10 @@ function normalizeText(text, roots, release) {
   return result.replace(UUID, id => `<id:${id.toLowerCase().split('-').join('_')}>`).replace(TIME, '<time>').replace(DIGEST, '<digest>').replace(SHORT_ID, id => `<short-id:${id}>`);
 }
 
-function normalize(value, roots, release) {
-  if (typeof value === 'string') return normalizeText(value, roots, release);
-  if (Array.isArray(value)) return value.map(item => normalize(item, roots, release));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalize(item, roots, release)]));
+function normalize(value, roots, release, stores = []) {
+  if (typeof value === 'string') return normalizeText(value, roots, release, stores);
+  if (Array.isArray(value)) return value.map(item => normalize(item, roots, release, stores));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalize(item, roots, release, stores)]));
 
   return value;
 }
