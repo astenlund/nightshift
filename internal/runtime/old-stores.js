@@ -108,10 +108,21 @@ function report(root) {
       // A store missing under its own name while a compaction's backup or build survives is a swap that 3.3.x did not finish: the
       // backup holds the records, and the interruption is reported beside them.
       let source = file;
-      // A compaction that stopped before its first rename leaves the original store readable beside the store it was building.
-      if (present(file) && present(building) && !present(backup)) {
-        const left = relative(root, building);
-        result.problems.push({ store: storeFile, kind: 'interrupted-compaction', message: `An interrupted compaction left ${left} beside ${storeFile}`, key: `${storeFile}|interrupted|${left}:${fingerprint(building)}` });
+      // A compaction that stopped before its first rename leaves the original store readable beside the store it was building. One that
+      // stopped after it leaves its backup and build, and a later 3.3.x run can create a fresh store beside them, so the backup still holds
+      // the records the swap did not bring back; it is read beside the store.
+      if (present(file) && present(building)) {
+        const left = [backup, building].filter(present).map(entry => relative(root, entry));
+        result.problems.push({ store: storeFile, kind: 'interrupted-compaction', message: `An interrupted compaction left ${left.join(' and ')} beside ${storeFile}`, key: `${storeFile}|interrupted|${left.map(entry => `${entry}:${fingerprint(path.join(root, entry))}`).join(',')}` });
+        if (present(backup)) {
+          try {
+            const read = readFile(backup);
+            for (const row of read.rows) result.items.push(...itemsOf(relative(root, backup), kind, parse(row.state), read.retired));
+          } catch (error) {
+            if (isBusy(error)) result.busy.push({ store: storeFile, message: `${relative(root, backup)} is busy: ${error.message}` });
+            else result.problems.push({ store: relative(root, backup), kind: 'unreadable', message: `${relative(root, backup)} could not be read: ${error.message}`, key: `${relative(root, backup)}|unreadable|${fingerprint(backup)}` });
+          }
+        }
       }
       if (!present(file)) {
         if (!present(backup) && !present(building)) continue;

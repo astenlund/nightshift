@@ -340,8 +340,8 @@
     },
     {
       "path": "internal/runtime/old-stores.js",
-      "bytes": 9919,
-      "sha256": "632b502cefb3d49177ab3836d9d92efb6e8b55fe2a4befc428d31e1892aef145"
+      "bytes": 10882,
+      "sha256": "de7941b965a34d189190ce4c8b31724bf5dddb6c67b6be5bdf3ba82370c7a618"
     },
     {
       "path": "internal/runtime/operations.js",
