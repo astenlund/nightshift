@@ -6,6 +6,7 @@ const { registrationKey } = require('./registry');
 const { normalizeRuntimeTarget, projectRoot, requireConsistentRunId, requireValue, text } = require('./io');
 const { CHANGED_CONCURRENTLY, REMOVED_MESSAGE, ownerFree, pluginIdentity, publishBootstrap, supportsPreparation } = require('./administration');
 const { classifyHooks } = require('./host-config');
+const { earlierLocator } = require('./service');
 
 async function prepare(service, request, locatorState) {
   request = normalizeRuntimeTarget(request);
@@ -20,8 +21,9 @@ async function prepare(service, request, locatorState) {
   requireConsistentRunId(request);
   const locator = locatorState(profile).value;
   requireValue(!locator || ['registered', 'removed'].includes(locator.state), 'configuration-conflict', 'Nightshift configuration has an unrecognized state; preserve it for recovery');
-  // A 3.3.x locator names its own store; v4 setup replaces its hooks and leaves its records as they are (commitment 17).
-  const earlier = locator && locator.store !== service.store && locator.state === 'registered' && !fs.existsSync(path.join(service.store, 'registry.sqlite'));
+  // A 3.3.x locator names its own store, which v4 never opens; v4 setup replaces its hooks and leaves its records as they are
+  // (commitment 17), also when another host has already created the v4 registry.
+  const earlier = earlierLocator(locator);
   requireValue(!locator || earlier || locator.store === service.store && locator.registration === key, 'configuration-conflict', 'Nightshift configuration points to a different installation; reconcile it before continuing');
   requireValue(locator?.state !== 'removed', 'nightshift-disabled', REMOVED_MESSAGE);
   const exists = fs.existsSync(path.join(service.store, 'registry.sqlite'));

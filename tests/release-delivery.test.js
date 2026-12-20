@@ -377,7 +377,9 @@ for (const kind of ['review', 'delivery']) {
 }
 
 // A record made on 3.3.10, then an installed 3.3.11: only an unfinished run keeps a session on 3.3.10.
-async function upgradedAfterRecord(t, record) {
+// Leaves a record of the given kind on 3.3.10 and installs 3.3.11. Unless `refresh` is false, setup then runs again, as the next skill
+// preparation would.
+async function upgradedAfterRecord(t, record, refresh = true) {
   const value = fixture(t);
   const { service, state: native } = simulatedService(value, packageCopy(value.root, '3.3.10'), '3.3.10');
   const setup = await service.setup({ host: 'codex', profile: value.profile });
@@ -398,7 +400,7 @@ async function upgradedAfterRecord(t, record) {
   }
   native.source = packageCopy(value.root, '3.3.11');
   native.version = '3.3.11';
-  await service.setup({ host: 'codex', profile: value.profile });
+  if (refresh) await service.setup({ host: 'codex', profile: value.profile });
   const prepare = (session, request, selector = {}) => service.prepare({ host: 'codex', profile: value.profile, session, project: value.project, entry: 'runtime', ...selector, ...(request ? { request } : {}) });
   return { value, service, setup, call, current, prepare };
 }
@@ -447,4 +449,30 @@ test('the owner\'s closing work on its completed delivery uses the installed rel
   assert.equal(delivered.status, 'complete');
   assert.deepEqual([delivered.report.delivered, delivered.report.current], [true, true]);
   assert.match((await service.status()).sessions.find(binding => binding.session === 'owner').identity, /^3\.3\.11-/);
+});
+
+for (const [record, version] of [['delivery', '3.3.11'], ['stopped', '3.3.10']]) {
+  test(`after an update, status on a ${record === 'delivery' ? 'completed' : 'stopped'} delivery uses ${record === 'delivery' ? 'the installed release' : 'the run\'s own release'} before any new setup`, async t => {
+    // Arrange
+    const { setup, service, value } = await upgradedAfterRecord(t, record, false);
+
+    // Act
+    const exit = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'status' } });
+
+    // Assert
+    assert.equal(exit.code, 0, exit.stderr);
+    assert.equal((await service.status()).sessions.find(binding => binding.session === 'owner').identity.split('-')[0], version);
+  });
+}
+
+test('another session records the old-work decision beside a completed delivery that it does not own', async t => {
+  // Arrange
+  const { setup, service, value, current } = await upgradedAfterRecord(t, 'delivery');
+  assert.equal(current.status, 'complete');
+
+  // Act
+  const exit = await service.run(setup.registration, { session: 'fresh', project: value.project, entry: 'runtime', request: { action: 'leave-old-work', authority: 'Fixture user left the old work' } });
+
+  // Assert: the runtime itself answers, and with no old store in the project nothing waits for a decision.
+  assert.equal(refusal(exit), 'no-old-work');
 });

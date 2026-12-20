@@ -619,7 +619,7 @@ test('preparation refuses malformed and conflicting configuration before writing
   // A v4 locator of another store names that store's one bootstrap path; only a 3.3.x locator is replaced.
   const another = path.join(value.root, 'another-store');
   locator({ store: another, bootstrap: path.join(another, BOOTSTRAP) });
-  await refused(() => service.prepare(request), 'configuration-conflict', /attached to another retained store/);
+  await refused(() => service.prepare(request), 'configuration-conflict', /points to a different installation/);
   locator({});
   await refused(() => service.prepare(request), 'configuration-conflict', /saved resources are missing/);
   assert.equal(fs.existsSync(path.join(value.store, 'registry.sqlite')), false, 'a conflicting locator never creates a store');
@@ -635,31 +635,63 @@ test('preparation refuses malformed and conflicting configuration before writing
   await refused(() => service.prepare({ ...request, pluginId: 'nightshift@another' }), 'configuration-conflict', /does not match the selected installation/);
 });
 
-test('preparation replaces a 3.3.x locator and its hooks and leaves the earlier store as it was', async t => {
-  // Arrange
-  const value = fixture(t);
+// Writes the locator and store files that a 3.3.x installation leaves in the fixture's profile: its own store with a launcher under
+// launchers/<hash>/.
+function earlierInstallation(value) {
   const earlier = path.join(value.root, 'earlier-store');
   fs.mkdirSync(path.join(earlier, 'launchers', 'a'.repeat(64)), { recursive: true });
-  const earlierBootstrap = path.join(earlier, 'launchers', 'a'.repeat(64), 'bootstrap.js');
-  fs.writeFileSync(earlierBootstrap, '// 3.3.x bootstrap\n');
+  const bootstrap = path.join(earlier, 'launchers', 'a'.repeat(64), 'bootstrap.js');
+  fs.writeFileSync(bootstrap, '// 3.3.x bootstrap\n');
   fs.writeFileSync(path.join(earlier, 'registry.sqlite'), 'earlier registry bytes');
   const locatorFile = path.join(value.profile, 'nightshift-resources.json');
-  fs.writeFileSync(locatorFile, JSON.stringify({ schema: 1, store: earlier, registration: 'b'.repeat(64), bootstrap: earlierBootstrap, generation: 'c'.repeat(64), state: 'registered' }));
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
-  const applied = [];
-  service.overrides.applyHooks = async pending => { applied.push(pending); };
+  const locator = { schema: 1, store: earlier, registration: 'b'.repeat(64), bootstrap, generation: 'c'.repeat(64), state: 'registered' };
+  fs.writeFileSync(locatorFile, JSON.stringify(locator));
+
+  return { earlier, bootstrap, locatorFile, locator };
+}
+
+for (const registryExists of [false, true]) {
+  test(`preparation replaces a 3.3.x locator and its hooks and leaves the earlier store as it was${registryExists ? ' after another host created the v4 registry' : ''}`, async t => {
+    // Arrange
+    const value = fixture(t);
+    const { earlier, bootstrap, locatorFile } = earlierInstallation(value);
+    const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+    const applied = [];
+    service.overrides.applyHooks = async pending => { applied.push(pending); };
+    if (registryExists) {
+      const other = path.join(value.root, 'claude-profile');
+      fs.mkdirSync(other);
+      await service.setup({ host: 'claude', profile: other });
+      applied.length = 0;
+    }
+
+    // Act
+    const prepared = await service.prepare({ host: 'codex', profile: value.profile, project: value.project, session: 'new', entry: 'ready' });
+
+    // Assert
+    assert.equal(applied.length, 1);
+    assert.equal(applied[0].replacesEarlier, true);
+    const locator = JSON.parse(fs.readFileSync(locatorFile, 'utf8'));
+    assert.equal(locator.store, service.store);
+    assert.equal(locator.bootstrap, prepared.bootstrap);
+    assert.equal(fs.readFileSync(path.join(earlier, 'registry.sqlite'), 'utf8'), 'earlier registry bytes');
+    assert.equal(fs.readFileSync(bootstrap, 'utf8'), '// 3.3.x bootstrap\n');
+  });
+}
+
+test('the launcher prepares under the v4 store when the profile\'s locator names a 3.3.x store', t => {
+  // Arrange
+  const value = fixture(t);
+  const { locator } = earlierInstallation(value);
+  const { requestStore } = require('../internal/releases/launcher');
+  const { defaultStore } = require('../internal/releases/store-location');
+  const v4 = { schema: 1, store: value.store, registration: 'b'.repeat(64), bootstrap: path.join(value.store, BOOTSTRAP), state: 'registered' };
 
   // Act
-  const prepared = await service.prepare({ host: 'codex', profile: value.profile, project: value.project, session: 'new', entry: 'ready' });
+  const stores = { earlier: requestStore({}, {}, locator), v4: requestStore({}, {}, v4), none: requestStore({}, {}, null), named: requestStore({ store: value.store }, {}, locator) };
 
   // Assert
-  assert.equal(applied.length, 1);
-  assert.equal(applied[0].replacesEarlier, true);
-  const locator = JSON.parse(fs.readFileSync(locatorFile, 'utf8'));
-  assert.equal(locator.store, service.store);
-  assert.equal(locator.bootstrap, prepared.bootstrap);
-  assert.equal(fs.readFileSync(path.join(earlier, 'registry.sqlite'), 'utf8'), 'earlier registry bytes');
-  assert.equal(fs.readFileSync(earlierBootstrap, 'utf8'), '// 3.3.x bootstrap\n');
+  assert.deepEqual(stores, { earlier: defaultStore(), v4: value.store, none: defaultStore(), named: value.store });
 });
 
 test('preparation refuses a discovered release without administrative support before registering hooks', async t => {

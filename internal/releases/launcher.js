@@ -3,15 +3,21 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { ReleaseService, defaultStore, locatorState } = require('./service');
+const { ReleaseService, defaultStore, earlierLocator, locatorState } = require('./service');
 const { hostProfile, parseJson, projectRoot, requireValue } = require('./io');
+
+// The store that serves a request. A preparation follows the profile's locator, except that a locator 3.3.x wrote names the old store,
+// which v4 never opens, so that preparation uses the v4 store and replaces the old hooks (commitment 17).
+function requestStore(request, context, locator) {
+  return context.store ?? request.store ?? (locator && !earlierLocator(locator) ? locator.store : defaultStore());
+}
 
 async function route(request, context = {}) {
   requireValue(request && typeof request.action === 'string', 'invalid-release-request', 'A retained-resource action is required');
   if (request.action === 'hook') requireValue(context.nativeHook === true, 'native-hook-required', 'Hook input belongs to the registered native hook path');
   const profile = hostProfile(request.host, request.profile);
   const locator = request.action === 'prepare' ? locatorState(profile).value : null;
-  const service = new ReleaseService(context.store ?? request.store ?? locator?.store ?? defaultStore(), {}, context);
+  const service = new ReleaseService(requestStore(request, context, locator), {}, context);
   const key = context.registration ?? request.registration;
   if (!context.registration) requireValue(['prepare', 'setup', 'status'].includes(request.action), 'retained-launcher-required', 'Use the registered cache-independent bootstrap for resource operations');
   let result;
@@ -45,4 +51,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(error => { process.stderr.write(JSON.stringify({ error: error.code ?? 'retained-resource-failed', message: error.message }) + '\n'); process.exitCode = 1; });
-module.exports = { route };
+module.exports = { requestStore, route };

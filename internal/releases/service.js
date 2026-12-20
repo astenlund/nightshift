@@ -23,6 +23,9 @@ const { defaultStore } = require('./store-location');
 
 const ENTRIES = Object.freeze({ ready: 'skills/ready/ready.js', unwrap: 'skills/init-backlog/unwrap.js', setup: 'skills/init-backlog/init-backlog.js', runtime: 'internal/runtime/cli.js', migration: 'internal/runtime/migration-cli.js' });
 const MAINTENANCE = new Set(['worker-finished', 'review', 'validate', 'dialogue', 'stop']);
+// Runtime mutations that belong to the project rather than to a run, so any admitted session may make them under the project's write
+// lease, whoever owns the project's delivery.
+const PROJECT_ACTIONS = new Set(['leave-old-work']);
 const ENTRY_CHOICE = 'Choose ready, unwrap, setup, runtime or migration';
 // The registered hooks of every v4 release name this one bootstrap path (commitment 15), which tells a v4 locator from a 3.3.x one.
 const V4_BOOTSTRAP = require('./registry').BOOTSTRAP;
@@ -101,7 +104,8 @@ function locatorState(profile) {
   return { file, bytes, value };
 }
 
-// Whether a locator names a 3.3.x installation, whose hooks v4 setup replaces (commitment 17).
+// Whether a locator names a 3.3.x installation, whose store v4 never opens and whose hooks v4 setup replaces (commitment 17): its
+// bootstrap is a launcher under launchers/<hash>/, where every v4 locator names its store's one v4 bootstrap path.
 function earlierLocator(value) {
   return Boolean(value) && typeof value.bootstrap === 'string' && path.relative(value.store, value.bootstrap).split(path.sep).join('/') !== V4_BOOTSTRAP;
 }
@@ -279,8 +283,9 @@ class ReleaseService {
   }
 
   // The installed release, captured from the enabled installation; it becomes the registration's base, which the bootstrap starts.
-  async installed(registration, project, maintenance) {
-    if (maintenance && registration.baseBundle) return this.registry(registry => bundles.verifiedRecord(registry, registration.baseBundle));
+  // A maintenance operation that bears on no saved record reuses that base without capturing it again.
+  async installed(registration, project, reuseBase) {
+    if (reuseBase && registration.baseBundle) return this.registry(registry => bundles.verifiedRecord(registry, registration.baseBundle));
 
     return this.captureCurrent(registration, undefined, (registry, bundle) => {
       const current = registry.get('registration', registration.key);
@@ -324,9 +329,10 @@ class ReleaseService {
       requireValue(requestedRun && requestedRun.id === current?.id && unfinished(requestedRun), 'adoption-run-unavailable', 'Only a current unfinished record can be adopted');
       requireValue(requestedRun.resourceMode === 'bound' && runResources?.store === this.store, 'adoption-resource-conflict', 'Adoption requires the same retained store and bound resource mode');
     }
+    // Operations on a finished record use the installed release (commitment 16), so they capture it, as an update may have changed it.
     const bundle = runResources
       ? this.registry(registry => bundles.availableIdentity(registry, runResources.identity))
-      : await this.installed(registration, project, maintenance && request.entry !== 'migration');
+      : await this.installed(registration, project, maintenance && request.entry !== 'migration' && !requestedRun);
     requireValue(bundle, 'release-unavailable', `The release ${runResources?.identity ?? ''} that this run uses is no longer retained in this store`);
     const binding = this.registry(registry => {
       const value = { ...(registry.get('session', skey) ?? { schema: 1, registration: key, session, projects: [], createdAt: new Date().toISOString() }), state: 'bound', identity: bundle.identity, bundle: bundle.key };
@@ -379,7 +385,7 @@ class ReleaseService {
       const run = request.entry === 'runtime' ? this.dependencies.readRun(resolved.project, requestedReferenceId(request.request)) : null;
       this.reconcileOperations(registry);
       requireValue(readOnly || !projectOperationActive(registry, resolved.project, !canonical), 'resource-operation-busy', 'A project operation is active or its termination is uncertain');
-      if (!readOnly && request.entry === 'runtime' && !isCreationRequest(request.request) && request.request.action !== 'adopt' && run && run.status !== 'closed') {
+      if (!readOnly && request.entry === 'runtime' && !isCreationRequest(request.request) && !PROJECT_ACTIONS.has(request.request.action) && request.request.action !== 'adopt' && run && run.status !== 'closed') {
         if (completedReportConfirmation(request, run, resolved.registration.host, request.session)) requireConfirmableReport(run, this.dependencies.readRun(resolved.project), registry.root);
         else {
           const resources = executionResources(run);
@@ -517,4 +523,4 @@ class ReleaseService {
   }
 }
 
-module.exports = { ENTRIES, MAINTENANCE, ReleaseService, activeWorkers, defaultStore, locatorState, readRun, readRunStore };
+module.exports = { ENTRIES, MAINTENANCE, ReleaseService, activeWorkers, defaultStore, earlierLocator, locatorState, readRun, readRunStore };
