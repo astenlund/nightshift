@@ -65,8 +65,8 @@
     },
     {
       "path": "internal/releases/REFERENCE.md",
-      "bytes": 30874,
-      "sha256": "7445d0ee559440a4b66bdc0bf6e3e1230d91c0a1b3da604b6d5f5fb37e16ff06"
+      "bytes": 31834,
+      "sha256": "03ba44dda531d5405a5ffb54489dc4cf03ef52b7bac3a534f9028c1332f16374"
     },
     {
       "path": "internal/releases/administration.js",
@@ -80,8 +80,8 @@
     },
     {
       "path": "internal/releases/bootstrap.js",
-      "bytes": 10981,
-      "sha256": "48ff9567ece2d54e9783b0307ae357937f5cc6b8fc1b4cf60f2254063835e151"
+      "bytes": 11224,
+      "sha256": "da88fa295cc9309e5fc5be279d38eb8e6da4957f668aabeee1af085d5233346d"
     },
     {
       "path": "internal/releases/bundles.js",
@@ -105,8 +105,8 @@
     },
     {
       "path": "internal/releases/host-config.js",
-      "bytes": 20285,
-      "sha256": "76a3de7465aff8a100da8429630e6d5187d516365f22d9c847ee9cc44a995a1e"
+      "bytes": 20468,
+      "sha256": "fff1e5e77d9bb0dd5bce28463b30021f19a84420cdcc75f2dc553572ef4e27ec"
     },
     {
       "path": "internal/releases/io.js",
@@ -150,13 +150,13 @@
     },
     {
       "path": "internal/releases/registry.js",
-      "bytes": 8088,
-      "sha256": "531fb65bcddfb6278f779814c32a8ff991ce960b01023c69303c67fdd3ff3051"
+      "bytes": 9099,
+      "sha256": "38d4355798d5d6dffa7f83279933218fefdce501f128cdc4839ab8e29c5ab362"
     },
     {
       "path": "internal/releases/service.js",
-      "bytes": 42352,
-      "sha256": "2249b4e9bcf79f618da144ab3f0543177e2650411ca1bbd8f97977024bef3197"
+      "bytes": 42997,
+      "sha256": "a07cbcbf337ce5ae1e07789267397e9c64905936db39d84d28b45da72999f0ac"
     },
     {
       "path": "internal/releases/settings-write.ps1",
@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 204575,
-      "sha256": "cdd54b684d8f4d2341e91f1e3bf9ac84050a39d93b9c41b1f31b882ef9b0968f"
+      "bytes": 205797,
+      "sha256": "25aeac7d91550f0cf67d8e9f8346d73b8d16d2ef4f3d669a6dea0c5f754a5ae9"
     },
     {
       "path": "internal/runtime/actions.js",
@@ -250,8 +250,8 @@
     },
     {
       "path": "internal/runtime/creation-consistency.js",
-      "bytes": 22443,
-      "sha256": "8d5d48919f82935ca37c854819e6d988f578882861315c76097f6c6d9f94bf9b"
+      "bytes": 24712,
+      "sha256": "d00003aeb2dd1a0f305221d4c088577bba4b6e455d92573cb49dc63819b6dc1a"
     },
     {
       "path": "internal/runtime/delivery-acceptance.js",
@@ -290,8 +290,8 @@
     },
     {
       "path": "internal/runtime/hook.js",
-      "bytes": 9954,
-      "sha256": "caa247b6c4ff0e3a9b273c9495a40a48c2168db54f46c037eb730cce082c947b"
+      "bytes": 10230,
+      "sha256": "0e14ecfe389b087ed31c6b7e7919218bc779220bca4cb29388f2c8f126d78894"
     },
     {
       "path": "internal/runtime/hosts.js",
@@ -390,8 +390,8 @@
     },
     {
       "path": "internal/runtime/reminders.js",
-      "bytes": 13343,
-      "sha256": "24c706723debf1e5e840ed60eb01c352290f3e946b88a26f9604b4bfa40e1477"
+      "bytes": 15622,
+      "sha256": "6ec33192656b3a8a470e78734d31a31eb209ff1e431fd4ed765958c6823af622"
     },
     {
       "path": "internal/runtime/report-delivery.js",
@@ -475,8 +475,8 @@
     },
     {
       "path": "internal/runtime/vibe-check.js",
-      "bytes": 8259,
-      "sha256": "4bb7a25fa3c8b4e3817df73eb2b3d0cc6c1abd4d1f41030d924a07dd525703c1"
+      "bytes": 8512,
+      "sha256": "abe56de16721120cff5998880ac4e19013078c10c5330c287496eef730ce7012"
     },
     {
       "path": "internal/runtime/vibe-config.js",
@@ -520,8 +520,8 @@
     },
     {
       "path": "internal/setup.js",
-      "bytes": 32106,
-      "sha256": "8c48b6ee5822018bb5a7192e08b8f9db3e8f6e950ee9dd5ee2af7b252283fc96"
+      "bytes": 32376,
+      "sha256": "c87c3ced0e23709bc0b65e171a2bc40ac84d23b8ef89266e47fce53ddeedae1e"
     },
     {
       "path": "internal/template-text/compose.js",
@@ -580,8 +580,8 @@
     },
     {
       "path": "skills/handover/SKILL.md",
-      "bytes": 13447,
-      "sha256": "95707ddddde4761f9052b02d5adfda60ed95dfa63c3bb49ccaacd10431bca7c9"
+      "bytes": 13812,
+      "sha256": "7f77c3b47ef01654f088ab9335aa761cefc909da74a998598dc57f590c87f84e"
     },
     {
       "path": "skills/inbox/SKILL.md",
@@ -655,8 +655,8 @@
     },
     {
       "path": "skills/ready/SKILL.md",
-      "bytes": 9653,
-      "sha256": "dbb358642e60169dc18ba0da8e4e3c1af48e9780ed9bf4b27bbbf30bcb01204a"
+      "bytes": 10018,
+      "sha256": "dd150026126adbdfddf854c5c52e98d0ce059ae6fccb4650acf54613186c7ccf"
     },
     {
       "path": "skills/ready/ready.js",

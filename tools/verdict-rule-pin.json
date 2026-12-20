@@ -1,5 +1,5 @@
 {
   "rule": "settled-record-verdict-4",
-  "digest": "b9921dcd5f00d646dbfb22c62c65cc22546358ad7cecefcde2e52fdf2c8f92f0",
-  "statement": "Verdicts are keyed by record and rule, and a save replaces only the record's verdict under its own rule; no check that a verdict vouches for accepts or refuses differently"
+  "digest": "3beb541a830f945a44dbceca11524502669bcd4d33ae562134651d46c3906ff3",
+  "statement": "settled-record-verdict-4 is new in 4.0.0, so no released store holds a verdict under it; a closed record past the input bound now counts as discharged, a case whose close earlier rolled back without saving any verdict, and charging a judgment's reads to the shared allowance only defers records, so no saved verdict vouches for an outcome that the checks now judge differently"
 }
