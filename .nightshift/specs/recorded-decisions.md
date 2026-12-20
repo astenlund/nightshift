@@ -1,5 +1,7 @@
 # Recorded decisions on the unsettleable closing hold
 
+Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitment 3 of the cut deletes the `compact-history` action, so it no longer preserves the recorded decisions and no verification case runs it; closing resets, adoption and close still preserve them. The rest of this spec stays as history.
+
 ## Outcome and authority
 
 A new runtime operation records the user's decision that settles the closing hold no task assessment can settle. Today, status names the user's decision as that hold's way forward, through `hold`, `stop` and the administrative close, and notes that reverting the paths settles it. Once the decision is recorded, the hold treats the paths the decision was bound to as settled for as long as their content still matches. Status, refusals and reports show those paths as settled by the user, never as established by evidence.
