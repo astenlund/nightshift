@@ -9,6 +9,7 @@ const { spawnSync } = require('node:child_process');
 const { RunStore } = require('../internal/runtime/store');
 const { handleHook } = require('../internal/runtime/hook');
 const { transition } = require('../internal/runtime/lifecycle');
+const { PENDING_FILE, hookEvidence } = require('../internal/runtime/reminders');
 
 const REPORT_PATH = '.nightshift/runs/reports/morning.md';
 
@@ -47,6 +48,32 @@ test('hooks recover obligations after compaction and premature yield without tak
   store.update(actor, store.read().revision, 'stop', state => transition(state, { action: 'stop', kind: 'user-stop', reason: 'User interrupted the work' }));
   assert.equal(store.read().status, 'stopped');
   assert.deepEqual(handleHook(input), {});
+});
+
+test('a SessionStart event before setup still counts for a run that the session creates after setup', t => {
+  // Arrange
+  const parent = path.resolve(__dirname, '../.tmp/hook-tests');
+  fs.mkdirSync(parent, { recursive: true });
+  const root = fs.mkdtempSync(path.join(parent, 'before-setup-'));
+  let store = null;
+  t.after(() => { store?.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  fs.mkdirSync(path.join(root, '.git'));
+  const actor = { host: 'claude', session: 'owner' };
+
+  // Act
+  const started = handleHook({ cwd: root, session_id: actor.session, hook_event_name: 'SessionStart' });
+  const createdFolder = fs.existsSync(path.join(root, '.nightshift'));
+  store = new RunStore(root, { create: true });
+  store.create({ mechanism: fixtureContinuation('claude'), objective: 'Deliver accepted work', authority: 'User handover', controller: actor, tasks: [{ id: 'work', title: 'Work', agreement: { source: 'User', outcome: 'Preserve the selection' } }] });
+  const owner = hookEvidence(store.root, store.read());
+  const other = hookEvidence(store.root, { ...store.read(), controller: { ...actor, session: 'other' } });
+
+  // Assert
+  assert.match(started.hookSpecificOutput.additionalContext, /Nightshift session binding: owner\./);
+  assert.equal(createdFolder, false, 'the hook creates no .nightshift folder before setup');
+  assert.ok(fs.existsSync(path.join(root, '.git', PENDING_FILE)));
+  assert.deepEqual(owner, { state: 'unconfirmed', reason: 'no-stop-yet' });
+  assert.equal(other.reason, 'no-session-start');
 });
 
 test('a Stop reminder resumes the controller at the revision the reminder wrote', t => {

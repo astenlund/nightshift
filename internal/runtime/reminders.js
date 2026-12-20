@@ -20,10 +20,11 @@ const MAX_REMINDERS = 3;
 const WAIT_MS = 5000;
 // The history kinds that a worker's result writes, which a wait recorded before them still covers: they are not controller steps.
 const WORKER_RESULTS = new Set(['dispatch-finished', 'operation-completed', 'operation-failed', 'worker-finished']);
+const HOOK_EVENTS_SQL = 'CREATE TABLE IF NOT EXISTS hook_events (session TEXT NOT NULL, event TEXT NOT NULL, recorded_at TEXT NOT NULL)';
 const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS reminders (run_id TEXT PRIMARY KEY, token TEXT NOT NULL, count INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS waits (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, session TEXT NOT NULL, reason TEXT NOT NULL, recorded_at TEXT NOT NULL, revision INTEGER NOT NULL, used_at TEXT)',
-  'CREATE TABLE IF NOT EXISTS hook_events (session TEXT NOT NULL, event TEXT NOT NULL, recorded_at TEXT NOT NULL)',
+  HOOK_EVENTS_SQL,
 ];
 
 // The credits of a delivery's state: each recorded step that restores the reminders gives one, identified by what it achieved, so an
@@ -41,11 +42,14 @@ function credits(state) {
   const requirementContext = task => {
     try { return progress.requirementContext(task, value => value); } catch { return { id: task.id, kind: task.kind ?? 'code', specContent: 'unreadable' }; }
   };
+  // A closing record counts by the baseline that it reviews against, never by its generated occurrence. Recording identical triage
+  // again replaces the record with one on the same baseline, so it adds no credit.
+  const closingContext = record => ({ closing: record ? identity(record.baseline) : null });
   // Every credit names what a step established, never an id the runtime generated, so a repeated identical step adds none.
   const targets = state.closing?.docs ? [...state.tasks, state.closing.docs] : state.tasks;
   for (const task of targets) {
     const closing = task.kind === 'closing';
-    const context = closing ? { closing: task.occurrence ?? null } : requirementContext(task);
+    const context = closing ? closingContext(task) : requirementContext(task);
     if (!closing) add('execution-commitments', context);
     if (task.status === 'active' || task.status === 'complete') add('task-started', context);
     if (!closing) {
@@ -80,11 +84,11 @@ function credits(state) {
   }
   // A closing step counts once for the closing record it belongs to, whatever its text.
   const closing = state.closing;
-  const closingContext = { closing: closing?.docs?.occurrence ?? null };
-  if (closing?.retrospectiveEvidence) add('retrospective', closingContext);
-  if (progress.HASH.test(closing?.reportEvidence?.sha256 ?? '')) add('report', closingContext, closing.reportEvidence.sha256);
-  if (progress.HASH.test(closing?.reportEvidence?.sha256 ?? '') && validReportDelivery(state, closing.reportEvidence.sha256)) add('report-delivered', closingContext, closing.reportEvidence.sha256);
-  if (closing?.triageEvidence) add('triage', closingContext);
+  const stepContext = closingContext(closing?.docs);
+  if (closing?.retrospectiveEvidence) add('retrospective', stepContext);
+  if (progress.HASH.test(closing?.reportEvidence?.sha256 ?? '')) add('report', stepContext, closing.reportEvidence.sha256);
+  if (progress.HASH.test(closing?.reportEvidence?.sha256 ?? '') && validReportDelivery(state, closing.reportEvidence.sha256)) add('report-delivered', stepContext, closing.reportEvidence.sha256);
+  if (closing?.triageEvidence) add('triage', stepContext);
   for (const followup of state.followups ?? []) if (followup.status === 'resolved' && followup.decision) add('followup-resolved', { title: followup.title, context: followup.context }, { decision: followup.decision, route: followup.route ?? null });
 
   return facts;
@@ -108,12 +112,30 @@ function tokenOf(storeDb, runId) {
   return storeDb.prepare('SELECT token FROM continuation_progress WHERE run_id=?').get(runId)?.token ?? null;
 }
 
-function open(root) {
-  const db = new DatabaseSync(path.join(runsDirectory(root), FILE));
+// The file in a project's Git directory that keeps the SessionStart events of sessions that began before the project had a `.nightshift`
+// folder, which the hook never creates. A linked worktree's `.git` file names its own Git directory.
+const PENDING_FILE = 'nightshift-session-starts-v4.sqlite';
+
+function pendingFile(root) {
+  const dotGit = path.join(root, '.git');
+  const stat = fs.statSync(dotGit, { throwIfNoEntry: false });
+  if (stat?.isDirectory()) return path.join(dotGit, PENDING_FILE);
+  if (!stat?.isFile()) return null;
+  const named = /^gitdir:[ \t]*(.+?)[ \t]*$/m.exec(fs.readFileSync(dotGit, 'utf8'));
+
+  return named ? path.join(path.resolve(root, named[1]), PENDING_FILE) : null;
+}
+
+function openFile(file, schema) {
+  const db = new DatabaseSync(file);
   db.exec(`PRAGMA busy_timeout=${WAIT_MS};`);
-  for (const statement of SCHEMA) db.exec(statement);
+  for (const statement of schema) db.exec(statement);
 
   return db;
+}
+
+function open(root) {
+  return openFile(path.join(runsDirectory(root), FILE), SCHEMA);
 }
 
 function write(root, action) {
@@ -198,6 +220,28 @@ function recordHookEvent(root, session, event) {
   return write(root, db => db.prepare('INSERT INTO hook_events VALUES (?, ?, ?)').run(session, event, new Date().toISOString()));
 }
 
+// Records the SessionStart event of a session in a Git project that has no `.nightshift` folder yet, so that a run the session creates
+// after setup still finds it. A project outside Git has no such file, and its session stays without the evidence.
+function recordPendingSessionStart(root, session) {
+  const file = pendingFile(root);
+  if (!file) return;
+  const db = openFile(file, [HOOK_EVENTS_SQL]);
+  try { db.prepare('INSERT INTO hook_events VALUES (?, ?, ?)').run(session, 'SessionStart', new Date().toISOString()); } finally { db.close(); }
+}
+
+// Whether the session's SessionStart event waits in the Git directory. A file that cannot be read gives no evidence, which leaves the
+// session unconfirmed and never refuses work.
+function pendingSessionStart(root, session) {
+  try {
+    const file = pendingFile(root);
+    if (!file || !fs.existsSync(file)) return false;
+    const db = openFile(file, [HOOK_EVENTS_SQL]);
+    try { return Boolean(db.prepare("SELECT 1 FROM hook_events WHERE session=? AND event='SessionStart' LIMIT 1").get(session)); } finally { db.close(); }
+  } catch {
+    return false;
+  }
+}
+
 // Whether the Stop hook protects the run of `state`: "confirmed" once its owning session has recorded a Stop event since it took the
 // run, "unavailable" when the file cannot be read, otherwise "unconfirmed" with the reason. `since` is when the session took the run.
 function hookEvidence(root, state) {
@@ -207,10 +251,10 @@ function hookEvidence(root, state) {
   return read(root, db => {
     const events = db ? db.prepare('SELECT event, recorded_at FROM hook_events WHERE session=?').all(session) : [];
     if (events.some(entry => entry.event === 'Stop' && entry.recorded_at >= since)) return { state: 'confirmed' };
-    if (!events.some(entry => entry.event === 'SessionStart')) return { state: 'unconfirmed', reason: 'no-session-start', next: 'No SessionStart event shows that the registered hooks run in this session; restart the session or check that Nightshift\'s hooks are registered and trusted' };
+    if (!events.some(entry => entry.event === 'SessionStart') && !pendingSessionStart(root, session)) return { state: 'unconfirmed', reason: 'no-session-start', next: 'No SessionStart event shows that the registered hooks run in this session; restart the session or check that Nightshift\'s hooks are registered and trusted' };
 
     return { state: 'unconfirmed', reason: 'no-stop-yet' };
   }, { state: 'unavailable', reason: 'continuation-unreadable' });
 }
 
-module.exports = { FILE, MAX_REMINDERS, WORKER_RESULTS, credits, hookEvidence, latestWait, recordHookEvent, recordProgress, recordWait, remind, tokenOf, useWait };
+module.exports = { FILE, MAX_REMINDERS, PENDING_FILE, WORKER_RESULTS, credits, hookEvidence, latestWait, recordHookEvent, recordPendingSessionStart, recordProgress, recordWait, remind, tokenOf, useWait };

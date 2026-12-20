@@ -281,6 +281,30 @@ test('reopening completed work keeps its closing context and its exhausted remin
   assert.equal(f.stop().continue, false);
 });
 
+test('recording identical triage again replaces the closing record without replenishing the reminders', t => {
+  // Arrange
+  const f = fixture(t, { kind: 'docs' });
+  // The task's own review gate is not under test, so the fixture completes the task directly.
+  f.update(state => { Object.assign(state.tasks[0], { status: 'complete', stage: 'complete' }); });
+  f.update(state => transition(state, { action: 'retrospective', evidence: 'Observed retrospective' }));
+  const report = `.nightshift/runs/reports/${f.read().id}.md`;
+  fs.mkdirSync(path.dirname(path.join(f.root, report)), { recursive: true });
+  fs.writeFileSync(path.join(f.root, report), '# Report\n\nThe reflection found nothing to change.\n');
+  f.update(state => transition(state, { action: 'report', path: report }));
+  f.update(state => transition(state, { action: 'triage', evidence: 'Pending choices preserved' }));
+  const first = f.read().closing.docs.occurrence;
+  assert.equal(f.exhaust(), 3);
+  const token = f.token();
+
+  // Act
+  f.update(state => transition(state, { action: 'triage', evidence: 'Pending choices preserved' }));
+
+  // Assert
+  assert.notEqual(f.read().closing.docs.occurrence, first, 'the repeated triage starts a new closing record');
+  assert.equal(f.token(), token);
+  assert.equal(f.stop().continue, false);
+});
+
 test('partial delivery closing keeps its exhausted reminders through proof loss and restoration', t => {
   // Arrange
   const f = fixture(t);

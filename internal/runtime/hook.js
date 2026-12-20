@@ -95,9 +95,14 @@ function handleHook(input) {
   const sessionBinding = starting ? sessionStartContext(bindingText) : {};
   const root = projectRoot(input.cwd);
   if (!root) return sessionBinding;
-  // Hook events are recorded per session outside the revisioned state, as evidence that the hooks run (commitment 11).
-  if (['SessionStart', 'Stop'].includes(input.hook_event_name) && fs.existsSync(path.join(root, '.nightshift'))) {
-    try { reminders.recordHookEvent(fs.realpathSync.native(root), input.session_id, input.hook_event_name); } catch {
+  // Hook events are recorded per session outside the revisioned state, as evidence that the hooks run (commitment 11). Before setup the
+  // hook creates no `.nightshift` folder, so a SessionStart event waits in the Git directory for a run that the session creates later.
+  if (['SessionStart', 'Stop'].includes(input.hook_event_name)) {
+    try {
+      const real = fs.realpathSync.native(root);
+      if (fs.existsSync(path.join(root, '.nightshift'))) reminders.recordHookEvent(real, input.session_id, input.hook_event_name);
+      else if (starting) reminders.recordPendingSessionStart(real, input.session_id);
+    } catch {
       // Evidence that cannot be recorded leaves the session unconfirmed, which never refuses work.
     }
   }
