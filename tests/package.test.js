@@ -119,6 +119,20 @@ test('active deterministic entry points load without the retired workflow machin
   assert.equal(fs.existsSync(path.join(root, 'skills/revise-plan/SKILL.md')), false);
 });
 
+test('the payload no longer ships the modules that the store v4 cut deleted', () => {
+  const { loadManifest } = require('../internal/releases/manifest');
+  const deleted = [
+    'internal/runtime/progress-store.js', 'internal/runtime/provenance-store.js', 'internal/runtime/discharge.js', 'internal/runtime/history-compaction.js',
+    'internal/runtime/legacy-store.js', 'internal/runtime/legacy-certificates.js', 'internal/runtime/legacy-inventory.js', 'internal/runtime/legacy-migration.js',
+    'internal/runtime/legacy-report.js', 'internal/runtime/legacy-approval-v1.js', 'internal/releases/hook-diagnostics.js', 'internal/template-text/certificates.js',
+  ];
+  const shipped = new Set(loadManifest(root).manifest.files.map(file => file.path));
+  for (const file of deleted) {
+    assert.equal(fs.existsSync(path.join(root, file)), false, `${file} still exists`);
+    assert.equal(shipped.has(file), false, `${file} is still in the shipped manifest`);
+  }
+});
+
 test('controller-claim prerequisites apply to delivery runs and name the standalone route', () => {
   // Review contexts refuse claim-controller, so a prerequisite stated for every controller turn would misdirect standalone revision.
   for (const file of ['internal/workflow.md', 'internal/releases/REFERENCE.md', 'internal/runtime/REFERENCE.md']) {

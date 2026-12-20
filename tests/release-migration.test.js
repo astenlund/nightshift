@@ -5,200 +5,113 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { spawnSync } = require('node:child_process');
-const { DatabaseSync } = require('node:sqlite');
-const { activate, fixture, packageCopy, refreshPackage, simulatedService } = require('./release-fixtures');
+const { RunStore, storeFile } = require('../internal/runtime/store');
+const { readRun } = require('../internal/releases/service');
+const { fixture, packageCopy, simulatedService } = require('./release-fixtures');
 
-function legacyDelivery(project, resources, options = {}) {
-  const root = fs.realpathSync.native(project);
-  const directory = path.join(root, '.nightshift/runs');
-  fs.mkdirSync(directory, { recursive: true });
-  const db = new DatabaseSync(path.join(directory, 'state.sqlite'));
-  const id = randomUUID();
-  const now = new Date().toISOString();
-  const state = { schema: 1, kind: 'delivery', id, root, revision: 0, status: options.status ?? 'complete', controller: { host: 'codex', session: 'owner' }, resourceMode: 'bound', resources, executionResources: resources, tasks: options.tasks ?? [], workers: [], followups: [], createdAt: now, updatedAt: now };
-  const body = JSON.stringify(state);
+// A bound delivery in the project's v4 store, owned by `session` and created through the release `identity`, then stopped.
+function boundDelivery(value, service, registration, session, identity, options = {}) {
+  const resources = { schema: 1, store: service.store, registration, session, identity };
+  const store = new RunStore(value.project, { create: true });
   try {
-    db.exec('PRAGMA foreign_keys=ON; CREATE TABLE runs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, state TEXT NOT NULL); CREATE TABLE active (singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL REFERENCES runs(id)); CREATE TABLE history (run_id TEXT NOT NULL REFERENCES runs(id), revision INTEGER NOT NULL, kind TEXT NOT NULL, recorded_at TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(run_id, revision)); PRAGMA user_version=1;');
-    db.prepare('INSERT INTO runs VALUES (?, ?, ?)').run(id, 0, body);
-    db.prepare('INSERT INTO active VALUES (?, ?)').run(1, id);
-    db.prepare('INSERT INTO history VALUES (?, ?, ?, ?, ?)').run(id, 0, state.status, now, body);
-  } finally { db.close(); }
-
-  return id;
+    const run = store.create({ controller: { host: 'codex', session }, resources, resourceMode: 'bound', objective: 'Administrative fixture', authority: 'fixture authority', ...(options.handoverId ? { handoverId: options.handoverId } : {}), tasks: [{ id: 'work', title: 'Work', agreement: { source: 'fixture', outcome: 'Unfinished work' } }] });
+    return store.update(run.controller, run.revision, 'stop', current => { current.status = 'stopped'; current.stop = { reason: 'fixture stop' }; });
+  } finally { store.close(); }
 }
 
-test('an older bound session can use the current administrative migration entry without changing its run binding', async t => {
-  const value = fixture(t);
-  const oldSource = packageCopy(value.root, '3.3.10');
-  fs.unlinkSync(path.join(oldSource, 'internal/runtime/migration-cli.js'));
-  refreshPackage(oldSource);
-  const { service, state } = simulatedService(value, oldSource, '3.3.10');
-  const { registration } = await service.setup({ host: 'codex', profile: value.profile });
-  const old = await service.resolve(registration, { session: 'owner', project: value.project, entry: 'runtime' });
-  const resources = { schema: 1, store: service.store, registration, session: 'owner', identity: old.bundle.identity };
-  const id = legacyDelivery(value.project, resources);
-  const currentSource = packageCopy(value.root, '3.3.11');
-  state.source = currentSource;
-  state.version = '3.3.11';
-  const prepared = await service.prepare({ host: 'codex', profile: value.profile, session: 'owner', project: value.project, entry: 'migration' });
-  assert.equal(prepared.version, '3.3.11');
-  const invoke = async request => {
-    const result = await service.run(registration, { session: 'owner', project: value.project, entry: 'migration', request });
-    assert.equal(result.code, 0, result.stderr);
-
-    return JSON.parse(result.stdout);
-  };
-  const inventory = await invoke({ action: 'inventory' });
-  assert.equal(inventory.counts.legacy, 1);
-  await activate(service, registration, value.project, 'owner');
-  const choice = { runId: id, disposition: 'retired-complete', report: { kind: 'none' }, followups: [] };
-  const manifest = await invoke({ action: 'manifest', ids: [id], choices: [choice] });
-  const retired = await invoke({ action: 'retire', ids: [id], choices: [choice], manifestHash: manifest.hash, authority: 'Approve the exact fixture manifest' });
-  assert.equal(retired.state, 'retired');
-  const bindings = (await service.status()).sessions.filter(binding => binding.session === 'owner');
-  assert.equal(bindings.length, 1);
-  assert.equal(bindings[0].identity, old.bundle.identity);
-  const db = new DatabaseSync(path.join(value.project, '.nightshift/runs/state.sqlite'), { readOnly: true });
-  try { assert.equal(db.prepare('SELECT count(*) AS count FROM legacy_retirements').get().count, 1); }
-  finally { db.close(); }
-});
-
-test('a retired selected stopped delivery leaves new work on the bound release', async t => {
-  const value = fixture(t);
-  const oldSource = packageCopy(value.root, '3.3.10');
-  fs.unlinkSync(path.join(oldSource, 'internal/runtime/migration-cli.js'));
-  refreshPackage(oldSource);
-  const { service, state } = simulatedService(value, oldSource, '3.3.10');
-  const { registration } = await service.setup({ host: 'codex', profile: value.profile });
-  const old = await service.resolve(registration, { session: 'owner', project: value.project, entry: 'runtime' });
-  const resources = { schema: 1, store: service.store, registration, session: 'owner', identity: old.bundle.identity };
-  const id = legacyDelivery(value.project, resources, { status: 'stopped', tasks: [{ id: 'unfinished', title: 'Unfinished work', status: 'active' }] });
-  state.source = packageCopy(value.root, '3.3.11');
-  state.version = '3.3.11';
-  await service.prepare({ host: 'codex', profile: value.profile, session: 'owner', project: value.project, entry: 'migration' });
-  await activate(service, registration, value.project, 'owner');
-  const choice = { runId: id, disposition: 'retired-stopped', report: { kind: 'none' }, followups: [] };
-  const preview = await service.run(registration, { session: 'owner', project: value.project, entry: 'migration', request: { action: 'manifest', ids: [id], choices: [choice] } });
-  assert.equal(preview.code, 0, preview.stderr);
-  const retired = await service.run(registration, { session: 'owner', project: value.project, entry: 'migration', request: { action: 'retire', ids: [id], choices: [choice], manifestHash: JSON.parse(preview.stdout).hash, authority: 'Approve this stopped fixture work' } });
-  assert.equal(retired.code, 0, retired.stderr);
-  for (const selection of [{ request: { action: 'handover', tasks: [] } }, { request: { action: 'handover', runId: id, tasks: [] } }, { runId: id, request: { action: 'handover', tasks: [] } }]) {
-    const resolved = await service.resolve(registration, { session: 'owner', project: value.project, entry: 'runtime', ...selection });
-    assert.equal(resolved.bundle.identity, old.bundle.identity);
-  }
-  const next = await service.run(registration, { session: 'successor', project: value.project, entry: 'runtime', request: { action: 'handover', handoverId: randomUUID(), authority: 'Approve new fixture work', objective: 'New delivery', mechanism: { verified: true, kind: 'goal', evidence: 'Fixture continuation' }, tasks: [{ id: 'new-work', title: 'New work', agreement: { source: 'Fixture', outcome: 'New delivery' } }] } });
-  assert.equal(next.code, 0, next.stderr);
-  assert.notEqual(JSON.parse(next.stdout).id, id);
-});
-
-test('a session on an older release keeps handing over after a newer release installs in a project with a retirement', async t => {
-  // Arrange
-  const value = fixture(t);
-  const { service, state } = simulatedService(value, packageCopy(value.root, '3.3.30'), '3.3.30');
-  const { registration } = await service.setup({ host: 'codex', profile: value.profile });
-  const old = await service.resolve(registration, { session: 'owner', project: value.project, entry: 'runtime' });
-  const resources = { schema: 1, store: service.store, registration, session: 'owner', identity: old.bundle.identity };
-  const id = legacyDelivery(value.project, resources);
-  state.source = packageCopy(value.root, '3.3.31');
-  state.version = '3.3.31';
-  await service.prepare({ host: 'codex', profile: value.profile, session: 'owner', project: value.project, entry: 'migration' });
-  await activate(service, registration, value.project, 'owner');
-  const choice = { runId: id, disposition: 'retired-complete', report: { kind: 'none' }, followups: [] };
-  const preview = await service.run(registration, { session: 'owner', project: value.project, entry: 'migration', request: { action: 'manifest', ids: [id], choices: [choice] } });
-  assert.equal(preview.code, 0, preview.stderr);
-  const retired = await service.run(registration, { session: 'owner', project: value.project, entry: 'migration', request: { action: 'retire', ids: [id], choices: [choice], manifestHash: JSON.parse(preview.stdout).hash, authority: 'Approve the fixture record' } });
-  assert.equal(retired.code, 0, retired.stderr);
-
-  // Act
-  const created = await service.run(registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover', handoverId: randomUUID(), authority: 'Approve new fixture work', objective: 'New delivery', mechanism: { verified: true, kind: 'goal', evidence: 'Fixture continuation' }, tasks: [{ id: 'new-work', title: 'New work', agreement: { source: 'Fixture', outcome: 'New delivery' } }] } });
-
-  // Assert
-  assert.equal(created.code, 0, created.stderr);
-  const createdId = JSON.parse(created.stdout).id;
-  assert.notEqual(createdId, id);
-  const db = new DatabaseSync(path.join(value.project, '.nightshift/runs/state.sqlite'), { readOnly: true });
-  try { assert.equal(JSON.parse(db.prepare('SELECT state FROM runs WHERE id=?').get(createdId).state).executionResources.identity, old.bundle.identity); }
-  finally { db.close(); }
-});
-
-test('an older binding keeps its own release while a nonselected delivery is retired', async t => {
-  // Arrange
-  const value = fixture(t);
-  const oldSource = packageCopy(value.root, '3.3.10');
-  fs.unlinkSync(path.join(oldSource, 'internal/runtime/migration-cli.js'));
-  const oldServiceFile = path.join(oldSource, 'internal/releases/service.js');
-  const oldService = fs.readFileSync(oldServiceFile, 'utf8');
-  const resolutionLine = '    request = normalizeRuntimeTarget(request);';
-  assert.ok(oldService.includes(resolutionLine));
-  fs.writeFileSync(oldServiceFile, oldService.replace(resolutionLine, resolutionLine + String.fromCharCode(10) + "    if (request.entry === 'runtime' && ['handover', 'create'].includes(request.request?.action)) throw new Error('old-service-handover-chosen');"));
-  refreshPackage(oldSource);
-  const { service, state } = simulatedService(value, oldSource, '3.3.10');
-  const { registration } = await service.setup({ host: 'codex', profile: value.profile });
-  const old = await service.resolve(registration, { session: 'owner', project: value.project, entry: 'runtime' });
-  const resources = { schema: 1, store: service.store, registration, session: 'owner', identity: old.bundle.identity };
-  const selected = legacyDelivery(value.project, resources);
-  const other = randomUUID();
-  const db = new DatabaseSync(path.join(value.project, '.nightshift/runs/state.sqlite'));
+function changeRun(value, change) {
+  const store = new RunStore(value.project);
   try {
-    const original = JSON.parse(db.prepare('SELECT state FROM runs WHERE id=?').get(selected).state);
-    const cloned = { ...original, id: other, controller: { host: 'codex', session: 'other-owner' } };
-    const body = JSON.stringify(cloned);
-    db.prepare('INSERT INTO runs VALUES (?, ?, ?)').run(other, 0, body);
-    db.prepare('INSERT INTO history VALUES (?, ?, ?, ?, ?)').run(other, 0, 'complete', cloned.updatedAt, body);
-  } finally { db.close(); }
-  state.source = packageCopy(value.root, '3.3.11');
-  state.version = '3.3.11';
-  await service.prepare({ host: 'codex', profile: value.profile, session: 'owner', project: value.project, entry: 'migration' });
-  await activate(service, registration, value.project, 'owner');
-  const beforeRetirementRequest = path.join(value.root, 'before-retirement-resolve.json');
-  fs.writeFileSync(beforeRetirementRequest, JSON.stringify({ action: 'resolve', session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover', tasks: [] } }));
-  const beforeRetirement = spawnSync(process.execPath, [service.registration(registration).bootstrap, registration, beforeRetirementRequest], { encoding: 'utf8', timeout: 30000 });
-  assert.notEqual(beforeRetirement.status, null, beforeRetirement.stderr);
-  assert.doesNotMatch(beforeRetirement.stderr, /old-service-handover-chosen/);
-  const choice = { runId: other, disposition: 'retired-complete', report: { kind: 'none' }, followups: [] };
-  const preview = await service.run(registration, { session: 'owner', project: value.project, entry: 'migration', request: { action: 'manifest', ids: [other], choices: [choice] } });
-  assert.equal(preview.code, 0, preview.stderr);
-  const retired = await service.run(registration, { session: 'owner', project: value.project, entry: 'migration', request: { action: 'retire', ids: [other], choices: [choice], manifestHash: JSON.parse(preview.stdout).hash, authority: 'Approve the other fixture record' } });
-  assert.equal(retired.code, 0, retired.stderr);
+    const run = store.read();
+    return store.update(run.controller, run.revision, 'fixture', change);
+  } finally { store.close(); }
+}
+
+// Installs a newer release in the fixture's native host, as an update does.
+function update(value, state, version) {
+  state.source = packageCopy(value.root, version);
+  state.version = version;
+}
+
+async function administrative(service, registration, session, project, request) {
+  const exit = await service.run(registration, { session, project, entry: 'migration', request });
+  assert.equal(exit.code, 0, exit.stderr);
+
+  return JSON.parse(exit.stdout);
+}
+
+test('close-manifest and close use the installed release while the run they close keeps its own', async t => {
+  // Arrange
+  const value = fixture(t);
+  const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'), '1.0.0');
+  const { registration } = await service.setup({ host: 'codex', profile: value.profile });
+  const old = await service.resolve(registration, { session: 'owner', project: value.project, entry: 'runtime' });
+  const run = boundDelivery(value, service, registration, 'owner', old.bundle.identity);
+  update(value, state, '1.0.1');
+  const continuing = await service.resolve(registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'resume', runId: run.id, revision: run.revision } });
+  assert.equal(continuing.bundle.identity, old.bundle.identity);
+  const members = [{ store: 'delivery', id: run.id }];
+  const choices = [{ store: 'delivery', id: run.id, report: { kind: 'waived' }, followups: [] }];
 
   // Act
-  const handover = () => service.resolve(registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover', tasks: [] } });
+  const manifest = await administrative(service, registration, 'owner', value.project, { action: 'close-manifest', members, choices });
+  const installed = (await service.status()).sessions.find(binding => binding.session === 'owner').identity;
+  const closed = await administrative(service, registration, 'owner', value.project, { action: 'close', members, choices, manifestHash: manifest.hash, authority: 'Close the fixture run', reason: 'The fixture work is no longer wanted' });
 
   // Assert
-  assert.equal((await handover()).bundle.identity, old.bundle.identity);
-  assert.equal((await service.resolve(registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover', runId: selected, handoverId: randomUUID(), tasks: [] } })).bundle.identity, old.bundle.identity);
-  assert.equal((await service.resolve(registration, { session: 'owner', project: value.project, entry: 'runtime', runId: randomUUID(), request: { action: 'handover', handoverId: randomUUID(), tasks: [] } })).bundle.identity, old.bundle.identity);
+  assert.deepEqual(manifest.ineligible, []);
+  assert.match(installed, /^1\.0\.1-/);
+  assert.equal(closed.state, 'closed');
+  const saved = readRun(value.project, run.id);
+  assert.equal(saved.status, 'closed');
+  assert.deepEqual(saved.closure.lostEvidence, []);
+  assert.deepEqual(saved.executionResources, run.executionResources);
+  const next = await service.resolve(registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover', handoverId: randomUUID(), tasks: [] } });
+  assert.equal(next.bundle.identity, installed);
+});
+
+test('a handover continues an unfinished run on its release and starts new work on the installed one', async t => {
+  const value = fixture(t);
+  const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'), '1.0.0');
+  const { registration } = await service.setup({ host: 'codex', profile: value.profile });
+  const old = await service.resolve(registration, { session: 'owner', project: value.project, entry: 'runtime' });
   const replayId = randomUUID();
-  const replayDb = new DatabaseSync(path.join(value.project, '.nightshift/runs/state.sqlite'));
-  try {
-    const selectedState = JSON.parse(replayDb.prepare('SELECT state FROM runs WHERE id=?').get(selected).state);
-    selectedState.acceptance = { handoverId: replayId };
-    const body = JSON.stringify(selectedState);
-    replayDb.prepare('UPDATE runs SET state=? WHERE id=?').run(body, selected);
-    replayDb.prepare('UPDATE history SET state=? WHERE run_id=?').run(body, selected);
-  } finally { replayDb.close(); }
-  const replay = await service.resolve(registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover', runId: selected, handoverId: replayId, tasks: [] } });
+  const run = boundDelivery(value, service, registration, 'owner', old.bundle.identity, { handoverId: replayId });
+  update(value, state, '1.0.1');
+  const handover = selection => service.resolve(registration, { session: 'owner', project: value.project, entry: 'runtime', ...selection });
+
+  const fresh = await handover({ request: { action: 'handover', handoverId: randomUUID(), tasks: [] } });
+  assert.match(fresh.bundle.identity, /^1\.0\.1-/);
+  assert.equal(fresh.boundBy, null);
+  assert.equal((await handover({ request: { action: 'handover', runId: run.id, handoverId: randomUUID(), tasks: [] } })).bundle.identity, fresh.bundle.identity);
+  const replay = await handover({ request: { action: 'handover', runId: run.id, handoverId: replayId, tasks: [] } });
   assert.equal(replay.bundle.identity, old.bundle.identity);
-  const requestFile = path.join(value.root, 'older-handover-request.json');
-  fs.writeFileSync(requestFile, JSON.stringify({ action: 'run', session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover', tasks: [] } }));
-  const launch = spawnSync(process.execPath, [service.registration(registration).bootstrap, registration, requestFile], { encoding: 'utf8', timeout: 30000 });
-  assert.doesNotMatch(launch.stdout + launch.stderr, /migration-new-session-required/);
-  assert.doesNotMatch(launch.stderr, /old-service-handover-chosen/);
-  const storeFile = path.join(value.project, '.nightshift/runs/state.sqlite');
-  fs.renameSync(storeFile, storeFile + '.saved');
-  fs.mkdirSync(storeFile);
-  fs.writeFileSync(requestFile, JSON.stringify({ action: 'run', session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover', tasks: [] } }));
-  const uncertain = spawnSync(process.execPath, [service.registration(registration).bootstrap, registration, requestFile], { encoding: 'utf8', timeout: 30000 });
-  assert.notEqual(uncertain.status, 0);
-  assert.match(uncertain.stderr, /Run database is not an ordinary file/);
-  assert.doesNotMatch(uncertain.stderr, /old-service-handover-chosen/);
+  assert.deepEqual(replay.boundBy, { kind: 'run', runId: run.id });
+
+  // A run marked complete counts as finished, so even the replay of its own acceptance uses the installed release.
+  changeRun(value, current => { current.status = 'complete'; });
+  assert.equal((await handover({ request: { action: 'handover', runId: run.id, handoverId: replayId, tasks: [] } })).bundle.identity, fresh.bundle.identity);
+
+  // A delivery store that is not an ordinary file is a refusal, never an absent store that would let new work start.
+  const file = storeFile(value.project, 'delivery');
+  fs.renameSync(file, file + '.saved');
+  fs.mkdirSync(file);
+  await assert.rejects(handover({ request: { action: 'handover', handoverId: randomUUID(), tasks: [] } }), error => error.code === 'run-resource-state-unavailable' && /not an ordinary file/.test(error.message));
+});
+
+test('the administrative entry refuses an action it no longer has and names the accepted ones', async t => {
+  const value = fixture(t);
+  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'), '1.0.0');
+  const { registration } = await service.setup({ host: 'codex', profile: value.profile });
+  for (const action of ['inventory', 'manifest', 'retire', 'compact-history', undefined]) {
+    await assert.rejects(service.run(registration, { session: 'owner', project: value.project, entry: 'migration', request: { action } }), error => error.code === 'invalid-migration-request' && /accepted actions: close-manifest, close$/.test(error.message));
+  }
+  assert.deepEqual(service.registry(registry => registry.list('operation')), []);
 });
 
 test('migration admission gives a new session a usable retained bundle binding', async t => {
   const value = fixture(t);
-  const source = packageCopy(value.root, '3.3.11');
-  const { service } = simulatedService(value, source, '3.3.11');
+  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'), '1.0.0');
   const { registration } = await service.setup({ host: 'codex', profile: value.profile });
   const prepared = await service.prepare({ host: 'codex', profile: value.profile, session: 'new-session', project: value.project, entry: 'migration' });
   const binding = (await service.status()).sessions.find(item => item.session === 'new-session');
@@ -206,16 +119,15 @@ test('migration admission gives a new session a usable retained bundle binding',
   assert.equal(binding.identity, prepared.identity);
   const runtime = await service.resolve(registration, { session: 'new-session', project: value.project, entry: 'runtime' });
   assert.equal(runtime.bundle.key, binding.bundle);
-  const inventory = await service.run(registration, { session: 'new-session', project: value.project, entry: 'migration', request: { action: 'inventory' } });
-  assert.equal(inventory.code, 0, inventory.stderr);
-  assert.equal(JSON.parse(inventory.stdout).counts.legacy, 0);
+  const id = randomUUID();
+  const manifest = await administrative(service, registration, 'new-session', value.project, { action: 'close-manifest', members: [{ store: 'delivery', id }] });
+  assert.deepEqual(manifest.ineligible.map(item => item.code), ['migration-run-unavailable']);
 });
 
 test('a migration operation context cannot admit an ordinary runtime request', async t => {
   // Arrange
   const value = fixture(t);
-  const source = packageCopy(value.root, '3.3.11');
-  const { service } = simulatedService(value, source, '3.3.11');
+  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'), '1.0.0');
   const { registration } = await service.setup({ host: 'codex', profile: value.profile });
   await service.prepare({ host: 'codex', profile: value.profile, session: 'owner', project: value.project, entry: 'migration' });
   const original = service.dependencies.runContained;
@@ -227,36 +139,30 @@ test('a migration operation context cannot admit an ordinary runtime request', a
   };
 
   // Act
-  const attempted = await service.run(registration, { session: 'owner', project: value.project, entry: 'migration', request: { action: 'inventory' } });
+  const attempted = await service.run(registration, { session: 'owner', project: value.project, entry: 'migration', request: { action: 'close-manifest', members: [{ store: 'delivery', id: randomUUID() }] } });
 
   // Assert
   assert.notEqual(attempted.code, 0);
   assert.match(attempted.stderr, /migration-request-mismatch/);
 });
 
-test('a changed migration request cannot turn read-only admission into retirement', async t => {
+test('a changed migration request cannot turn a read-only close-manifest into a close', async t => {
   const value = fixture(t);
-  const source = packageCopy(value.root, '3.3.11');
-  const { service } = simulatedService(value, source, '3.3.11');
+  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'), '1.0.0');
   const { registration } = await service.setup({ host: 'codex', profile: value.profile });
   const resolved = await service.resolve(registration, { session: 'owner', project: value.project, entry: 'runtime' });
-  const resources = { schema: 1, store: service.store, registration, session: 'owner', identity: resolved.bundle.identity };
-  const id = legacyDelivery(value.project, resources);
-  await service.prepare({ host: 'codex', profile: value.profile, session: 'owner', project: value.project, entry: 'migration' });
-  const choice = { runId: id, disposition: 'retired-complete', report: { kind: 'none' }, followups: [] };
-  const preview = await service.run(registration, { session: 'owner', project: value.project, entry: 'migration', request: { action: 'manifest', ids: [id], choices: [choice] } });
-  assert.equal(preview.code, 0, preview.stderr);
-  const manifest = JSON.parse(preview.stdout);
+  const run = boundDelivery(value, service, registration, 'owner', resolved.bundle.identity);
+  const members = [{ store: 'delivery', id: run.id }];
+  const choices = [{ store: 'delivery', id: run.id, report: { kind: 'waived' }, followups: [] }];
+  const manifest = await administrative(service, registration, 'owner', value.project, { action: 'close-manifest', members, choices });
   const originalRun = service.dependencies.runContained;
   service.dependencies.runContained = (executable, args, options) => {
-    if (path.basename(args[0]) === 'migration-cli.js') fs.writeFileSync(args[2], JSON.stringify({ action: 'retire', ids: [id], choices: [choice], manifestHash: manifest.hash, authority: 'Tampered request', actor: { host: 'codex', session: 'owner' } }));
+    if (path.basename(args[0]) === 'migration-cli.js') fs.writeFileSync(args[2], JSON.stringify({ action: 'close', members, choices, manifestHash: manifest.hash, authority: 'Tampered request', reason: 'Tampered reason', actor: { host: 'codex', session: 'owner' } }));
 
     return originalRun(executable, args, options);
   };
-  const attempted = await service.run(registration, { session: 'owner', project: value.project, entry: 'migration', request: { action: 'inventory' } });
+  const attempted = await service.run(registration, { session: 'owner', project: value.project, entry: 'migration', request: { action: 'close-manifest', members, choices } });
   assert.notEqual(attempted.code, 0);
   assert.match(attempted.stderr, /migration-request-mismatch/);
-  const db = new DatabaseSync(path.join(value.project, '.nightshift/runs/state.sqlite'), { readOnly: true });
-  try { assert.equal(db.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type='table' AND name='legacy_retirements'").get().count, 0); }
-  finally { db.close(); }
+  assert.equal(readRun(value.project, run.id).status, 'stopped');
 });

@@ -5,19 +5,22 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const { DatabaseSync } = require('node:sqlite');
-const { Registry, registrationKey, sessionKey } = require('../internal/releases/registry');
+const { BOOTSTRAP, Registry, registrationKey, sessionKey } = require('../internal/releases/registry');
 const { capture } = require('../internal/releases/bundles');
 const { MANIFEST_PATH, loadManifest, validateManifest, verifyBundle } = require('../internal/releases/manifest');
 const { validateDependencies } = require('../tools/release-manifest');
-const { activate, claudeInspection, fixture, activationPackageCopy: packageCopy, refreshPackage, settingsReader, simulatedService } = require('./release-fixtures');
+const { activate, claudeInspection, fixture, packageCopy, refreshPackage, settingsReader, simulatedService } = require('./release-fixtures');
 const { inspectionContext } = require('../internal/releases/host-config');
 const { CONTEXT_ENV } = require('../internal/releases/entry');
 const { HOOK_INSPECTION_BUDGET_MS, INSPECTION_BUDGET_MS, MAX_OPERATION_TIMEOUT_MS } = require('../internal/releases/processes');
 const { ReleaseService } = require('../internal/releases/service');
 const { spawnSync } = require('node:child_process');
-const os = require('node:os');
 const hostConfiguration = require('../internal/releases/host-config');
+
+// A launcher request that hands over one task from the given session on the given host.
+function handover(session, project, host = 'codex') {
+  return { session, project, entry: 'runtime', request: { action: 'handover', mechanism: fixtureContinuation(host), objective: 'fixture', authority: 'test', tasks: [{ id: 'work', title: 'Work', agreement: { source: 'test', outcome: 'fixture' } }] } };
+}
 
 test('Codex pending recovery uses the current snapshot reader while retaining the owner comparison', async t => {
   const value = fixture(t);
@@ -85,50 +88,65 @@ test('deletion during copying never publishes a partial bundle', t => {
   } finally { registry.close(); }
 });
 
-test('old work keeps its release and retired work never silently upgrades', async t => {
+test('an unfinished run keeps its release after an update while other work uses the installed release', async t => {
+  // Arrange
   const value = fixture(t);
   const first = packageCopy(value.root, '1.0.0');
   const second = packageCopy(value.root, '1.0.1');
   const { service, state } = simulatedService(value, first);
   const setup = await service.setup({ host: 'codex', profile: value.profile });
-  await activate(service, setup.registration, value.project, 'old');
-  const original = await service.resolve(setup.registration, { session: 'old', project: value.project, entry: 'ready' });
+  const created = await service.run(setup.registration, handover('owner', value.project));
+  assert.equal(created.code, 0, created.stderr);
+  const status = session => ({ session, project: value.project, entry: 'runtime', request: { action: 'status' } });
+  const original = await service.resolve(setup.registration, status('owner'));
+  assert.equal(original.bundle.version, '1.0.0');
+
+  // Act
   fs.rmSync(first, { recursive: true });
   state.source = second; state.version = '1.0.1';
-  const stillOld = await service.resolve(setup.registration, { session: 'old', project: value.project, entry: 'ready' });
-  assert.equal(stillOld.bundle.identity, original.bundle.identity);
-  await activate(service, setup.registration, value.project, 'new');
-  const current = await service.resolve(setup.registration, { session: 'new', project: value.project, entry: 'ready' });
-  assert.notEqual(current.bundle.identity, original.bundle.identity);
-  service.collect();
-  assert.ok(fs.existsSync(original.bundle.root));
-  service.retire(setup.registration, { targetSession: 'old' });
-  service.collect();
-  assert.equal(fs.existsSync(original.bundle.root), false);
-  await assert.rejects(service.resolve(setup.registration, { session: 'old', project: value.project, entry: 'ready' }), /retired/);
-  await assert.rejects(service.recover(setup.registration, { targetSession: 'old' }), /not the release bound/);
+  const owner = await service.resolve(setup.registration, status('owner'));
+  const other = await service.resolve(setup.registration, status('other'));
+  const ready = await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
+  const creation = await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover', tasks: [] } });
+
+  // Assert
+  assert.equal(owner.bundle.identity, original.bundle.identity);
+  assert.deepEqual(owner.boundBy, { kind: 'run', runId: JSON.parse(created.stdout).id });
+  assert.equal(other.bundle.identity, original.bundle.identity, 'work on the run uses its release whichever session performs it');
+  assert.equal(ready.bundle.version, '1.0.1');
+  assert.equal(ready.boundBy, null);
+  assert.equal(creation.bundle.version, '1.0.1', 'a new run uses the installed release');
+  assert.equal(service.registry(registry => registry.get('session', sessionKey(setup.registration, 'owner'))).identity, creation.bundle.identity, 'the session lookup keeps the identity it last used');
+  assert.ok(fs.existsSync(original.bundle.root), 'the copy that the run uses stays retained');
 });
 
-test('Ready runs without trusted continuation while dependent operations still require activation', async t => {
+test('Ready runs on untrusted hooks, runtime work needs no SessionStart and a disabled plugin refuses both', async t => {
+  // Arrange
   const value = fixture(t);
   const source = packageCopy(value.root, '1.0.0');
   const { service, state } = simulatedService(value, source);
   const setup = await service.setup({ host: 'codex', profile: value.profile });
-  await assert.rejects(service.resolve(setup.registration, { session: 'owner', project: value.project }), /has not observed/);
-  await activate(service, setup.registration, value.project, 'owner');
+
+  // Act
+  const resolved = await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'status' } });
   const exit = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
+  state.trusted = false;
+  const untrustedReady = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
+  const untrustedHandover = await service.run(setup.registration, handover('owner', value.project));
+
+  // Assert
+  assert.equal(resolved.bundle.version, '1.0.0');
   assert.equal(exit.code, 0, exit.stderr);
   assert.deepEqual(JSON.parse(exit.stdout).structuralErrors, []);
   assert.deepEqual(JSON.parse(exit.stdout).release, { mode: 'bound', version: '1.0.0' });
-  state.trusted = false;
-  const untrustedReady = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
   assert.equal(untrustedReady.code, 0, untrustedReady.stderr);
-  await assert.rejects(service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover', mechanism: fixtureContinuation() } }), /not trusted on this host/);
+  assert.equal(untrustedHandover.code, 0, untrustedHandover.stderr);
   state.trusted = true; state.enabled = false;
   await assert.rejects(service.run(setup.registration, { session: 'owner', project: value.project, entry: 'ready' }), /disabled fixture plugin/);
+  await assert.rejects(service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'status' } }), /disabled fixture plugin/);
 });
 
-test('first-use preparation admits the real Ready parser without creating activation', async t => {
+test('first-use preparation admits the real Ready parser and records only the session lookup', async t => {
   const value = fixture(t);
   const { service, state } = simulatedService(value, packageCopy(value.root, '3.1.1'), '3.1.1');
   state.trusted = false;
@@ -140,10 +158,8 @@ test('first-use preparation admits the real Ready parser without creating activa
   assert.equal(first.code, 0, first.stderr);
   assert.deepEqual(JSON.parse(first.stdout).structuralErrors, []);
   const before = await service.status();
-  assert.deepEqual(before.activations, []);
-  await assert.rejects(service.run(prepared.registration, { ...request, entry: 'runtime', request: { action: 'handover', mechanism: fixtureContinuation() } }), /not trusted on this host/);
-  state.trusted = true;
-  await assert.rejects(service.run(prepared.registration, { ...request, entry: 'runtime', request: { action: 'handover', mechanism: fixtureContinuation() } }), /has not observed/);
+  // The reduced registry keeps registrations, sessions, bundles and operations, and no activation records.
+  assert.deepEqual(Object.keys(before).sort(), ['bundles', 'operations', 'registrations', 'sessions', 'state', 'store']);
   assert.deepEqual(await service.prepare(request), prepared);
   const after = await service.status();
   assert.equal(after.sessions[0].identity, before.sessions[0].identity);
@@ -162,23 +178,31 @@ test('preparation repairs a missing locator without rewriting registered hooks',
   assert.equal(JSON.parse(fs.readFileSync(setup.locator, 'utf8')).registration, setup.registration);
 });
 
-test('preparation updates administrative routing while existing sessions retain their release', async t => {
+test('preparation after an update keeps the hook text and moves a session without an unfinished run to the installed release', async t => {
+  // Arrange
   const value = fixture(t);
   const { service, state } = simulatedService(value, packageCopy(value.root, '3.1.0'), '3.1.0');
   const setup = await service.setup({ host: 'codex', profile: value.profile });
-  const original = await service.resolve(setup.registration, { session: 'old', project: value.project, entry: 'ready' });
+  const original = service.registration(setup.registration);
+  await service.resolve(setup.registration, { session: 'old', project: value.project, entry: 'ready' });
   state.source = packageCopy(value.root, '3.1.1');
   state.version = '3.1.1';
   service.overrides.applyHooks = async () => { throw new Error('upgrade must preserve hooks'); };
   const request = { host: 'codex', profile: value.profile, project: value.project, session: 'new', entry: 'ready' };
+
+  // Act
   const prepared = await service.prepare(request);
-  assert.equal(prepared.bootstrap, setup.bootstrap);
-  const current = await service.resolve(prepared.registration, request);
-  assert.equal(current.bundle.version, '3.1.1');
-  await service.prepare({ ...request, session: 'old' });
   const old = await service.resolve(prepared.registration, { ...request, session: 'old' });
-  assert.equal(old.bundle.identity, original.bundle.identity);
-  assert.equal(service.registration(setup.registration).generation, setup.generation);
+
+  // Assert
+  assert.equal(prepared.bootstrap, setup.bootstrap);
+  assert.equal(path.relative(service.store, prepared.bootstrap).split(path.sep).join('/'), BOOTSTRAP);
+  assert.equal(prepared.version, '3.1.1');
+  assert.equal(old.bundle.version, '3.1.1');
+  const registration = service.registration(setup.registration);
+  assert.deepEqual(registration.definitions, original.definitions, 'the hook text does not change between releases');
+  assert.equal(registration.baseBundle, old.bundle.key);
+  for (const field of ['generation', 'bootstrapHash', 'routes']) assert.equal(Object.hasOwn(registration, field), false, field);
 });
 
 test('automatic preparation respects removal even if the locator was lost', async t => {
@@ -193,7 +217,7 @@ test('automatic preparation respects removal even if the locator was lost', asyn
   assert.equal(service.registration(setup.registration).state, 'removed');
 });
 
-test('disabled or unknown installation state never triggers automatic setup', async t => {
+test('a disabled plugin, disabled hooks or an unknown entry never trigger automatic setup, while a failed hook inspection does not refuse it', async t => {
   const value = fixture(t);
   const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
   const request = { host: 'codex', profile: value.profile, project: value.project, session: 'new', entry: 'ready' };
@@ -204,11 +228,12 @@ test('disabled or unknown installation state never triggers automatic setup', as
   service.dependencies.inspectHooks = async () => ({ disabled: true, usable: false, entries: [] });
   await assert.rejects(service.prepare(request), /hooks are disabled/);
   assert.equal(fs.existsSync(value.store), false);
-  service.dependencies.inspectHooks = async () => { throw new Error('inspection unavailable'); };
-  await assert.rejects(service.prepare(request), /inspection unavailable/);
-  assert.equal(fs.existsSync(value.store), false);
   await assert.rejects(service.prepare({ ...request, entry: 'unknown' }), /Choose ready/);
   assert.equal(fs.existsSync(value.store), false);
+  // Only a deliberate opt-out of the hooks refuses preparation: an inspection that fails leaves the hooks for setup to register.
+  let inspections = 0;
+  service.dependencies.inspectHooks = async () => { if (++inspections === 1) throw new Error('inspection unavailable'); return { configured: true, disabled: false, usable: true, entries: [] }; };
+  assert.equal((await service.prepare(request)).state, 'prepared');
 });
 
 test('Ready refuses explicitly disabled or missing registered hooks', async t => {
@@ -259,86 +284,10 @@ test('automatic preparation resumes a first registration with real Claude hook i
   assert.equal(service.registration(prepared.registration).pending, null);
 });
 
-test('a prepared session survives an older session reverting administrative routing through the bootstrap', async t => {
-  const value = fixture(t);
-  const first = packageCopy(value.root, '3.1.0');
-  const second = packageCopy(value.root, '3.1.1');
-  fs.copyFileSync(path.join(__dirname, 'fixtures/releases/bootstrap-3.1.0.cjs'), path.join(first, 'internal/releases/bootstrap.js'));
-  for (const [source, version] of [[first, '3.1.0'], [second, '3.1.1']]) {
-    fs.writeFileSync(path.join(source, 'internal/releases/launcher.js'), `module.exports.route = async () => process.stdout.write(JSON.stringify({ routedVersion: '${version}' }));\n`);
-    refreshPackage(source);
-  }
-  const { service, state } = simulatedService(value, first, '3.1.0');
-  const setup = await service.setup({ host: 'codex', profile: value.profile });
-  const old = await service.resolve(setup.registration, { session: 'old', project: value.project, entry: 'ready' });
-  state.source = second; state.version = '3.1.1';
-  const prepared = await service.prepare({ host: 'codex', profile: value.profile, project: value.project, session: 'new', entry: 'ready' });
-  // This is the write the original 3.1.0 bind callback can make after preparation.
-  service.registry(registry => {
-    const registration = registry.get('registration', setup.registration);
-    registration.baseBundle = old.bundle.key;
-    registry.put('registration', setup.registration, registration);
-  });
-  const request = path.join(value.project, 'request.json');
-  fs.writeFileSync(request, JSON.stringify({ action: 'resolve', session: 'new', project: value.project, entry: 'ready' }));
-  const result = spawnSync(process.execPath, [setup.bootstrap, setup.registration, request], { cwd: value.project, windowsHide: true, encoding: 'utf8', timeout: 30000 });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout).routedVersion, '3.1.1');
-  assert.equal(prepared.version, '3.1.1');
-  assert.equal(service.registration(setup.registration).generation, setup.generation);
-});
-
-test('the current launcher applies Ready admission to old bindings while retaining their parser and hooks', async t => {
-  const value = fixture(t);
-  const first = packageCopy(value.root, '3.1.0');
-  const second = packageCopy(value.root, '3.1.1');
-  fs.copyFileSync(path.join(__dirname, 'fixtures/releases/bootstrap-3.1.0.cjs'), path.join(first, 'internal/releases/bootstrap.js'));
-  refreshPackage(first);
-  const { service, state } = simulatedService(value, first, '3.1.0');
-  const setup = await service.setup({ host: 'codex', profile: value.profile });
-  const original = service.registration(setup.registration);
-  const old = await service.resolve(setup.registration, { session: 'old', project: value.project, entry: 'ready' });
-  state.source = second; state.version = '3.1.1'; state.trusted = false;
-  service.overrides.applyHooks = async () => { throw new Error('Compatibility must not rewrite hooks'); };
-  const prepared = await service.prepare({ host: 'codex', profile: value.profile, project: value.project, session: 'old', entry: 'ready' });
-  const registration = service.registration(setup.registration);
-  assert.equal(prepared.identity, old.bundle.identity);
-  assert.equal(prepared.root, old.bundle.root);
-  assert.notEqual(prepared.bootstrap, setup.bootstrap);
-  assert.notEqual(registration.bootstrapHash, original.bootstrapHash);
-  assert.equal(registration.generation, original.generation);
-  assert.deepEqual(registration.definitions, original.definitions);
-  assert.ok(registration.routes.some(route => route.bootstrap === setup.bootstrap));
-  let parser;
-  const runContained = service.dependencies.runContained;
-  service.dependencies.runContained = async (...args) => { parser = args[1][0]; return runContained(...args); };
-  const result = await service.run(prepared.registration, { session: 'old', project: value.project, entry: 'ready' });
-  assert.equal(result.code, 0, result.stderr);
-  assert.equal(parser, path.join(old.bundle.root, 'skills/ready/ready.js'));
-  await assert.rejects(service.run(prepared.registration, { session: 'old', project: value.project, entry: 'runtime', request: { action: 'handover', mechanism: fixtureContinuation() } }), /not trusted on this host/);
-});
-
-test('preparing runtime resources does not admit runtime work without activation', async t => {
-  const value = fixture(t);
-  const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
-  state.trusted = false;
-  const request = { host: 'codex', profile: value.profile, project: value.project, session: 'new', entry: 'runtime', request: { action: 'handover', mechanism: fixtureContinuation() } };
-  const prepared = await service.prepare(request);
-  assert.ok(prepared.identity);
-  // `preparing` is a positional argument of resolve, never a request field: a caller
-  // cannot supply it to skip the activation it exempts.
-  await assert.rejects(service.run(prepared.registration, { ...request, preparing: true }), /not trusted on this host/);
-  state.trusted = true;
-  await assert.rejects(service.run(prepared.registration, { ...request, preparing: true, maintenance: true }), /has not observed/);
-  assert.deepEqual((await service.status()).activations, []);
-});
-
 for (const interruption of ['applied-write', 'no-op']) test(`automatic recovery preserves native configuration after ${interruption}`, async t => {
   const value = fixture(t);
   const first = packageCopy(value.root, '3.1.0');
   const second = packageCopy(value.root, '3.1.1');
-  fs.copyFileSync(path.join(__dirname, 'fixtures/releases/bootstrap-3.1.0.cjs'), path.join(first, 'internal/releases/bootstrap.js'));
-  refreshPackage(first);
   const { service, state } = simulatedService(value, first, '3.1.0');
   const configuration = require('../internal/releases/host-config');
   const read = settingsReader();
@@ -362,11 +311,10 @@ for (const interruption of ['applied-write', 'no-op']) test(`automatic recovery 
   const prepared = await service.prepare({ host: 'claude', profile: value.profile, project: value.project, session: 'recovery', entry: 'ready' });
   const recovered = service.registration(key);
   assert.equal(recovered.pending, null);
-  assert.equal(recovered.generation, pending.generation);
   assert.deepEqual(recovered.definitions, pending.definitions);
   assert.deepEqual(fs.readFileSync(settings), appliedBytes);
-  assert.notEqual(prepared.bootstrap, pending.bootstrap);
-  assert.deepEqual((await service.status()).activations, []);
+  assert.equal(prepared.bootstrap, pending.bootstrap, 'the bootstrap keeps its one path across releases');
+  assert.equal(recovered.baseBundle, (await service.resolve(key, { session: 'recovery', project: value.project, entry: 'ready' })).bundle.key);
 });
 
 test('bound runtime state carries identity and blocks development mutations', async t => {
@@ -383,7 +331,6 @@ test('bound runtime state carries identity and blocks development mutations', as
   assert.equal(run.resources.session, 'owner');
   const { execute } = require('../internal/runtime/cli');
   await assert.rejects(execute(value.project, { action: 'start-task', taskId: 'work', actor: run.controller, revision: run.revision }), /exact retained resource binding/);
-  assert.throws(() => service.retire(setup.registration, { targetSession: 'owner' }), /Stop and explicitly select/);
 });
 
 test('the launcher refuses an unknown runtime action before launch and passes its operation deadline', async t => {
@@ -444,9 +391,10 @@ test('removed registration preserves existing resources and prevents new admissi
   const original = await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
   await service.remove(setup.registration);
   assert.equal(JSON.parse(fs.readFileSync(setup.locator, 'utf8')).state, 'removed');
-  await assert.rejects(service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' }), /Complete host setup/);
-  service.collect();
+  await assert.rejects(service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' }), error => error.code === 'nightshift-disabled' && /was removed from this profile/.test(error.message));
+  // Copies are never deleted automatically.
   assert.ok(fs.existsSync(original.bundle.root));
+  assert.ok(fs.existsSync(setup.bootstrap));
 });
 
 test('a conflicting host locator is preserved before setup writes anything', async t => {
@@ -460,30 +408,11 @@ test('a conflicting host locator is preserved before setup writes anything', asy
   assert.equal(fs.existsSync(value.store), false);
 });
 
-test('unknown registry state prevents collection of otherwise unreferenced bundles', async t => {
-  const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
-  const setup = await service.setup({ host: 'codex', profile: value.profile });
-  const extra = packageCopy(value.root, '1.0.1');
-  const registry = new Registry(value.store);
-  let bundle;
-  try {
-    bundle = registry.transaction(() => capture(registry, extra));
-    registry.db.prepare('INSERT INTO records (kind, key, value) VALUES (?, ?, ?)').run('future-owner', 'owner', '{}');
-  } finally { registry.close(); }
-  assert.throws(() => service.collect(), /Unknown/);
-  assert.ok(fs.existsSync(bundle.root));
-  assert.ok(fs.existsSync(setup.bootstrap));
-});
-
-test('dependent admission resolves host settings against the same project as the Ready view', async t => {
+test('Ready inspects host settings for its own project and runtime admission does not consult the hooks', async t => {
+  // Arrange
   const value = fixture(t);
   const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
   const setup = await service.setup({ host: 'claude', profile: value.profile });
-  await activate(service, setup.registration, value.project, 'owner');
-
-  // Record the resolution context every admission path asks about, so a dependent
-  // operation cannot silently consult a different settings scope than Ready.
   // Record the directory the shared resolver actually chooses, rather than restating its
   // rule here: a copy of the rule cannot fail when the rule itself regresses.
   const seen = [];
@@ -492,177 +421,110 @@ test('dependent admission resolves host settings against the same project as the
     return { configured: true, disabled: false, usable: true, entries: [] };
   };
 
+  // Act
   await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
   const readyContexts = seen.splice(0);
+  await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'status' } });
+
+  // Assert
   assert.ok(readyContexts.length > 0);
   assert.ok(readyContexts.every(project => project === value.project), `Ready inspected ${JSON.stringify(readyContexts)}`);
-
-  await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'status' } });
-  const dependentContexts = seen.splice(0);
-  assert.ok(dependentContexts.length > 0);
-  assert.ok(dependentContexts.every(project => project === value.project), `Dependent admission inspected ${JSON.stringify(dependentContexts)}`);
+  assert.deepEqual(seen, []);
 });
 
-test('dependent admission separates a deliberate opt-out from a changed registration and missing trust', async t => {
+test('runtime admission is not refused for the state of the hooks, while Ready refuses only disabled or removed hooks', async t => {
+  // Arrange
   const value = fixture(t);
   const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
-  await activate(service, setup.registration, value.project, 'owner');
-  const request = { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover', mechanism: fixtureContinuation() } };
+  const runtime = { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover' } };
+  const ready = { session: 'owner', project: value.project, entry: 'ready' };
+  const cases = [
+    { hooks: { disabled: true }, ready: error => error.code === 'nightshift-disabled' && /enable them explicitly/.test(error.message) },
+    { hooks: { configured: false }, ready: error => error.code === 'nightshift-disabled' && /removed or changed/.test(error.message) },
+    { hooks: { trusted: false }, ready: null },
+  ];
 
-  // Only one of these three is fixed by reopening the session, so each states its own
-  // recovery. A deliberate opt-out and a removed registration share a code and are
-  // separated by message; denied trust has its own code.
-  state.disabled = true;
-  await assert.rejects(service.resolve(setup.registration, request), error => error.code === 'nightshift-disabled' && /enable them explicitly/.test(error.message));
+  for (const { hooks, ready: refusal } of cases) {
+    // Act
+    Object.assign(state, { disabled: false, configured: true, trusted: true }, hooks);
+    const resolved = await service.resolve(setup.registration, runtime);
 
-  state.disabled = false;
-  state.configured = false;
-  await assert.rejects(service.resolve(setup.registration, request), error => error.code === 'nightshift-disabled' && /removed or changed/.test(error.message));
-
-  state.configured = true;
-  state.trusted = false;
-  await assert.rejects(service.resolve(setup.registration, request), error => error.code === 'hook-activation-required' && /not trusted/.test(error.message));
-});
-
-test('a failed inspection of the activation owner is refused without asking to reopen the session', async t => {
-  const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
-  const setup = await service.setup({ host: 'codex', profile: value.profile });
-  await activate(service, setup.registration, value.project, 'owner');
-  const request = { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover', mechanism: fixtureContinuation() } };
-
-  service.dependencies.ownerAlive = (owner, cwd, options) => { options.onFailure('timed out after 30000 ms'); return null; };
-  await assert.rejects(service.resolve(setup.registration, request), error => error.code === 'hook-activation-required'
-    && error.message === "This native session's recorded activation could not be confirmed because process inspection failed (timed out after 30000 ms); that does not show the activation is missing, so retry the request before reopening the session");
-
-  // An owner established as ended, or an unknown owner with no reported inspection failure, keeps the reopen guidance.
-  for (const ownerAlive of [() => false, () => null]) {
-    service.dependencies.ownerAlive = ownerAlive;
-    await assert.rejects(service.resolve(setup.registration, request), error => error.code === 'hook-activation-required' && /^This native session has not observed the current Nightshift hook generation; open or reopen it/.test(error.message));
+    // Assert
+    assert.equal(resolved.bundle.version, '1.0.0', JSON.stringify(hooks));
+    if (refusal) await assert.rejects(service.resolve(setup.registration, ready), refusal);
+    else assert.equal((await service.resolve(setup.registration, ready)).bundle.version, '1.0.0');
   }
 });
 
-test('process inspection keeps the shorter budget on the hook path, apart from the SessionStart owner lookup, and the longer one elsewhere', async t => {
+test('the SessionStart owner lookup after /clear uses the full inspection budget and other hooks inspect no process', async t => {
+  // Arrange
   const value = fixture(t);
   const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
-  const setup = await service.setup({ host: 'codex', profile: value.profile });
+  const setup = await service.setup({ host: 'claude', profile: value.profile });
+  const created = await service.run(setup.registration, handover('former', value.project, 'claude'));
+  assert.equal(created.code, 0, created.stderr);
   const budgets = [];
   const overrides = {
     ...service.overrides,
     nativeOwner: (host, profile, options) => { budgets.push(['nativeOwner', options.budgetMs]); return service.overrides.nativeOwner(host, profile); },
     ownerAlive: (owner, profile, options) => { budgets.push(['ownerAlive', options.budgetMs]); return service.overrides.ownerAlive(owner, profile); },
   };
-  const launcher = new ReleaseService(value.store, overrides);
   const hook = new ReleaseService(value.store, overrides, { nativeHook: true });
-  await launcher.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
-  budgets.length = 0;
 
-  // A bound session's SessionStart looks up its owner with the full budget, since the activation depends on that lookup
-  // alone, and does not inspect again the owner it has just recorded.
-  await activate(hook, setup.registration, value.project, 'owner');
-  assert.deepEqual(budgets.splice(0), [['nativeOwner', INSPECTION_BUDGET_MS]]);
-  await hook.hook(setup.registration, { cwd: value.project, session_id: 'owner', hook_event_name: 'Stop' });
-  assert.deepEqual(budgets.splice(0), [['ownerAlive', HOOK_INSPECTION_BUDGET_MS]]);
+  // Act
+  await activate(hook, setup.registration, value.project, 'cleared');
+  const sessionStart = budgets.splice(0);
+  await activate(hook, setup.registration, value.project, 'former');
+  const ownerStart = budgets.splice(0);
+  await hook.hook(setup.registration, { cwd: value.project, session_id: 'former', hook_event_name: 'Stop' });
 
-  // Only an activation recording exactly the observed owner skips the liveness check.
-  const registration = hook.registration(setup.registration);
-  const recorded = service.overrides.nativeOwner();
-  for (const observed of [{ ...recorded, pid: recorded.pid + 1 }, { ...recorded, created: 'other-incarnation' }, { ...recorded, name: 'other.exe' }]) {
-    await hook.requireActivation(registration, 'owner', false, value.project, observed);
-    assert.deepEqual(budgets.splice(0), [['ownerAlive', HOOK_INSPECTION_BUDGET_MS]]);
-  }
-  await hook.requireActivation(registration, 'owner', false, value.project, recorded);
-  assert.deepEqual(budgets.splice(0), []);
-
-  await launcher.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'status' } });
-  assert.deepEqual(budgets.splice(0), [['ownerAlive', INSPECTION_BUDGET_MS]]);
-  assert.equal((await launcher.status(setup.registration, 'owner', value.project)).activationUsable, true);
-  assert.deepEqual(budgets.splice(0), [['ownerAlive', INSPECTION_BUDGET_MS]]);
+  // Assert
+  assert.deepEqual(sessionStart, [['nativeOwner', INSPECTION_BUDGET_MS]], 'a SessionStart beside another session\'s running run looks up its process');
+  assert.deepEqual(ownerStart, [], 'the run owner\'s own SessionStart needs no lookup');
+  assert.deepEqual(budgets, [], 'a Stop hook inspects no process');
   assert.ok(HOOK_INSPECTION_BUDGET_MS < INSPECTION_BUDGET_MS);
 });
 
-test('a bound session SessionStart names the release its work is bound to', async t => {
+test('SessionStart names the release that serves the session: its unfinished run\'s release, otherwise the installed one', async t => {
   // Arrange
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
+  const created = await service.run(setup.registration, handover('owner', value.project));
+  assert.equal(created.code, 0, created.stderr);
+  state.source = packageCopy(value.root, '1.0.1'); state.version = '1.0.1';
+  await service.resolve(setup.registration, { session: 'other', project: value.project, entry: 'ready' });
   const hook = new ReleaseService(value.store, service.overrides, { nativeHook: true });
-  await new ReleaseService(value.store, service.overrides).resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
+  const start = session => hook.hook(setup.registration, { cwd: value.project, session_id: session, hook_event_name: 'SessionStart', source: 'startup' });
 
   // Act
-  const result = await hook.hook(setup.registration, { cwd: value.project, session_id: 'owner', hook_event_name: 'SessionStart', source: 'startup' });
+  const owner = await start('owner');
+  const other = await start('other');
 
   // Assert
-  assert.match(result.hookSpecificOutput.additionalContext, /Nightshift native session: owner\. Bound release: 1\.0\.0\. Bound resources: /);
+  const named = (session, version) => new RegExp(`Nightshift native session: ${session}\\. Release: ${version.replaceAll('.', '[.]')}\\. Retained launcher: .+\\. Registration: ${setup.registration}\\.`);
+  assert.match(owner.hookSpecificOutput.additionalContext, named('owner', '1.0.0'));
+  assert.match(other.hookSpecificOutput.additionalContext, named('other', '1.0.1'));
+  assert.ok(owner.hookSpecificOutput.additionalContext.includes(setup.bootstrap));
 });
 
-test('a failed SessionStart owner lookup leaves its cause for status and dependent admission until an activation replaces it', async t => {
+test('the hooks of a disabled plugin do nothing', async t => {
+  // Arrange
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
-  const generation = service.registration(setup.registration).generation;
-  const failing = cause => new ReleaseService(value.store, { ...service.overrides, nativeOwner: (host, profile, options) => { options.onFailure(cause); return null; } }, { nativeHook: true });
-  const start = (hook, session) => hook.hook(setup.registration, { cwd: value.project, session_id: session, hook_event_name: 'SessionStart', source: 'startup' });
-  const failures = async () => (await service.status()).activationFailures.map(({ session, generation: saved, cause }) => ({ session, generation: saved, cause }));
-  const timedOut = 'Native host process identity could not be established because process inspection failed (timed out after 30000 ms)';
-  const request = { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover', mechanism: fixtureContinuation() } };
-  const missing = 'This native session has not observed the current Nightshift hook generation; open or reopen it before protected work';
+  const created = await service.run(setup.registration, handover('owner', value.project));
+  assert.equal(created.code, 0, created.stderr);
+  const hook = new ReleaseService(value.store, service.overrides, { nativeHook: true });
+  state.enabled = false;
 
-  // The hook stays silent for a session that owns no running run, but the cause is saved.
-  assert.deepEqual(await start(failing('timed out after 30000 ms'), 'owner'), {});
-  assert.deepEqual(await failures(), [{ session: 'owner', generation, cause: timedOut }]);
-  const named = error => error.code === 'hook-activation-required' && error.message.endsWith(` could not record an activation: ${timedOut}`);
-  await assert.rejects(service.resolve(setup.registration, request), error => named(error) && error.message.startsWith(`${missing}. SessionStart at `));
+  // Act
+  const results = [];
+  for (const event of ['SessionStart', 'Stop', 'PreCompact']) results.push(await hook.hook(setup.registration, { cwd: value.project, session_id: 'owner', hook_event_name: event, source: 'startup' }));
 
-  // A later failure replaces the cause, and a successful SessionStart records the activation and removes it.
-  await start(failing('PowerShell exited with code 1'), 'owner');
-  assert.deepEqual(await failures(), [{ session: 'owner', generation, cause: 'Native host process identity could not be established because process inspection failed (PowerShell exited with code 1)' }]);
-  await activate(service, setup.registration, value.project, 'owner');
-  assert.deepEqual(await failures(), []);
-  await service.resolve(setup.registration, { ...request, request: { action: 'status' } });
-
-  // A failed SessionStart keeps an earlier activation: a live earlier owner still admits work, and a refusal names the saved
-  // cause whether the earlier owner has ended or its inspection failed.
-  await start(failing('timed out after 30000 ms'), 'owner');
-  assert.equal((await service.status()).activations.some(activation => activation.session === 'owner'), true);
-  await service.resolve(setup.registration, { ...request, request: { action: 'status' } });
-  service.dependencies.ownerAlive = () => false;
-  await assert.rejects(service.resolve(setup.registration, request), error => named(error) && error.message.startsWith(`${missing}. SessionStart at `));
-  service.dependencies.ownerAlive = (owner, cwd, options) => { options.onFailure('PowerShell exited with code 1'); return null; };
-  await assert.rejects(service.resolve(setup.registration, request), error => named(error) && error.message.startsWith("This native session's recorded activation could not be confirmed because process inspection failed (PowerShell exited with code 1); that does not show the activation is missing, so retry the request before reopening the session. SessionStart at "));
-  service.dependencies.ownerAlive = service.overrides.ownerAlive;
-  await activate(service, setup.registration, value.project, 'owner');
-  assert.deepEqual(await failures(), []);
-
-  // A cause saved for an earlier generation is not presented as the current one.
-  const registry = new Registry(value.store);
-  try {
-    registry.transaction(() => registry.put('activation-failure', sessionKey(setup.registration, 'stale'), { schema: 1, registration: setup.registration, session: 'stale', generation: 'f'.repeat(64), cause: timedOut, observedAt: new Date().toISOString() }));
-  } finally { registry.close(); }
-  await assert.rejects(service.resolve(setup.registration, { ...request, session: 'stale' }), error => error.code === 'hook-activation-required' && error.message === missing);
-
-  // A cause that cannot be saved leaves the hook silent and nothing recorded.
-  const busy = new ReleaseService(value.store, { ...service.overrides, nativeOwner: (host, profile, options) => {
-    const holder = new DatabaseSync(path.join(fs.realpathSync.native(value.store), 'registry.sqlite'));
-    holder.exec('BEGIN IMMEDIATE');
-    busy.holder = holder;
-    options.onFailure('timed out after 30000 ms');
-    return null;
-  } }, { nativeHook: true });
-  try { assert.deepEqual(await start(busy, 'locked'), {}); }
-  finally { busy.holder?.exec('ROLLBACK'); busy.holder?.close(); }
-  assert.ok(busy.holder, 'The lookup ran while the registry was held');
-  assert.equal((await failures()).some(failure => failure.session === 'locked'), false);
-
-  // Retirement removes a saved cause, including for a session with nothing else recorded, and so does removal.
-  await start(failing('timed out after 30000 ms'), 'retired');
-  assert.equal(service.retire(setup.registration, { targetSession: 'retired' }).retired, 'retired');
-  assert.equal((await failures()).some(failure => failure.session === 'retired'), false);
-  await start(failing('timed out after 30000 ms'), 'removed');
-  assert.ok((await failures()).length > 0);
-  await service.remove(setup.registration);
-  assert.deepEqual(await failures(), []);
+  // Assert
+  assert.deepEqual(results, [{}, {}, {}]);
 });
 
 test('the launcher admits only cache-independent actions without a registration and validates the status project', async t => {
@@ -686,66 +548,39 @@ test('the launcher admits only cache-independent actions without a registration 
   await assert.rejects(route({ ...base, action: 'status', project: file }), error => error.code === 'invalid-release-project');
 });
 
-test('the current bootstrap routes an old binding by entry: Ready to administrative admission, dependent work and hooks to its bound release', async t => {
+test('the bootstrap at its one path starts the installed release\'s launcher after an update, for requests and hooks', async t => {
+  // Arrange
   const value = fixture(t);
   const first = packageCopy(value.root, '3.1.0');
   const second = packageCopy(value.root, '3.1.1');
-  // The old release carries its historical router; the new one carries the repository's
-  // current bootstrap, which is the code under test here.
-  fs.copyFileSync(path.join(__dirname, 'fixtures/releases/bootstrap-3.1.0.cjs'), path.join(first, 'internal/releases/bootstrap.js'));
+  // Each release's launcher only reports its version, so the output shows which release the bootstrap started.
   for (const [source, version] of [[first, '3.1.0'], [second, '3.1.1']]) {
     fs.writeFileSync(path.join(source, 'internal/releases/launcher.js'), `module.exports.route = async () => process.stdout.write(JSON.stringify({ routedVersion: '${version}' }));\n`);
     refreshPackage(source);
   }
   const { service, state } = simulatedService(value, first, '3.1.0');
   const setup = await service.setup({ host: 'codex', profile: value.profile });
-  await service.resolve(setup.registration, { session: 'old', project: value.project, entry: 'ready' });
-  state.source = second; state.version = '3.1.1';
-  await service.prepare({ host: 'codex', profile: value.profile, project: value.project, session: 'new', entry: 'ready' });
-
-  const bootstrap = service.registration(setup.registration).bootstrap;
   const request = path.join(value.project, 'request.json');
   const route = (payload, input) => {
     fs.writeFileSync(request, JSON.stringify(payload));
-    const args = input === undefined ? [bootstrap, setup.registration, request] : [bootstrap, setup.registration, '--hook'];
+    const args = input === undefined ? [setup.bootstrap, setup.registration, request] : [setup.bootstrap, setup.registration, '--hook'];
     const result = spawnSync(process.execPath, args, { cwd: value.project, windowsHide: true, encoding: 'utf8', timeout: 30000, input });
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout);
   };
+  const before = route({ action: 'resolve', session: 'old', project: value.project, entry: 'ready' }).routedVersion;
 
-  // The retained 3.1.0 session reaches current administrative admission for the read-only
-  // view, on both actions the exception covers.
+  // Act
+  state.source = second; state.version = '3.1.1';
+  await service.prepare({ host: 'codex', profile: value.profile, project: value.project, session: 'new', entry: 'ready' });
+
+  // Assert
+  assert.equal(before, '3.1.0');
+  assert.equal(service.registration(setup.registration).bootstrap, setup.bootstrap);
+  assert.equal(path.relative(service.store, setup.bootstrap).split(path.sep).join('/'), BOOTSTRAP);
   assert.equal(route({ action: 'resolve', session: 'old', project: value.project, entry: 'ready' }).routedVersion, '3.1.1');
-  assert.equal(route({ action: 'run', session: 'old', project: value.project, entry: 'ready' }).routedVersion, '3.1.1');
-
-  // Everything else stays on the release that session is bound to.
-  assert.equal(route({ action: 'resolve', session: 'old', project: value.project, entry: 'runtime' }).routedVersion, '3.1.0');
-  assert.equal(route({ action: 'resolve', session: 'old', project: value.project }).routedVersion, '3.1.0');
-  assert.equal(route({}, JSON.stringify({ session_id: 'old', cwd: value.project, hook_event_name: 'SessionStart' })).routedVersion, '3.1.0');
-});
-
-test('the native hook path inspects the operating project and falls back to its working directory', async t => {
-  const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
-  const setup = await service.setup({ host: 'codex', profile: value.profile });
-  await activate(service, setup.registration, value.project, 'owner');
-  await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
-  const seen = [];
-  service.dependencies.inspectHooks = async (registration, cwd, options = {}) => {
-    seen.push(inspectionContext(cwd, options));
-    return { configured: true, disabled: false, usable: true, entries: [] };
-  };
-
-  await service.hook(setup.registration, { cwd: value.project, session_id: 'owner', hook_event_name: 'PreCompact' });
-  assert.deepEqual(seen, [value.project]);
-
-  // Claude scopes project settings to the working directory, so a directory with no
-  // Nightshift project root above it is still inspected as itself, never as the profile.
-  const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'nightshift-bare-'));
-  t.after(() => fs.rmSync(bare, { recursive: true, force: true }));
-  seen.length = 0;
-  await service.hook(setup.registration, { cwd: bare, session_id: 'owner', hook_event_name: 'PreCompact' });
-  assert.deepEqual(seen, [bare]);
+  assert.equal(route({ action: 'resolve', session: 'old', project: value.project, entry: 'runtime' }).routedVersion, '3.1.1');
+  assert.equal(route({}, JSON.stringify({ session_id: 'old', cwd: value.project, hook_event_name: 'SessionStart' })).routedVersion, '3.1.1');
 });
 
 test('preparation reports a bounded busy condition while a live owner holds the registration', async t => {
@@ -763,14 +598,13 @@ test('preparation reports a bounded busy condition while a live owner holds the 
 
 test('preparation refuses malformed and conflicting configuration before writing anything', async t => {
   const value = fixture(t);
-  const { registrationKey } = require('../internal/releases/registry');
   const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
   const key = registrationKey('codex', fs.realpathSync.native(value.profile));
   const locatorFile = path.join(value.profile, 'nightshift-resources.json');
   const request = { host: 'codex', profile: value.profile, project: value.project, session: 'new', entry: 'ready' };
   let writes = 0;
   service.overrides.applyHooks = async () => { writes++; };
-  const locator = extra => fs.writeFileSync(locatorFile, JSON.stringify({ schema: 1, store: value.store, registration: key, bootstrap: 'C:/store/launchers/hash/bootstrap.js', generation: 'generation', state: 'registered', ...extra }));
+  const locator = extra => fs.writeFileSync(locatorFile, JSON.stringify({ schema: 1, store: value.store, registration: key, bootstrap: path.join(value.store, BOOTSTRAP), state: 'registered', ...extra }));
   const refused = async (attempt, code, pattern) => {
     await assert.rejects(attempt(), error => error.code === code && pattern.test(error.message), `${code}: ${pattern}`);
     assert.equal(writes, 0, 'a refused preparation never writes host configuration');
@@ -782,8 +616,10 @@ test('preparation refuses malformed and conflicting configuration before writing
   // Locator shapes that must be preserved for explicit recovery rather than overwritten.
   locator({ state: 'unrecognized' });
   await refused(() => service.prepare(request), 'configuration-conflict', /unrecognized state/);
-  locator({ store: path.join(value.root, 'another-store') });
-  await refused(() => service.prepare(request), 'configuration-conflict', /different installation/);
+  // A v4 locator of another store names that store's one bootstrap path; only a 3.3.x locator is replaced.
+  const another = path.join(value.root, 'another-store');
+  locator({ store: another, bootstrap: path.join(another, BOOTSTRAP) });
+  await refused(() => service.prepare(request), 'configuration-conflict', /attached to another retained store/);
   locator({});
   await refused(() => service.prepare(request), 'configuration-conflict', /saved resources are missing/);
   assert.equal(fs.existsSync(path.join(value.store, 'registry.sqlite')), false, 'a conflicting locator never creates a store');
@@ -797,6 +633,33 @@ test('preparation refuses malformed and conflicting configuration before writing
   await service.setup({ host: 'codex', profile: value.profile });
   writes = 0;
   await refused(() => service.prepare({ ...request, pluginId: 'nightshift@another' }), 'configuration-conflict', /does not match the selected installation/);
+});
+
+test('preparation replaces a 3.3.x locator and its hooks and leaves the earlier store as it was', async t => {
+  // Arrange
+  const value = fixture(t);
+  const earlier = path.join(value.root, 'earlier-store');
+  fs.mkdirSync(path.join(earlier, 'launchers', 'a'.repeat(64)), { recursive: true });
+  const earlierBootstrap = path.join(earlier, 'launchers', 'a'.repeat(64), 'bootstrap.js');
+  fs.writeFileSync(earlierBootstrap, '// 3.3.x bootstrap\n');
+  fs.writeFileSync(path.join(earlier, 'registry.sqlite'), 'earlier registry bytes');
+  const locatorFile = path.join(value.profile, 'nightshift-resources.json');
+  fs.writeFileSync(locatorFile, JSON.stringify({ schema: 1, store: earlier, registration: 'b'.repeat(64), bootstrap: earlierBootstrap, generation: 'c'.repeat(64), state: 'registered' }));
+  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const applied = [];
+  service.overrides.applyHooks = async pending => { applied.push(pending); };
+
+  // Act
+  const prepared = await service.prepare({ host: 'codex', profile: value.profile, project: value.project, session: 'new', entry: 'ready' });
+
+  // Assert
+  assert.equal(applied.length, 1);
+  assert.equal(applied[0].replacesEarlier, true);
+  const locator = JSON.parse(fs.readFileSync(locatorFile, 'utf8'));
+  assert.equal(locator.store, service.store);
+  assert.equal(locator.bootstrap, prepared.bootstrap);
+  assert.equal(fs.readFileSync(path.join(earlier, 'registry.sqlite'), 'utf8'), 'earlier registry bytes');
+  assert.equal(fs.readFileSync(earlierBootstrap, 'utf8'), '// 3.3.x bootstrap\n');
 });
 
 test('preparation refuses a discovered release without administrative support before registering hooks', async t => {

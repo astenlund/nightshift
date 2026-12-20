@@ -9,10 +9,11 @@ const { spawn } = require('node:child_process');
 const { activate, fixture, packageCopy, refreshPackage, repository, simulatedService } = require('./release-fixtures');
 const { ReleaseService, readRun } = require('../internal/releases/service');
 const { HOOK_LOCK_WAIT_MS, LOCK_WAIT_MS, Registry } = require('../internal/releases/registry');
-const bundles = require('../internal/releases/bundles');
 const { processAlive } = require('../internal/releases/io');
-const { RunStore } = require('../internal/runtime/store');
+const { storeFile } = require('../internal/runtime/store');
 const { completeReflection } = require('./fixtures/completion');
+
+const HANDOVER = { action: 'handover', mechanism: fixtureContinuation(), objective: 'fixture', authority: 'test', tasks: [{ id: 'work', title: 'Work', agreement: { source: 'test', outcome: 'fixture' } }] };
 
 function holdFirstOperation(service, observeLater = async () => {}) {
   let entered;
@@ -32,230 +33,62 @@ function holdFirstOperation(service, observeLater = async () => {}) {
   return { started, release };
 }
 
-test('retirement preserves a running run after interrupted registry attachment', async t => {
-  const value = fixture(t);
-  const first = packageCopy(value.root, '1.0.0');
-  const second = packageCopy(value.root, '1.0.1');
-  const { service, state } = simulatedService(value, first);
-  const setup = await service.setup({ host: 'codex', profile: value.profile });
-  await activate(service, setup.registration, value.project, 'owner');
-  const original = await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
+// The delivery store of a project, which must exist before a test holds its lock, so that the hold cannot pass on a file nothing reads.
+function deliveryStore(project) {
+  const file = storeFile(project, 'delivery');
+  assert.equal(fs.existsSync(file), true, 'the project has a v4 delivery store');
 
-  const originalRunContained = service.dependencies.runContained;
-  const originalReadRun = service.dependencies.readRun;
-  let failNextRead = false;
-  service.dependencies.runContained = async (...args) => {
-    const exit = await originalRunContained(...args);
-    assert.equal(exit.code, 0, exit.stderr);
-    failNextRead = true;
-    return exit;
-  };
-  service.dependencies.readRun = (...args) => {
-    if (failNextRead) {
-      failNextRead = false;
-      throw new Error('injected post-child state read failure');
-    }
-    return originalReadRun(...args);
-  };
-  try {
-    await assert.rejects(service.run(setup.registration, {
-      session: 'owner', project: value.project, entry: 'runtime',
-      request: { action: 'handover', mechanism: fixtureContinuation(), objective: 'fixture', authority: 'test', tasks: [{ id: 'work', title: 'Work', agreement: { source: 'test', outcome: 'fixture' } }] }
-    }), /injected post-child state read failure/);
-  } finally {
-    service.dependencies.runContained = originalRunContained;
-    service.dependencies.readRun = originalReadRun;
-  }
+  return file;
+}
 
-  const savedRun = readRun(value.project);
-  assert.equal(savedRun.status, 'running');
-  const before = await service.status();
-  const binding = before.sessions.find(item => item.session === 'owner');
-  assert.ok(binding);
-
-  state.source = second;
-  state.version = '1.0.1';
-  await activate(service, setup.registration, value.project, 'new-session');
-  await service.resolve(setup.registration, { session: 'new-session', project: value.project, entry: 'ready' });
-
-  let retirementError = null;
-  try { service.retire(setup.registration, { targetSession: 'owner' }); }
-  catch (error) { retirementError = error.code ?? error.message; }
-  if (!retirementError) {
-    service.collect();
-  }
-  const retained = fs.existsSync(original.bundle.root);
-  assert.equal(binding.runs.length, 0);
-  assert.equal(before.operations.length, 1);
-  assert.ok(retirementError, 'Retirement must refuse an associated running run even when post-child attachment failed');
-  assert.equal(retained, true, 'The running run must retain its exact resources');
-});
-
-test('collection retries after a partially successful filesystem deletion', async t => {
-  const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
-  await service.setup({ host: 'codex', profile: value.profile });
-  const extras = [packageCopy(value.root, '1.0.1'), packageCopy(value.root, '1.0.2')];
-  const registry = new Registry(value.store);
-  try {
-    for (const source of extras) registry.transaction(() => bundles.capture(registry, source));
-  } finally { registry.close(); }
-
-  const originalRemove = bundles.removeBundle;
-  let removals = 0;
-  let deletedKey = null;
-  let firstError = null;
-  bundles.removeBundle = (currentRegistry, key) => {
-    removals++;
-    if (removals === 2) throw Object.assign(new Error('injected transient deletion failure'), { code: 'EACCES' });
-    const result = originalRemove(currentRegistry, key);
-    deletedKey = key;
-    return result;
-  };
-  try { service.collect(); }
-  catch (error) { firstError = error.code ?? error.message; }
-  finally { bundles.removeBundle = originalRemove; }
-  assert.equal(firstError, 'EACCES', 'The injected failure must occur after one successful deletion');
-  assert.ok(deletedKey);
-
-  const afterFailure = await service.status();
-  const restoredRecord = afterFailure.bundles.find(item => item.key === deletedKey);
-  const recordPointsToMissingDirectory = !!restoredRecord && !fs.existsSync(restoredRecord.root);
-  let retryError = null;
-  try { service.collect(); }
-  catch (error) { retryError = error.code ?? error.message; }
-  assert.equal(removals, 2);
-  assert.equal(recordPointsToMissingDirectory, true);
-  assert.equal(retryError, null, 'Collection must reconcile its own partially persisted deletion and permit retry');
-  assert.deepEqual(fs.readdirSync(path.join(value.store, 'deletions')), []);
-});
-
-test('provisional project references protect a running run omitted by older bookkeeping', async t => {
-  const value = fixture(t);
-  const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
-  const setup = await service.setup({ host: 'codex', profile: value.profile });
-  await activate(service, setup.registration, value.project, 'owner');
-  const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover', mechanism: fixtureContinuation(), objective: 'fixture', authority: 'test', tasks: [{ id: 'work', title: 'Work', agreement: { source: 'test', outcome: 'fixture' } }] } });
-  assert.equal(created.code, 0, created.stderr);
-  const original = await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
-  state.source = packageCopy(value.root, '1.0.1');
-  state.version = '1.0.1';
-  await activate(service, setup.registration, value.project, 'new-session');
-  await service.resolve(setup.registration, { session: 'new-session', project: value.project, entry: 'ready' });
-  const registry = new Registry(value.store);
-  try {
-    registry.transaction(current => {
-      const entry = current.list('session').find(entry => entry.value.session === 'owner');
-      entry.value.runs = [];
-      entry.value.state = 'retired';
-      current.put('session', entry.key, entry.value);
-    });
-  } finally { registry.close(); }
-  service.collect();
-  assert.equal(fs.existsSync(original.bundle.root), true);
-  const saved = (await service.status()).sessions.find(entry => entry.session === 'owner');
-  assert.equal(saved.runs[0].id, readRun(value.project).id);
-  assert.equal(saved.runs[0].retired, false);
-});
-
-test('cleanup intent recovers a partial directory but arbitrary corruption is preserved', async t => {
-  const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
-  await service.setup({ host: 'codex', profile: value.profile });
-  const source = packageCopy(value.root, '1.0.1');
-  const registry = new Registry(value.store);
-  let victim;
-  try { victim = registry.transaction(() => bundles.capture(registry, source)); }
-  finally { registry.close(); }
-  const remove = fs.rmSync;
-  fs.rmSync = (target, options) => {
-    if (target === victim.root) {
-      fs.unlinkSync(path.join(target, '.codex-plugin/plugin.json'));
-      throw Object.assign(new Error('interrupted recursive deletion'), { code: 'EACCES' });
-    }
-    return remove(target, options);
-  };
-  try { assert.throws(() => service.collect(), /interrupted recursive deletion/); }
-  finally { fs.rmSync = remove; }
-  assert.equal(service.collect().removed.includes(victim.key), true);
-  assert.equal(fs.existsSync(victim.root), false);
-  const current = new Registry(value.store);
-  let damaged;
-  try { damaged = current.transaction(() => bundles.capture(current, source)); }
-  finally { current.close(); }
-  fs.appendFileSync(path.join(damaged.root, 'skills/ready/ready.js'), 'damaged');
-  assert.throws(() => service.collect(), /failed verification/);
-  assert.equal(fs.existsSync(damaged.root), true);
-});
-
-for (const host of ['codex', 'claude']) test('bundled notices follow a usable custom store for ' + host, async t => {
+for (const host of ['codex', 'claude']) test('the bundled notice warns the owner of a running run only when the host setup is missing, for ' + host, async t => {
   const value = fixture(t);
   const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
   const setup = await service.setup({ host, profile: value.profile });
   await activate(service, setup.registration, value.project, 'owner');
-  const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover', mechanism: fixtureContinuation(), objective: 'fixture', authority: 'test', tasks: [{ id: 'work', title: 'Work', agreement: { source: 'test', outcome: 'fixture' } }] } });
+  const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: HANDOVER });
   assert.equal(created.code, 0, created.stderr);
+  assert.equal(readRun(value.project).status, 'running');
   const { handleNotice } = require('../internal/releases/notice');
-  const dependencies = { profile: value.profile, createService: store => { assert.equal(store, value.store); return service; } };
+  const dependencies = { profile: value.profile };
   const input = { cwd: value.project, session_id: 'owner', hook_event_name: 'SessionStart' };
   assert.deepEqual(await handleNotice(input, host, dependencies), {});
+  // Untrusted hooks are not a missing setup: status reports the hook evidence instead.
   state.trusted = false;
-  assert.match((await handleNotice(input, host, dependencies)).systemMessage, /activation is unavailable/);
+  assert.deepEqual(await handleNotice(input, host, dependencies), {});
+  fs.unlinkSync(setup.locator);
+  assert.match((await handleNotice(input, host, dependencies)).systemMessage, /host setup is missing for this profile/);
   assert.deepEqual(await handleNotice({ ...input, session_id: 'unrelated' }, host, dependencies), {});
 });
 
-for (const legacy of [false, true]) test('missing post-launch run state keeps its lease with legacy=' + legacy, async t => {
+test('an operation whose processes were not reclaimed keeps its lease until they end', async t => {
   const value = fixture(t);
   const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await activate(service, setup.registration, value.project, 'owner');
-  const original = await service.resolve(setup.registration, { session: 'owner', project: value.project });
-  const file = path.join(value.project, '.nightshift/runs/state.sqlite');
-  const parked = path.join(value.root, 'parked-state.sqlite');
   const execute = service.dependencies.runContained;
-  service.dependencies.runContained = async (...args) => {
-    const result = await execute(...args);
-    assert.equal(result.code, 0, result.stderr);
-    fs.renameSync(file, parked);
-    return result;
-  };
-  try {
-    await assert.rejects(service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover', mechanism: fixtureContinuation(), objective: 'fixture', authority: 'test', tasks: [{ id: 'work', title: 'Work', agreement: { source: 'test', outcome: 'fixture' } }] } }), /Expected run database is unavailable/);
-    const deadPid = 2147483647;
-    assert.equal(processAlive(deadPid), false);
-    const registry = new Registry(value.store);
-    try {
-      registry.transaction(current => {
-        const operation = current.list('operation').find(entry => entry.value.kind === 'entry');
-        assert.equal(operation.value.runtimeAction, 'handover');
-        Object.assign(operation.value, { pid: deadPid, runnerPid: deadPid, childPid: deadPid });
-        if (legacy) delete operation.value.runtimeAction;
-        current.put('operation', operation.key, operation.value);
-      });
-    } finally { registry.close(); }
-    assert.throws(() => service.collect(), /Expected run database is unavailable/);
-    assert.throws(() => service.retire(setup.registration, { targetSession: 'owner' }), /Expected run database is unavailable/);
-    assert.equal((await service.status()).operations.length, 1);
-    assert.equal(fs.existsSync(original.bundle.root), true);
-  } finally {
-    service.dependencies.runContained = execute;
-    if (fs.existsSync(parked)) fs.renameSync(parked, file);
-  }
-  service.collect();
-  const recovered = await service.status();
-  assert.equal(recovered.operations.length, 0);
-  assert.equal(recovered.sessions.find(entry => entry.session === 'owner').runs[0].id, readRun(value.project).id);
-  assert.throws(() => service.retire(setup.registration, { targetSession: 'owner' }), /Stop and explicitly select/);
-});
+  service.dependencies.runContained = (executable, args, options) => execute(executable, args, { ...options, onFinished: info => options.onFinished({ ...info, descendantsReclaimed: false }) });
+  const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: HANDOVER });
+  service.dependencies.runContained = execute;
+  assert.equal(created.code, 0, created.stderr);
+  const [lingering] = (await service.status()).operations;
+  assert.equal(lingering.runtimeAction, 'handover');
+  assert.equal(fs.existsSync(path.join(value.project, '.tmp/nightshift', lingering.key)), true, 'the unreclaimed operation keeps its files');
+  const advance = () => service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'advance', revision: readRun(value.project).revision } });
+  await assert.rejects(advance(), error => error.code === 'resource-operation-busy');
 
-test('Ready-only project retirement does not require a nonexistent run database', async t => {
-  const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
-  const setup = await service.setup({ host: 'codex', profile: value.profile });
-  await activate(service, setup.registration, value.project, 'owner');
-  assert.equal((await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'ready' })).code, 0);
-  assert.equal(fs.existsSync(path.join(value.project, '.nightshift/runs/state.sqlite')), false);
-  assert.equal(service.retire(setup.registration, { targetSession: 'owner' }).retired, 'owner');
+  const deadPid = 2147483647;
+  assert.equal(processAlive(deadPid), false);
+  const registry = new Registry(value.store);
+  try {
+    registry.transaction(current => {
+      const operation = current.get('operation', lingering.key);
+      current.put('operation', lingering.key, { ...operation, pid: deadPid, runnerPid: deadPid, childPid: deadPid });
+    });
+  } finally { registry.close(); }
+  await advance();
+  assert.deepEqual((await service.status()).operations, [], 'the next operation reconciles the ended lease and its own');
+  assert.equal(fs.existsSync(path.join(value.project, '.tmp/nightshift', lingering.key)), false);
 });
 
 test('development verification is explicit and genuine bound helpers still inherit context', async t => {
@@ -263,7 +96,7 @@ test('development verification is explicit and genuine bound helpers still inher
   const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await activate(service, setup.registration, value.project, 'owner');
-  const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover', mechanism: fixtureContinuation(), objective: 'fixture', authority: 'test', tasks: [{ id: 'work', title: 'Work', agreement: { source: 'test', outcome: 'fixture' } }] } });
+  const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: HANDOVER });
   assert.equal(created.code, 0, created.stderr);
   fs.writeFileSync(path.join(value.project, 'subject.txt'), 'Stable check input\n');
   const resultFile = path.join(value.root, 'development-result.json');
@@ -359,7 +192,7 @@ test('a failed locator publication preserves registration and is repaired by set
   assert.equal(JSON.parse(fs.readFileSync(result.locator, 'utf8')).registration, result.registration);
 });
 
-for (const retry of ['remove', 'setup']) test('interrupted removal invalidates old activation when recovered through ' + retry, async t => {
+for (const retry of ['remove', 'setup']) test('an interrupted removal is completed when recovered through ' + retry, async t => {
   const value = fixture(t);
   const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
@@ -372,14 +205,22 @@ for (const retry of ['remove', 'setup']) test('interrupted removal invalidates o
   };
   await assert.rejects(service.remove(setup.registration), /after hook removal/);
   service.dependencies.applyHooks = apply;
-  service.overrides.reconcileCodexJournal = async registration => { assert.equal(registration.pending.remove, true); return 'written'; };
-  if (retry === 'remove') await service.remove(setup.registration);
-  else await service.setup({ host: 'codex', profile: value.profile });
-  assert.equal((await service.status()).activations.length, 0, 'A removed generation cannot preserve its old native activation');
-  if (retry === 'setup') await assert.rejects(service.resolve(setup.registration, { session: 'owner', project: value.project }), /has not observed/);
+  let reconciled = 0;
+  service.overrides.reconcileCodexJournal = async registration => { assert.equal(registration.pending.remove, true); reconciled++; return 'written'; };
+  if (retry === 'remove') {
+    await service.remove(setup.registration);
+    assert.equal(service.registration(setup.registration).state, 'removed');
+    await assert.rejects(service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' }), error => error.code === 'nightshift-disabled');
+  } else {
+    await service.setup({ host: 'codex', profile: value.profile });
+    assert.equal(service.registration(setup.registration).state, 'registered');
+    assert.equal(service.registration(setup.registration).pending, null);
+    await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
+  }
+  assert.equal(reconciled, 1, 'the retry first finishes the interrupted removal from its journal');
 });
 
-test('removing an absent profile also retires its activation records', async t => {
+test('removing an absent profile marks the registration removed and its hooks inert', async t => {
   const value = fixture(t);
   const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
@@ -388,10 +229,12 @@ test('removing an absent profile also retires its activation records', async t =
   fs.rmSync(value.profile, { recursive: true });
   const result = await service.remove(setup.registration);
   assert.equal(result.profileAbsent, true);
-  assert.equal((await service.status()).activations.length, 0);
+  assert.equal(service.registration(setup.registration).state, 'removed');
+  await assert.rejects(service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' }), error => error.code === 'nightshift-disabled');
+  assert.deepEqual(await service.hook(setup.registration, { cwd: value.project, session_id: 'owner', hook_event_name: 'Stop' }), {});
 });
 
-test('new-session creation selects the current release after a completed run', async t => {
+test('new-session creation selects the installed release after a completed run', async t => {
   const value = fixture(t);
   const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
@@ -405,7 +248,7 @@ test('new-session creation selects the current release after a completed run', a
   assert.notEqual(next.binding.identity, original.binding.identity);
   const created = await service.resolve(setup.registration, { session: 'next', project: value.project, entry: 'runtime', request: { action: 'handover', tasks: [], mechanism: fixtureContinuation() } });
   assert.equal(created.binding.identity, next.binding.identity);
-  assert.deepEqual(created.binding.runs, []);
+  assert.equal(created.boundBy, null);
 });
 
 test('bound runtime observations remain admitted while a dispatch holds its lease', async t => {
@@ -446,22 +289,6 @@ async function holdDatabase(file, milliseconds, mode = 'immediate') {
     child.on('close', code => reject(new Error(`lock holder exited ${code} before holding the lock`)));
   });
   return { heldAt: started, exited, child };
-}
-
-// Holds a database's write lock from another process and returns once it is held, without yielding to the event loop, so a
-// synchronous dependency can take the lock just before the write it guards. The holder reports through a file, since the
-// event loop that would read its output stays blocked.
-function holdDatabaseSync(root, file, milliseconds) {
-  const marker = path.join(root, `lock-held-${process.hrtime.bigint()}.txt`);
-  const output = fs.openSync(marker, 'w');
-  const child = spawn(process.execPath, [lockHolder, file, String(milliseconds)], { windowsHide: true, stdio: ['ignore', output, 'ignore'] });
-  fs.closeSync(output);
-  const exited = new Promise(resolve => child.on('close', code => resolve(code)));
-  for (const deadline = Date.now() + 15000; Date.now() < deadline; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)) {
-    const started = heldAt(fs.readFileSync(marker, 'utf8'));
-    if (started !== null) return { heldAt: started, exited };
-  }
-  throw new Error('the lock holder did not take the lock');
 }
 
 const sqlTrace = path.join(__dirname, 'fixtures/releases/trace-sqlite.cjs');
@@ -519,7 +346,7 @@ test('read-only runtime calls wait out a registry write lock held past the earli
   await activate(service, setup.registration, value.project, 'owner');
   await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
   const run = request => service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request });
-  const created = await run({ action: 'handover', mechanism: fixtureContinuation(), objective: 'fixture', authority: 'test', tasks: [{ id: 'work', title: 'Work', agreement: { source: 'test', outcome: 'fixture' } }] });
+  const created = await run(HANDOVER);
   assert.equal(created.code, 0, created.stderr);
   const registered = await run({ action: 'worker', revision: JSON.parse(created.stdout).revision, worker: { id: 'observed', session: 'observed-session', assignment: 'Observe', role: 'reviewer', writes: [] } });
   assert.equal(registered.code, 0, registered.stderr);
@@ -532,7 +359,7 @@ test('read-only runtime calls wait out a registry write lock held past the earli
   ]);
   // A reserved lock makes the real bootstrap's own transaction wait; an exclusive one, which every registry commit takes while it
   // writes, also keeps out the bootstrap's first read; and a commit to the project's run store keeps out the launcher's run reads.
-  for (const [file, milliseconds, mode] of [[registry, 7000, 'immediate'], [registry, 7000, 'exclusive'], [path.join(value.project, '.nightshift/runs/state.sqlite'), 3000, 'exclusive']]) {
+  for (const [file, milliseconds, mode] of [[registry, 7000, 'immediate'], [registry, 7000, 'exclusive'], [deliveryStore(value.project), 3000, 'exclusive']]) {
     const held = await holdDatabase(file, milliseconds, mode);
     const calls = await observations();
     assert.equal(await held.exited, 0);
@@ -549,31 +376,33 @@ test('read-only runtime calls wait out a registry write lock held past the earli
   assert.ok(Date.now() - serviceHeld.heldAt >= 7000, 'the in-process call outlasted the held lock');
 });
 
-test('a hook\'s preliminary run read does not wait for a run store commit', async t => {
+// A notice in a session that owns no run does not wait while another process commits to the project's run store. A v4 Stop has no
+// record of which sessions own runs, so the release hook reads the store and may wait out the commit; it still does nothing for that
+// session.
+for (const caller of ['release hook', 'bundled notice']) test(`the ${caller} of an unrelated session ${caller === 'bundled notice' ? 'does not wait for' : 'does nothing during'} a run store commit`, async t => {
   const value = fixture(t);
   const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await activate(service, setup.registration, value.project, 'owner');
   await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
-  const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover', mechanism: fixtureContinuation(), objective: 'fixture', authority: 'test', tasks: [{ id: 'work', title: 'Work', agreement: { source: 'test', outcome: 'fixture' } }] } });
+  const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: HANDOVER });
   assert.equal(created.code, 0, created.stderr);
   const { handleNotice } = require('../internal/releases/notice');
 
-  const held = await holdDatabase(path.join(value.project, '.nightshift/runs/state.sqlite'), 6000, 'exclusive');
+  const held = await holdDatabase(deliveryStore(value.project), 6000, 'exclusive');
   const started = Date.now();
-  await service.hook(setup.registration, { cwd: value.project, session_id: 'unrelated', hook_event_name: 'Stop' });
-  const hookMs = Date.now() - started;
-  const notice = await handleNotice({ cwd: value.project, session_id: 'unrelated' }, 'codex', { profile: value.profile });
-  const noticeMs = Date.now() - started - hookMs;
+  const output = caller === 'release hook'
+    ? await service.hook(setup.registration, { cwd: value.project, session_id: 'unrelated', hook_event_name: 'Stop' })
+    : await handleNotice({ cwd: value.project, session_id: 'unrelated' }, 'codex', { profile: value.profile });
+  const elapsed = Date.now() - started;
   assert.equal(await held.exited, 0);
 
-  assert.ok(hookMs < 3000, `the release hook returned after ${hookMs} ms while the run store was locked`);
-  assert.ok(noticeMs < 3000, `the bundled notice returned after ${noticeMs} ms while the run store was locked`);
-  assert.deepEqual(notice, {});
+  if (caller === 'bundled notice') assert.ok(elapsed < 3000, `the ${caller} returned after ${elapsed} ms while the run store was locked`);
+  assert.deepEqual(output, {});
   assert.equal(readRun(value.project).id, JSON.parse(created.stdout).id, 'the run is readable once the lock is released');
 });
 
-test('the hook bootstrap waits out a busy registry for SessionStart and a run owner, while other hooks do not wait', async t => {
+test('the hook bootstrap waits out a busy registry for a running run\'s owner, while other hooks do not wait', async t => {
   const value = fixture(t);
   const source = packageCopy(value.root, '1.0.0');
   fs.copyFileSync(path.join(__dirname, 'fixtures/releases/hook-launcher.cjs'), path.join(source, 'internal/releases/launcher.js'));
@@ -587,67 +416,39 @@ test('the hook bootstrap waits out a busy registry for SessionStart and a run ow
     t.after(() => held.child.kill());
     return held;
   };
-  // Keeps the registry until the hook's bootstrap has started its transaction, then releases it, so the hook meets the lock and
-  // finishes its transaction only if it waited.
-  const contended = async (name, input) => {
+  // A hook in a session that owns no running run makes a single attempt, which fails while the registry is still held.
+  const unwaited = async (name, input) => {
     const held = await hold();
-    const hook = hookThroughBootstrap(value, setup, input, trace(name));
-    await untilTraced(trace(name), 'BEGIN IMMEDIATE;');
+    const hook = await hookThroughBootstrap(value, setup, input, trace(name));
+    const stillHeld = held.child.exitCode === null;
     held.child.kill();
     await held.exited;
-    return hook;
+    assert.equal(hook.code, 0, hook.stderr);
+    assert.deepEqual(hook.output, {});
+    assert.equal(stillHeld, true, 'the registry was still held when the hook returned');
+    assert.deepEqual(bootstrapTransaction(trace(name)), { busyTimeout: 'PRAGMA busy_timeout=0;', begin: ['start', 'failed'] });
   };
-  const waited = { busyTimeout: `PRAGMA busy_timeout=${HOOK_LOCK_WAIT_MS};`, begin: ['start', 'done'] };
+  await unwaited('fresh-start', { session_id: 'owner', hook_event_name: 'SessionStart', source: 'startup' });
 
-  // A fresh session's SessionStart waits for the registry and records its activation.
-  const started = await contended('start', { session_id: 'owner', hook_event_name: 'SessionStart', source: 'startup' });
-  assert.equal(started.code, 0, started.stderr);
-  assert.deepEqual(bootstrapTransaction(trace('start')), waited);
-  assert.equal((await service.status()).activations.some(activation => activation.session === 'owner'), true);
-
-  // The owner of a handed-over running run keeps its Stop protection: the bootstrap waits and the hook blocks the yield.
+  // The owner of a running run keeps its Stop protection: the bootstrap waits until the registry is released and the hook blocks
+  // the yield. The hold is released once the hook's bootstrap has started its transaction, so the hook finishes only if it waited.
   await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
-  const run = request => service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request });
-  const created = await run({ action: 'handover', mechanism: fixtureContinuation(), objective: 'fixture', authority: 'test', tasks: [{ id: 'work', title: 'Work', agreement: { source: 'test', outcome: 'fixture' } }] });
+  const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: HANDOVER });
   assert.equal(created.code, 0, created.stderr);
-  const handedOver = await run({ action: 'handover', revision: JSON.parse(created.stdout).revision, authority: 'fixture handover' });
-  assert.equal(handedOver.code, 0, handedOver.stderr);
-  const stopped = await contended('owner-stop', { session_id: 'owner', hook_event_name: 'Stop' });
-  assert.equal(stopped.code, 0, stopped.stderr);
-  assert.deepEqual(bootstrapTransaction(trace('owner-stop')), waited);
-  assert.equal(stopped.output.decision, 'block');
-
-  // A Stop in a session with no stake makes a single attempt, which fails while the registry is still held.
   const held = await hold();
-  const bystander = await hookThroughBootstrap(value, setup, { session_id: 'bystander', hook_event_name: 'Stop' }, trace('bystander'));
-  const stillHeld = held.child.exitCode === null;
+  const hook = hookThroughBootstrap(value, setup, { session_id: 'owner', hook_event_name: 'Stop' }, trace('owner-stop'));
+  await untilTraced(trace('owner-stop'), 'BEGIN IMMEDIATE;');
   held.child.kill();
   await held.exited;
-  assert.equal(bystander.code, 0, bystander.stderr);
-  assert.deepEqual(bystander.output, {});
-  assert.equal(stillHeld, true, 'the registry was still held when the hook returned');
-  assert.deepEqual(bootstrapTransaction(trace('bystander')), { busyTimeout: 'PRAGMA busy_timeout=0;', begin: ['start', 'failed'] });
+  const stopped = await hook;
+  assert.equal(stopped.code, 0, stopped.stderr);
+  assert.deepEqual(bootstrapTransaction(trace('owner-stop')), { busyTimeout: `PRAGMA busy_timeout=${HOOK_LOCK_WAIT_MS};`, begin: ['start', 'done'] });
+  assert.equal(stopped.output.decision, 'block');
+
+  await unwaited('bystander', { session_id: 'bystander', hook_event_name: 'Stop' });
 });
 
-test('SessionStart waits out a busy registry to save the activation of a session that owns no run', async t => {
-  const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
-  const setup = await service.setup({ host: 'codex', profile: value.profile });
-  const registry = path.join(fs.realpathSync.native(value.store), 'registry.sqlite');
-  // The registry is taken after the owner lookup and before the activation write, once everything SessionStart reads first is done.
-  let held;
-  const hook = new ReleaseService(value.store, { ...service.overrides, nativeOwner: (...args) => {
-    held = holdDatabaseSync(value.root, registry, 1500);
-    return service.overrides.nativeOwner(...args);
-  } }, { nativeHook: true });
-
-  await activate(hook, setup.registration, value.project, 'fresh');
-  assert.equal(await held.exited, 0);
-  assert.ok(Date.now() - held.heldAt >= 1500, 'the activation write outlasted the held lock');
-  assert.equal((await service.status()).activations.some(activation => activation.session === 'fresh'), true);
-});
-
-test('one registry transaction reads each run store once, however many bindings name the project', async t => {
+test('an operation reads only its own project\'s runs, however many bindings name other projects', async t => {
   const value = fixture(t);
   const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
@@ -660,7 +461,7 @@ test('one registry transaction reads each run store once, however many bindings 
     for (const project of [value.project, other]) await service.resolve(setup.registration, { session, project, entry: 'ready' });
   }
   const run = request => service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request });
-  const created = await run({ action: 'handover', mechanism: fixtureContinuation(), objective: 'fixture', authority: 'test', tasks: [{ id: 'work', title: 'Work', agreement: { source: 'test', outcome: 'fixture' } }] });
+  const created = await run(HANDOVER);
   assert.equal(created.code, 0, created.stderr);
 
   const reads = [];
@@ -670,22 +471,10 @@ test('one registry transaction reads each run store once, however many bindings 
   }
   const status = await run({ action: 'status' });
   assert.equal(status.code, 0, status.stderr);
-  assert.deepEqual(reads.filter(read => read.startsWith('readRunStore')), [], 'Diagnostics reconcile only established selected state');
-
-  reads.length = 0;
   const claimed = await run({ action: 'claim-controller', revision: JSON.parse(status.stdout).revision });
   assert.equal(claimed.code, 0, claimed.stderr);
-
-  // Canonical admission reads each project of the operating session's binding once, beside its active-run lookups, and the
-  // reconciliation after the child reads the operation's own project once for all four bindings that name it.
-  assert.deepEqual(reads.filter(read => read.startsWith('readRunStore')).sort(), ['readRunStore other', 'readRunStore project', 'readRunStore project']);
-  const owner = (await service.status()).sessions.find(binding => binding.session === 'owner');
-  assert.deepEqual(owner.runs.map(reference => reference.id), [JSON.parse(created.stdout).id]);
-
-  // Collection checks every binding's references against the same single read of each project.
-  reads.length = 0;
-  assert.deepEqual(service.collect().removed, []);
-  assert.deepEqual(reads.sort(), ['readRunStore other', 'readRunStore project']);
+  assert.ok(reads.length > 0);
+  assert.deepEqual(reads.filter(read => read !== 'readRun project'), [], 'no operation reads a run store inventory or another project');
 });
 
 test('blocking registry connections wait the longer bound while hook connections keep theirs', async t => {
@@ -694,26 +483,28 @@ test('blocking registry connections wait the longer bound while hook connections
   await service.setup({ host: 'codex', profile: value.profile });
   const timeout = (target, options) => target.registry(registry => registry.db.prepare('PRAGMA busy_timeout').get().timeout, options);
   const hookService = new ReleaseService(value.store, service.overrides, { nativeHook: true });
-  const { noticeService } = require('../internal/releases/notice');
-  assert.deepEqual([timeout(service), timeout(service, { nonblocking: true }), timeout(hookService), timeout(hookService, { nonblocking: true }), timeout(noticeService(value.store))], [LOCK_WAIT_MS, 0, HOOK_LOCK_WAIT_MS, 0, HOOK_LOCK_WAIT_MS]);
+  assert.deepEqual([timeout(service), timeout(service, { nonblocking: true }), timeout(hookService), timeout(hookService, { nonblocking: true })], [LOCK_WAIT_MS, 0, HOOK_LOCK_WAIT_MS, 0]);
   assert.ok(LOCK_WAIT_MS > 5000 && HOOK_LOCK_WAIT_MS === 5000);
   const bootstrap = fs.readFileSync(path.join(repository, 'internal/releases/bootstrap.js'), 'utf8');
   assert.equal(Number(bootstrap.match(/const LOCK_WAIT_MS = (\d+);/)[1]), LOCK_WAIT_MS, 'the import-free bootstrap mirrors the registry bound');
   assert.equal(Number(bootstrap.match(/const HOOK_LOCK_WAIT_MS = (\d+);/)[1]), HOOK_LOCK_WAIT_MS);
 });
 
-test('new-run selection preserves live ownership, explicit run identity and session pinning', async t => {
+test('an operation that continues an unfinished run uses its release, and every other operation the installed one', async t => {
   const previousId = '11111111-1111-1111-1111-111111111111';
+  const creation = { action: 'handover', tasks: [], mechanism: fixtureContinuation() };
   for (const scenario of [
-    { name: 'fresh creation after completion', status: 'complete', session: 'next', changed: true },
-    { name: 'fresh creation after stop', status: 'stopped', session: 'next', changed: true },
-    { name: 'same-session creation after completion', status: 'complete', session: 'previous', changed: false },
-    { name: 'running owner remains pinned', status: 'running', session: 'next', changed: false },
-    { name: 'uncertain stopped worker remains pinned', status: 'stopped', session: 'next', workers: [{ status: 'unverified' }], changed: false },
-    { name: 'unrecognized stopped worker remains pinned', status: 'stopped', session: 'next', workers: [{ status: 'future-status' }], changed: false },
-    { name: 'missing stopped worker status remains pinned', status: 'stopped', session: 'next', workers: [{}], changed: false },
-    { name: 'explicit completed run no longer pins an unbound session', status: 'complete', session: 'next', runId: previousId, changed: true },
-    { name: 'explicit stopped run remains pinned', status: 'stopped', session: 'next', runId: previousId, changed: false }
+    { name: 'creation after completion', status: 'complete', request: creation, pinned: false },
+    { name: 'creation after a stop', status: 'stopped', request: creation, pinned: false },
+    { name: 'creation by the previous owner after completion', status: 'complete', session: 'previous', request: creation, pinned: false },
+    { name: 'creation beside a running run', status: 'running', request: creation, pinned: false },
+    { name: 'a replay of the running run\'s acceptance', status: 'running', request: { ...creation, handoverId: 'accepted' }, pinned: true },
+    { name: 'work on a running run by another session', status: 'running', request: { action: 'advance' }, pinned: true },
+    { name: 'work on a stopped run', status: 'stopped', request: { action: 'resume' }, pinned: true },
+    { name: 'work on a stopped run with an uncertain worker', status: 'stopped', workers: [{ status: 'unverified' }], request: { action: 'resume' }, pinned: true },
+    { name: 'closing work on a run marked complete', status: 'complete', session: 'previous', request: { action: 'advance' }, pinned: false },
+    { name: 'work on an explicitly selected stopped run', status: 'stopped', runId: previousId, request: { action: 'resume' }, pinned: true },
+    { name: 'work on an explicitly selected completed run', status: 'complete', runId: previousId, request: { action: 'advance' }, pinned: false },
   ]) {
     await t.test(scenario.name, async t => {
       const value = fixture(t);
@@ -721,12 +512,16 @@ test('new-run selection preserves live ownership, explicit run identity and sess
       const setup = await service.setup({ host: 'codex', profile: value.profile });
       await activate(service, setup.registration, value.project, 'previous');
       const original = await service.resolve(setup.registration, { session: 'previous', project: value.project, entry: 'ready' });
-      service.dependencies.readRun = () => ({ id: previousId, controller: { session: 'previous' }, status: scenario.status, tasks: [{ status: 'complete' }], workers: scenario.workers ?? [], resources: { identity: original.binding.identity } });
+      const selections = [];
+      service.dependencies.readRun = (root, id) => { selections.push(id); return { id: previousId, controller: { session: 'previous' }, status: scenario.status, acceptance: { handoverId: 'accepted' }, tasks: [{ status: 'complete' }], workers: scenario.workers ?? [], resources: { identity: original.binding.identity } }; };
       state.source = packageCopy(value.root, '1.0.1');
       state.version = '1.0.1';
-      await activate(service, setup.registration, value.project, scenario.session);
-      const selected = await service.resolve(setup.registration, { session: scenario.session, project: value.project, entry: 'runtime', ...(scenario.runId !== undefined ? { runId: scenario.runId } : {}), request: { action: 'handover', tasks: [], mechanism: fixtureContinuation() } });
-      assert.equal(selected.binding.identity !== original.binding.identity, scenario.changed);
+      const session = scenario.session ?? 'next';
+      const selected = await service.resolve(setup.registration, { session, project: value.project, entry: 'runtime', ...(scenario.runId !== undefined ? { runId: scenario.runId } : {}), request: scenario.request });
+      assert.equal(selected.bundle.identity === original.binding.identity, scenario.pinned);
+      assert.deepEqual(selected.boundBy, scenario.pinned ? { kind: 'run', runId: previousId } : null);
+      assert.equal(selected.binding.identity, selected.bundle.identity, 'the session record keeps the identity it last used');
+      if (scenario.runId !== undefined) assert.equal(selections[0], scenario.runId);
     });
   }
 });
@@ -751,7 +546,7 @@ test('a waiting observer does not prevent a later writer and both retain leases'
   assert.deepEqual((await service.status()).operations, []);
 });
 
-test('bound creation after admitted completion saves the new release without changing history', async t => {
+test('bound creation after admitted completion saves the new release, keeps history and leaves the old copy in place', async t => {
   const value = fixture(t);
   const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
@@ -765,6 +560,7 @@ test('bound creation after admitted completion saves the new release without cha
     return JSON.parse(result.stdout);
   });
   const original = readRun(value.project);
+  const originalCopy = (await service.status()).bundles.find(bundle => bundle.identity === original.resources.identity);
   state.source = packageCopy(value.root, '1.0.1');
   state.version = '1.0.1';
   await activate(service, setup.registration, value.project, 'next');
@@ -776,57 +572,5 @@ test('bound creation after admitted completion saves the new release without cha
   assert.equal(current.resources.identity, next.binding.identity);
   assert.notEqual(current.resources.identity, original.resources.identity);
   assert.deepEqual(readRun(value.project, original.id).resources, original.resources);
-});
-
-test('uncertain saved worker statuses retain session and run resources', async t => {
-  for (const worker of [{ id: 'unknown', status: 'future-status' }, { id: 'missing' }]) {
-    await t.test(worker.id, async t => {
-      const value = fixture(t);
-      const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
-      const setup = await service.setup({ host: 'codex', profile: value.profile });
-      await activate(service, setup.registration, value.project, 'owner');
-      const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover', mechanism: fixtureContinuation(), objective: 'fixture', authority: 'test', tasks: [{ id: 'work', title: 'Work', agreement: { source: 'test', outcome: 'fixture' } }] } });
-      assert.equal(created.code, 0, created.stderr);
-      const run = readRun(value.project);
-      const store = new RunStore(value.project);
-      try { store.update(run.controller, run.revision, 'fixture-uncertain-worker', state => { state.status = 'stopped'; state.workers = [worker]; }); }
-      finally { store.close(); }
-      assert.throws(() => service.retire(setup.registration, { targetSession: 'owner', retireRuns: [run.id] }), error => error.code === 'run-resource-state-unavailable');
-      const binding = (await service.status()).sessions.find(entry => entry.session === 'owner');
-      assert.equal(binding.state, 'bound');
-      assert.equal(binding.runs.find(reference => reference.id === run.id).retired, false);
-    });
-  }
-});
-
-test('collection protects unreconciled workers discovered under a retired session', async t => {
-  const value = fixture(t);
-  const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
-  const setup = await service.setup({ host: 'codex', profile: value.profile });
-  await activate(service, setup.registration, value.project, 'previous');
-  const created = await service.run(setup.registration, { session: 'previous', project: value.project, entry: 'runtime', request: { action: 'handover', mechanism: fixtureContinuation(), objective: 'fixture', authority: 'test', tasks: [{ id: 'work', title: 'Work', agreement: { source: 'test', outcome: 'fixture' } }] } });
-  assert.equal(created.code, 0, created.stderr);
-  const run = readRun(value.project);
-  const original = (await service.status()).bundles.find(bundle => bundle.identity === run.resources.identity);
-  const store = new RunStore(value.project);
-  try { store.update(run.controller, run.revision, 'fixture-uncertain-worker', current => { current.status = 'complete'; current.workers = [{ id: 'worker', status: 'future-status' }]; }); }
-  finally { store.close(); }
-  state.source = packageCopy(value.root, '1.0.1');
-  state.version = '1.0.1';
-  await activate(service, setup.registration, value.project, 'next');
-  await service.resolve(setup.registration, { session: 'next', project: value.project, entry: 'ready' });
-  const registry = new Registry(value.store);
-  try {
-    registry.transaction(current => {
-      const entry = current.list('session').find(entry => entry.value.session === 'previous');
-      entry.value.state = 'retired';
-      entry.value.runs = [];
-      current.put('session', entry.key, entry.value);
-    });
-  } finally { registry.close(); }
-  const collected = service.collect();
-  assert.ok(collected.retained.includes(original.key));
-  assert.ok(fs.existsSync(original.root));
-  const reconciled = (await service.status()).sessions.find(entry => entry.session === 'previous');
-  assert.equal(reconciled.runs.find(reference => reference.id === run.id).retired, false);
+  assert.equal(fs.existsSync(originalCopy.root), true, 'no operation deletes a copy that no run uses any more');
 });
