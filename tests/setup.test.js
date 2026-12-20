@@ -10,6 +10,7 @@ const { Setup, initialize, rewriteReferences } = require('../internal/setup');
 const { analyze } = require('../skills/ready/ready');
 const { RunStore, storeFile } = require('../internal/runtime/store');
 const { transition } = require('../internal/runtime/lifecycle');
+const { hash } = require('../internal/runtime/evidence');
 const { oldStore } = require('./acceptance/harness/old-stores.cjs');
 
 function git(root, args, statuses = [0]) {
@@ -413,6 +414,38 @@ test('an ownership policy naming .claude/runs as nightshift neither moves the ol
   }
   assert.deepEqual(fs.readFileSync(old.file), before);
   assert.equal(fs.existsSync(path.join(root, '.nightshift/runs/state.sqlite')), false);
+});
+
+// Windows resolves .claude/RUNS to the lowercase folder that 3.3.x created, so that spelling names the old store too.
+test('an ownership policy that spells .claude/runs in another case does not move the old store on Windows', { skip: process.platform !== 'win32' }, t => {
+  const root = fixture(t);
+  write(root, '.claude/specs/design.md', '# Accepted behavior\n');
+  const old = oldStore(root, { version: 3, layout: 'claude', kinds: ['stopped'] });
+  const before = fs.readFileSync(old.file);
+  const setup = new Setup(root);
+  try { assert.equal(setup.apply({ ownership: { '.claude/specs': 'nightshift', '.claude/RUNS': 'nightshift' } }).status, 'complete'); } finally { setup.close(); }
+  assert.deepEqual(fs.readFileSync(old.file), before);
+  assert.deepEqual(fs.readdirSync(path.join(root, '.claude')), ['runs']);
+  assert.equal(fs.existsSync(path.join(root, '.nightshift/runs/state.sqlite')), false);
+});
+
+test('a saved journal that spells the old store move in another case does not move the old store on Windows', { skip: process.platform !== 'win32' }, t => {
+  const root = fixture(t);
+  write(root, '.claude/specs/design.md', '# Accepted behavior\n');
+  const old = oldStore(root, { version: 3, layout: 'claude', kinds: ['stopped'] });
+  const before = fs.readFileSync(old.file);
+  const options = { ownership: { '.claude/specs': 'nightshift' } };
+  const setup = new Setup(root);
+  try {
+    const { backlog, ...prepared } = setup.inspect(options);
+    const move = { source: '.claude/RUNS/state.sqlite', destination: '.nightshift/RUNS/state.sqlite', sha256: hash(before), tracked: false, ignored: false, index: null };
+    const journal = { ...prepared, files: [...prepared.files, move], directories: [...prepared.directories, '.claude/RUNS'] };
+    setup.db.prepare('INSERT INTO migration VALUES (1, ?)').run(JSON.stringify(journal));
+    assert.equal(setup.apply(options).status, 'complete');
+  } finally { setup.close(); }
+  assert.deepEqual(fs.readFileSync(old.file), before);
+  assert.equal(fs.existsSync(path.join(root, '.nightshift/runs/state.sqlite')), false);
+  assert.equal(fs.existsSync(path.join(root, '.nightshift/RUNS')), false);
 });
 
 test('undeclared non-document files mentioning only unmigrated legacy paths need no reference decision', t => {

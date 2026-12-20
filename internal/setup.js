@@ -24,6 +24,13 @@ const OWNED_DIRECTORIES = ['features', 'bugs', 'patterns', 'inbox', 'plans', 'sp
 // Paths of an old run store that a 3.3.x setup journal may still name; v4 setup leaves them alone.
 const OLD_RUNS = '.claude/runs/';
 
+// Windows resolves every spelling of the old runs folder's case to the same directory, so each spelling names the old store.
+function isOldRunsPath(relative) {
+  const spelled = `${relative}/`;
+
+  return process.platform === 'win32' ? spelled.toLowerCase().startsWith(OLD_RUNS) : spelled.startsWith(OLD_RUNS);
+}
+
 const LITERAL_PATHSPEC_COMMANDS = ['ls-files', 'add'];
 
 function git(root, args, allowed = [0], input) {
@@ -119,7 +126,7 @@ function inventory(root, ownership = {}) {
     if (visited.has(relative)) return;
     visited.add(relative);
     // Setup never moves a run store (commitment 1), even when an ownership policy names the old one as Nightshift's.
-    if (`${relative}/`.startsWith(OLD_RUNS)) return;
+    if (isOldRunsPath(relative)) return;
     const target = projectFile(root, relative);
     if (!fs.existsSync(target)) return;
     if (isLockName(path.basename(target))) {
@@ -162,7 +169,7 @@ function excludedReference(file, policy) {
   const isReviewModel = process.platform === 'win32' ? file.toLowerCase() === REVIEW_MODEL_PATH.toLowerCase() : file === REVIEW_MODEL_PATH;
   if (isReviewModel) return true;
 
-  return ['.tmp/', '.nightshift/setup/', '.nightshift/runs/', '.claude/runs/'].some(prefix => file.startsWith(prefix)) || ['AGENTS.md', 'CLAUDE.md', '_AGENTS.md', '_CLAUDE.md'].includes(file) || matchesPurpose(file, policy.excludeReferences ?? []);
+  return isOldRunsPath(file) || ['.tmp/', '.nightshift/setup/', '.nightshift/runs/'].some(prefix => file.startsWith(prefix)) || ['AGENTS.md', 'CLAUDE.md', '_AGENTS.md', '_CLAUDE.md'].includes(file) || matchesPurpose(file, policy.excludeReferences ?? []);
 }
 
 // Migration moves backlog files, so no v4 run may be writing while it does. Old stores are not read: their sessions are not supported.
@@ -271,7 +278,7 @@ class Setup {
     }
     this.assertJournalRoot(state);
     // A journal that a 3.3.x setup left may still name the move of an old run store; v4 setup neither copies nor removes it.
-    state = { ...state, files: state.files.filter(move => !move.source.startsWith(OLD_RUNS)), directories: state.directories.filter(directory => !`${directory}/`.startsWith(OLD_RUNS)) };
+    state = { ...state, files: state.files.filter(move => !isOldRunsPath(move.source)), directories: state.directories.filter(directory => !isOldRunsPath(directory)) };
     const policy = state.policy ?? migrationPolicy({});
     for (const key of ['ownership', 'excludeReferences', 'historicalReferences', 'activeReferences']) if (options[key] !== undefined) requireCondition(require('node:util').isDeepStrictEqual(options[key], policy[key]), 'migration-policy-drift', 'Resume using the saved ownership and reference policy; reconcile conflicting instructions first');
     const remaining = () => {
@@ -434,7 +441,7 @@ class Setup {
         rules.push(ignorePath(move.destination));
       }
     }
-    if (!state.directories.includes('.claude/runs')) rules.push('/.nightshift/runs/');
+    rules.push('/.nightshift/runs/');
     for (const directory of state.directoryPolicies ?? []) {
       const ignored = git(this.root, ['check-ignore', '--no-index', '-q', '--', directory.destination + '/'], [0, 1]).status === 0;
       if (directory.ignored && !ignored) rules.push(ignorePath(directory.destination) + '/');
