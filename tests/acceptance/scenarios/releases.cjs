@@ -174,6 +174,21 @@ async function codexGoal(context) {
   fact('continuation', status.ok ? { verified: status.value.continuation?.verified, kind: status.value.continuation?.kind } : null);
 }
 
+// A run marked complete whose report awaits its confirmation and whose follow-up awaits triage, then an update: the owner's closing
+// work and the confirmation of the report use the installed release (commitment 16).
+async function completeRunAfterUpdate(context) {
+  const { api, fact } = context;
+  await begin(context);
+  await settledDelivery(context, 'owner', 'complete with closing left', { followup: true, deliverReport: false });
+  fact('before', await runRelease(context, 'owner'));
+  const installed = api.laterVersion();
+  api.update(installed);
+  await api.setup();
+  fact('installed', installed);
+  fact('closing', await served(context, 'resolve the follow-up after the update', 'owner', { action: 'resolve-followup', followupId: 'later', decision: 'Track it in the backlog', authority: 'User: "track it"' }));
+  fact('confirmation', await served(context, 'confirm the report after the update', 'owner', { action: 'report-delivered', authority: 'User: "thanks"' }));
+}
+
 // The next new run after an update uses the updated release, and its handover says which release that is, since the session may have
 // loaded the skills of the earlier release.
 async function nextRunAfterUpdate(context) {
@@ -193,4 +208,4 @@ async function nextRunAfterUpdate(context) {
   fact('announced', created.ok ? contract.creationRelease(created.value) : null);
 }
 
-module.exports = { codexGoal, disabledPlugin, install3x, laterReleaseCloses, nextRunAfterUpdate, replace3x, takeoverOtherRelease, updateDuringRun };
+module.exports = { codexGoal, completeRunAfterUpdate, disabledPlugin, install3x, laterReleaseCloses, nextRunAfterUpdate, replace3x, takeoverOtherRelease, updateDuringRun };

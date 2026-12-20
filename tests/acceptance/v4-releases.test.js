@@ -38,6 +38,15 @@ test('a later release closes a run that its own release cannot close (3.3.58 alr
   assert.equal(facts.close.close?.ok, true, expected('the installed release closes the run', facts.close));
 });
 
+test('after an update, the installed release serves the closing work and the report confirmation of a run marked complete', async t => {
+  const facts = await candidateFacts(t, MODULE, 'completeRunAfterUpdate');
+  assert.ok(facts.before && facts.before !== facts.installed, `SETUP: the run did not start on a release other than the one installed after the update: ${JSON.stringify(facts)}`);
+  assert.equal(facts.closing.ok, true, expected('the owner resolves the follow-up after the update', facts.closing));
+  assert.equal(facts.closing.release, facts.installed, expected(`the installed release ${facts.installed} serves the closing work`, facts.closing));
+  assert.equal(facts.confirmation.ok, true, expected('the owner records the report confirmation after the update', facts.confirmation));
+  assert.equal(facts.confirmation.release, facts.installed, expected(`the installed release ${facts.installed} serves the report confirmation`, facts.confirmation));
+});
+
 test('setup replaces the hooks of 3.3.x, leaves its records and copies unchanged, and keeps a copy that no run uses', async t => {
   const work = workFolder(t, 'replace3x');
   const shared = { shared: 'shared', host: 'claude' };
