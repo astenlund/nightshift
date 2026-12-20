@@ -390,8 +390,8 @@
     },
     {
       "path": "internal/runtime/reminders.js",
-      "bytes": 12373,
-      "sha256": "4e42abc14d1221d9b547a65ee1d8ac2b066c03c43c7db28ac1d6aa2332c5c6e0"
+      "bytes": 12753,
+      "sha256": "7a016eefde2ee8c974020ac031e137bc8dbb23ea19dc85213303f91ad6e9c373"
     },
     {
       "path": "internal/runtime/report-delivery.js",
@@ -520,8 +520,8 @@
     },
     {
       "path": "internal/setup.js",
-      "bytes": 31935,
-      "sha256": "ba5a052488f2bb4754f0d614acbf6ea7e236f0cea597ce591a3580810e474043"
+      "bytes": 32106,
+      "sha256": "8c48b6ee5822018bb5a7192e08b8f9db3e8f6e950ee9dd5ee2af7b252283fc96"
     },
     {
       "path": "internal/template-text/compose.js",

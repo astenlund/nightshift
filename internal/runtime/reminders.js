@@ -36,11 +36,16 @@ function credits(state) {
     if (Object.hasOwn(value, '$artifact')) return value.$artifact;
     try { return progress.fingerprint(progress.snapshotIdentity(value)); } catch { return progress.fingerprint(value); }
   };
+  // A malformed spec snapshot, which spec readiness reports in its own place, must not refuse the save that this derivation runs in, so
+  // the task's context then names the task without the snapshot.
+  const requirementContext = task => {
+    try { return progress.requirementContext(task, value => value); } catch { return { id: task.id, kind: task.kind ?? 'code', specContent: 'unreadable' }; }
+  };
   // Every credit names what a step established, never an id the runtime generated, so a repeated identical step adds none.
   const targets = state.closing?.docs ? [...state.tasks, state.closing.docs] : state.tasks;
   for (const task of targets) {
     const closing = task.kind === 'closing';
-    const context = closing ? { closing: task.occurrence ?? null } : progress.requirementContext(task, value => value);
+    const context = closing ? { closing: task.occurrence ?? null } : requirementContext(task);
     if (!closing) add('execution-commitments', context);
     if (task.status === 'active' || task.status === 'complete') add('task-started', context);
     if (!closing) {
