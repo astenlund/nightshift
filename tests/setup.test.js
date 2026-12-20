@@ -7,10 +7,9 @@ const { spawnSync } = require('node:child_process');
 const test = require('node:test');
 const { Setup, initialize, rewriteReferences } = require('../internal/setup');
 const { analyze } = require('../skills/ready/ready');
-const { RunStore } = require('../internal/runtime/store');
+const { RunStore, storeFile } = require('../internal/runtime/store');
 const { transition } = require('../internal/runtime/lifecycle');
-const { executeWithFixtureController: execute } = require('./fixtures/controller-claim');
-const { fixtureContinuation } = require('./fixtures/continuation');
+const { oldStore } = require('./acceptance/harness/old-stores.cjs');
 
 function git(root, args, statuses = [0]) {
   const result = spawnSync('git', args, { cwd: root, windowsHide: true, encoding: 'utf8' });
@@ -31,12 +30,6 @@ function write(root, file, content) {
   const target = path.join(root, file);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, content);
-}
-
-// Releases before 3.3.10 wrote no runtime project lock, so a legacy store built with the current runtime sheds the one it created.
-function closeLegacyStore(root, store) {
-  store.close();
-  fs.rmSync(path.join(root, '.claude/runs/write-ownership.sqlite'));
 }
 
 test('nonlocal namespaces are preserved before filesystem dot-segment normalization', t => {
@@ -310,7 +303,7 @@ test('literal Git identities and escaped ignore rules preserve bracketed filenam
   assert.equal(git(root, ['ls-files', '--error-unmatch', '--', '.nightshift/features/a.md']).status, 0);
 });
 
-for (const name of ['plans', 'inbox', 'runs']) {
+for (const name of ['plans', 'inbox']) {
   test(`migration retains ${name} visibility exceptions and future ignore patterns`, t => {
     const root = fixture(t);
     write(root, '.gitignore', `/.claude/${name}/*\r\n!/.claude/${name}/keep.md\r\n`);
@@ -336,7 +329,7 @@ test('fresh and partial initialization is idempotent and validated by the real p
   assert.deepEqual(first.backlog.structuralErrors, []);
   assert.deepEqual(first.backlog.notices, []);
   assert.ok(fs.existsSync(path.join(root, '.nightshift/FEATURES.md')));
-  assert.equal(git(root, ['check-ignore', '-q', '.nightshift/runs/state.sqlite'], [0, 1]).status, 0);
+  assert.equal(git(root, ['check-ignore', '-q', '.nightshift/runs/store-v4.sqlite'], [0, 1]).status, 0);
   assert.equal(fs.statSync(path.join(root, '.nightshift/inbox')).isDirectory(), true);
   assert.deepEqual(fs.readdirSync(path.join(root, '.nightshift/inbox')), []);
   assert.equal(first.inbox.choice, 'undecided');
@@ -385,36 +378,40 @@ test('migration repairs reference definitions, moved relative links and explicit
   assert.equal(fs.readFileSync(path.join(root, '.nightshift/features/a.md'), 'utf8'), '# A\n\n[Settings](../../.claude/settings.json) [Sibling](b.md)\n');
 });
 
-test('a migrated stopped run keeps current paths and original history and admits engineering after resumption', async t => {
+test('migration leaves an old run store in .claude/runs where it is, byte for byte, and the next handover reports its unfinished work', t => {
   const root = fixture(t);
   write(root, '.claude/specs/design.md', '# Accepted behavior\n');
-  const actor = { host: 'codex', session: 'owner' };
-  const legacy = new RunStore(root, { create: true, legacy: true });
-  legacy.create({ objective: 'Accepted behavior', authority: 'User', controller: actor, tasks: [{ id: 'code', title: 'Code', agreement: { source: 'User', outcome: 'Accepted behavior', spec: '.claude/specs/design.md', specReviewed: true } }] });
-  legacy.update(actor, 0, 'pause', state => {
-    state.followups.push({ id: 'spec-directory', context: 'Later spec discussion', recommendation: 'Preserve route', route: '.claude/specs', status: 'pending' });
-    state.workers.push({ id: 'finished-writer', session: 'writer', role: 'implementer', assignment: 'Write spec', writes: ['.claude/specs'], status: 'stopped' });
-    transition(state, { action: 'stop', kind: 'user-stop', reason: 'User authorized migration pause' });
-  });
-  closeLegacyStore(root, legacy);
+  const old = oldStore(root, { version: 3, layout: 'claude', kinds: ['stopped', 'running'] });
+  const before = fs.readFileSync(old.file);
   const setup = new Setup(root);
-  try { setup.apply({ ownership: { '.claude/specs': 'nightshift' } }); } finally { setup.close(); }
-  const store = new RunStore(root);
-  const act = request => execute(root, { actor, revision: store.read().revision, ...request });
+  try { assert.equal(setup.apply({ ownership: { '.claude/specs': 'nightshift' } }).status, 'complete'); } finally { setup.close(); }
+  assert.equal(fs.readFileSync(path.join(root, '.nightshift/specs/design.md'), 'utf8'), '# Accepted behavior\n');
+  assert.deepEqual(fs.readFileSync(old.file), before);
+  assert.deepEqual(fs.readdirSync(path.join(root, '.claude/runs')), ['state.sqlite']);
+  assert.equal(fs.existsSync(path.join(root, '.nightshift/runs/state.sqlite')), false);
+  const store = new RunStore(root, { create: true });
   try {
-    assert.equal(store.read().tasks[0].agreement.spec, '.nightshift/specs/design.md');
-    assert.equal(store.read().followups[0].route, '.nightshift/specs');
-    assert.deepEqual(store.read().workers[0].writes, ['.nightshift/specs']);
-    assert.equal(store.history(store.read().id)[0].state.tasks[0].agreement.spec, '.claude/specs/design.md');
-    assert.equal(store.history(store.read().id)[1].state.followups[0].route, '.claude/specs');
-    assert.deepEqual(store.history(store.read().id)[1].state.workers[0].writes, ['.claude/specs']);
-    await act({ action: 'resume', authority: 'User-authorized migration resumption' });
-    await act({ action: 'continuation', mechanism: fixtureContinuation(actor.host) });
-    // A record from an earlier release carries no acknowledgement obligation, and engineering needs none after resumption.
-    await act({ action: 'add-spec-review', taskId: 'code' });
-    assert.equal(store.read().status, 'running');
-    assert.equal(store.read().tasks[0].specReviewTaskId, 'code-governing-spec');
+    const input = { objective: 'Work on v4', authority: 'User', controller: { host: 'codex', session: 'owner' }, tasks: [{ id: 'task', title: 'Task', agreement: { source: 'User', outcome: 'Required behavior' } }] };
+    assert.throws(() => store.create(input), error => error.code === 'old-store-unfinished' && old.ids.every(id => error.message.includes(id)) && error.message.includes('.claude/runs/state.sqlite'));
   } finally { store.close(); }
+  assert.equal(fs.existsSync(storeFile(root, 'delivery')), true);
+  assert.deepEqual(fs.readFileSync(old.file), before);
+});
+
+// An ownership policy that a user or a 3.3.x journal gave names the old run store as Nightshift's; setup still never moves it, and it
+// does not refuse every later run with new-legacy-content because the store stays where it is.
+test('an ownership policy naming .claude/runs as nightshift neither moves the old store nor makes setup refuse again', t => {
+  const root = fixture(t);
+  write(root, '.claude/specs/design.md', '# Accepted behavior\n');
+  const old = oldStore(root, { version: 3, layout: 'claude', kinds: ['stopped'] });
+  const before = fs.readFileSync(old.file);
+  const options = { ownership: { '.claude/specs': 'nightshift', '.claude/runs': 'nightshift' } };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const setup = new Setup(root);
+    try { assert.equal(setup.apply(options).status, 'complete', `attempt ${attempt + 1}`); } finally { setup.close(); }
+  }
+  assert.deepEqual(fs.readFileSync(old.file), before);
+  assert.equal(fs.existsSync(path.join(root, '.nightshift/runs/state.sqlite')), false);
 });
 
 test('undeclared non-document files mentioning only unmigrated legacy paths need no reference decision', t => {
@@ -503,38 +500,27 @@ test('conflicting destinations and changed sources remain untouched', t => {
   assert.equal(fs.readFileSync(path.join(root, '.nightshift/BUGS.md'), 'utf8'), '# Existing destination\r\n');
 });
 
-test('unfinished run migration preserves state and refuses active writers', t => {
+test('migration refuses while a v4 run is writing and proceeds once it stops, while a finished old store neither blocks nor moves', t => {
   const root = fixture(t);
-  const legacy = new RunStore(root, { create: true, legacy: true });
+  write(root, '.claude/QUICK_WINS.md', '# Quick wins\r\n\r\n## Open\r\n\r\nNothing tracked yet.\r\n');
+  const old = oldStore(root, { version: 2, layout: 'claude', kinds: ['complete'] });
+  const before = fs.readFileSync(old.file);
   const actor = { host: 'claude', session: 'owner' };
-  legacy.create({ objective: 'Unfinished accepted work', authority: 'User handover', controller: actor, tasks: [{ id: 'task', title: 'Task', agreement: { source: 'User', outcome: 'Required behavior' } }] });
-  assert.throws(() => new RunStore(root, { create: true }), { code: 'legacy-run-state' });
-  assert.equal(fs.existsSync(path.join(root, '.nightshift/runs/state.sqlite')), false);
-  let setup = new Setup(root);
-  try { assert.throws(() => setup.apply(), { code: 'active-writer' }); }
-  finally { setup.close(); }
-  legacy.update(actor, 0, 'preserve-incomplete-work', state => {
-    state.tasks[0].findings.push({ id: 'unresolved', consequence: 'Unfixed sibling behavior', evidence: 'Recorded counterexample', disposition: 'implement', repaired: false });
-    state.tasks[0].checks.push({ name: 'earlier regression check', passed: false, output: 'Sibling still fails' });
-    state.workers.push({ id: 'old-worker', role: 'implementer', session: 'worker', writes: ['src/component'], status: 'stopped', evidence: 'Process ended before migration' });
-    transition(state, { action: 'stop', kind: 'user-stop', reason: 'Authorized migration pause' });
-  });
-  const before = legacy.read();
-  closeLegacyStore(root, legacy);
-  setup = new Setup(root);
-  try { assert.equal(setup.apply().status, 'complete'); }
-  finally { setup.close(); }
-  const migrated = new RunStore(root);
+  const store = new RunStore(root, { create: true });
   try {
-    assert.equal(migrated.read().id, before.id);
-    assert.equal(migrated.read().objective, before.objective);
-    assert.deepEqual(migrated.read().tasks[0].findings, before.tasks[0].findings);
-    assert.deepEqual(migrated.read().tasks[0].checks, before.tasks[0].checks);
-    assert.equal(migrated.read().homeMigration.to, '.nightshift');
-    assert.equal(migrated.read().tasks[0].status, 'pending');
-    assert.equal(migrated.history(before.id).length, 3);
-    assert.deepEqual(migrated.history(before.id)[1].state, before);
-  } finally { migrated.close(); }
+    store.create({ objective: 'Unfinished accepted work', authority: 'User handover', controller: actor, tasks: [{ id: 'task', title: 'Task', agreement: { source: 'User', outcome: 'Required behavior' } }] });
+    let setup = new Setup(root);
+    try { assert.throws(() => setup.apply(), { code: 'active-writer' }); }
+    finally { setup.close(); }
+    assert.equal(fs.existsSync(path.join(root, '.claude/QUICK_WINS.md')), true);
+    store.update(actor, store.read().revision, 'pause', state => transition(state, { action: 'stop', kind: 'user-stop', reason: 'Authorized migration pause' }));
+    setup = new Setup(root);
+    try { assert.equal(setup.apply().status, 'complete'); }
+    finally { setup.close(); }
+    assert.equal(store.read().status, 'stopped');
+  } finally { store.close(); }
+  assert.equal(fs.existsSync(path.join(root, '.nightshift/QUICK_WINS.md')), true);
+  assert.deepEqual(fs.readFileSync(old.file), before);
 });
 
 function stagedBlob(root, file) {

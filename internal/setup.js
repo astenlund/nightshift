@@ -118,6 +118,8 @@ function inventory(root, ownership = {}) {
   const visit = relative => {
     if (visited.has(relative)) return;
     visited.add(relative);
+    // Setup never moves a run store (commitment 1), even when an ownership policy names the old one as Nightshift's.
+    if (`${relative}/`.startsWith(OLD_RUNS)) return;
     const target = projectFile(root, relative);
     if (!fs.existsSync(target)) return;
     if (isLockName(path.basename(target))) {
