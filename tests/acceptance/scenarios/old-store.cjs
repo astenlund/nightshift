@@ -173,6 +173,29 @@ async function interruptedFrom3x(context) {
   bytes();
 }
 
+// Run by 3.3.58 first: compact-history of a store that holds only a finished record, with the first rename of the swap blocked, so the
+// original stays under its usual name beside the verified build. The interruption is then the only reason for a v4 handover to wait.
+async function interruptFirstRename3x(context) {
+  const { api, step, fact } = context;
+  const { file } = oldStore(api.project, { version: 2, kinds: ['complete'] });
+  await begin(context);
+  process.env.ACCEPTANCE_BLOCKED_RENAME = 'first';
+  api.preloadMigration(path.join(__dirname, '../harness/blocked-swap.cjs'));
+  const compaction = await step('compact-history with the first rename blocked', () => api.migration('owner', { action: 'compact-history', store: 'delivery' }));
+  api.preloadMigration(null);
+  delete process.env.ACCEPTANCE_BLOCKED_RENAME;
+  fact('left', { compaction: compaction.ok ? null : compaction.code, store: fs.existsSync(file), backup: fs.existsSync(file + '.pre-compaction'), build: fs.existsSync(file + '.compacting') });
+}
+
+// Run by 3.3.58 after interruptCompaction3x: a 3.3.58 handover after the interrupted second rename creates a fresh store beside the
+// backup and the build, so the backup's unfinished record no longer sits under the usual name.
+async function freshStoreAfterSwap3x(context) {
+  const { api, must, fact } = context;
+  await begin(context);
+  fact('fresh', (await must('handover beside the interrupted swap', () => api.runtime('owner', handoverRequest(api)))).id);
+  fact('store', fs.existsSync(STORE(api)));
+}
+
 // A store that is busy for a moment is read again once the lock goes, so its unfinished work is reported as for a store that was never
 // busy, and the busy moment itself is not reported.
 async function busy(context) {
@@ -195,6 +218,20 @@ async function busy(context) {
   fact('reads', api.lockedReads(trace, relative));
 }
 
+// An old store that stays locked through every retry: the holder keeps the lock until the handover has answered.
+async function busyThroughRetries(context) {
+  const { api, step, fact } = context;
+  const { id } = oldStore(api.project, { version: 2, kinds: ['stopped'] });
+  fact('oldId', id);
+  await begin(context);
+  const done = path.join(context.work, 'busy-through-retries.done');
+  const lock = api.holdLock('.nightshift/runs/state.sqlite', 120000, 'exclusive', { release: done });
+  await lock.held;
+  fact('first', outcome(await step('handover while the old store stays busy', () => api.runtime('owner', handoverRequest(api)))));
+  fs.writeFileSync(done, '');
+  fact('heldThrough', (await lock.exited) === 0);
+}
+
 // A new review context waits for the decision as a handover does.
 async function reviewContext(context) {
   const { api, step, fact } = context;
@@ -206,4 +243,4 @@ async function reviewContext(context) {
   fact('second', outcome(await step('open review after decision', () => api.runtime('owner', opening()))));
 }
 
-module.exports = { busy, decideOldWork, finishedOnly, interruptCompaction3x, interruptedFrom3x, laterWork3x, nextHandover, reviewContext, stoppedWork3x, unfinished, unfinishedFrom3x, unreadable, writeFinished3x, writeUnfinished3x };
+module.exports = { busy, busyThroughRetries, decideOldWork, finishedOnly, freshStoreAfterSwap3x, interruptCompaction3x, interruptFirstRename3x, interruptedFrom3x, laterWork3x, nextHandover, reviewContext, stoppedWork3x, unfinished, unfinishedFrom3x, unreadable, writeFinished3x, writeUnfinished3x };

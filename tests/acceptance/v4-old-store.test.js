@@ -86,12 +86,39 @@ test('a compaction swap that 3.3.58 left interrupted is reported with the work i
   assert.match(facts.first.message, contract.INTERRUPTED_COMPACTION, expected('the report mentions the interrupted compaction or its backup file', facts.first));
 });
 
+test('a compaction whose first rename 3.3.58 left blocked is reported beside a store of finished records and settled by the decision', async t => {
+  const { written, facts } = await fromBaseline(t, 'interruptedFirstRename', 'interruptFirstRename3x', 'interruptedFrom3x');
+  assert.deepEqual(written.left, { compaction: 'compaction-swap-incomplete', store: true, backup: false, build: true }, `SETUP: 3.3.58 did not leave the original beside its build: ${JSON.stringify(written)}`);
+  // The store holds only a finished record, so the interruption is the only reason for the handover to wait.
+  assertReportedAndSettled(facts, [], 'a handover beside an interrupted compaction');
+  assert.match(facts.first.message, contract.INTERRUPTED_COMPACTION, expected('the report mentions the interrupted compaction or its build file', facts.first));
+});
+
+test('a backup that an interrupted swap left beside a fresh 3.3.58 store is reported with the work it holds', async t => {
+  const work = workFolder(t, 'freshStoreAfterSwap');
+  const run = async (build, name) => requireTranscript(await runScenario(builds[build](), { module: MODULE, name }, work, SHARED)).facts;
+  const interrupted = await run('baseline', 'interruptCompaction3x');
+  const fresh = await run('baseline', 'freshStoreAfterSwap3x');
+  const facts = await run('candidate', 'interruptedFrom3x');
+  assert.equal(interrupted.left.compaction, 'compaction-swap-incomplete', `SETUP: 3.3.58 did not leave an interrupted swap: ${JSON.stringify(interrupted)}`);
+  assert.ok(fresh.fresh && fresh.store, `SETUP: 3.3.58 did not create a fresh store beside the interrupted swap: ${JSON.stringify(fresh)}`);
+  assertWaits(facts.first, [interrupted.left.id], 'a handover over a backup beside a fresh store');
+  assert.match(facts.first.message, contract.INTERRUPTED_COMPACTION, expected('the report mentions the interrupted compaction or its backup file', facts.first));
+});
+
 test('an old store that is busy for a moment is read again and its unfinished work reported', async t => {
   const facts = await candidateFacts(t, MODULE, 'busy');
   assert.ok(facts.lockMet && facts.reads.met, `SETUP: no statement of the handover met the lock on the old store, by failing or by waiting until the lock was let go, so the case did not test a busy read: ${JSON.stringify(facts.reads)}`);
   // A handover that took the busy store for an absent one would proceed as if the project had no history.
   assertWaits(facts.first, [facts.oldId], 'a handover over a busy old store with unfinished work');
   assert.equal(facts.reads.readAfter, true, expected('the runtime read the old store\'s rows after the lock was let go', facts.reads));
+});
+
+test('an old store that stays busy after the retries is refused with a request to retry and no decision to leave its work', async t => {
+  const facts = await candidateFacts(t, MODULE, 'busyThroughRetries');
+  assert.ok(facts.heldThrough, `SETUP: the lock holder did not keep the old store locked until the handover answered: ${JSON.stringify(facts)}`);
+  assert.equal(facts.first.code, contract.OLD_STORE_BUSY, expected('the handover is refused because the old store stays busy', facts.first));
+  assert.ok(!(facts.first.ways ?? []).includes(contract.LEAVE_OLD_WORK), expected('the refusal offers no decision to leave work it could not list', facts.first));
 });
 
 test('a new review context waits for the decision as a handover does', async t => {
