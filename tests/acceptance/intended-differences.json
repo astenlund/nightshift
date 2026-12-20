@@ -89,6 +89,17 @@
       "approved": true
     },
     {
+      "id": "hook-evidence-at-creation",
+      "kind": "value",
+      "host": "*",
+      "steps": ["handover", "next handover"],
+      "path": "fields.hookEvidence",
+      "baseline": "<absent>",
+      "candidate": { "state": "unconfirmed", "reason": "no-stop-yet" },
+      "reason": "Commitment 11: the handover tells the user when no SessionStart event shows that the hooks run, so the creation result carries the hook evidence that the handover skill reads. The creation result carries no brief, so hook-evidence-field, which finds its steps by the brief's next field, does not cover it. In the delivery sequence the session has recorded SessionStart and no Stop at creation, so the only correct value is unconfirmed with the reason no-stop-yet. The user approved this entry on 2026-12-20, after the cut landed.",
+      "approved": true
+    },
+    {
       "id": "reminder-accounting-marker",
       "kind": "value",
       "host": "*",
