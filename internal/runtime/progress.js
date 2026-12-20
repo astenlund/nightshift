@@ -203,4 +203,4 @@ function controlDelta(before, after) {
   return delta;
 }
 
-module.exports = { HASH, MAX_CREDITS, MAX_FRONTIER_BYTES, MAX_RECOVERY_REVISIONS, MAX_RECOVERY_BYTES, canonical, fingerprint, encodedHash, snapshotIdentity, validMarker, validateFrontier, validReminder, reminderHash, closingBinding, validClosingBinding, establishClosingContext, captureClosingBinding, validateClosingTransition, requirementContext, findingSubject, semanticFacts, achievements, controlDelta };
+module.exports = { HASH, MAX_CREDITS, MAX_FRONTIER_BYTES, MAX_RECOVERY_REVISIONS, MAX_RECOVERY_BYTES, canonical, fingerprint, encodedHash, snapshotIdentity, validMarker, validateFrontier, validReminder, reminderHash, closingBinding, validClosingBinding, establishClosingContext, captureClosingBinding, validateClosingTransition, requirementContext, findingSubject, usableReview, semanticFacts, achievements, controlDelta };

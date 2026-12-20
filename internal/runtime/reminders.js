@@ -36,6 +36,7 @@ function credits(state) {
     if (Object.hasOwn(value, '$artifact')) return value.$artifact;
     try { return progress.fingerprint(progress.snapshotIdentity(value)); } catch { return progress.fingerprint(value); }
   };
+  // Every credit names what a step established, never an id the runtime generated, so a repeated identical step adds none.
   const targets = state.closing?.docs ? [...state.tasks, state.closing.docs] : state.tasks;
   for (const task of targets) {
     const closing = task.kind === 'closing';
@@ -48,26 +49,38 @@ function credits(state) {
     }
     for (const check of task.checks ?? []) {
       if (check.passed !== true || check.inputsUnchanged !== true || check.exitCode !== 0 || check.error || check.pending) continue;
-      add('verification', context, { executable: check.executable, args: check.args, snapshot: identity(check.snapshot) });
+      add('verification', context, { executable: check.executable, args: check.args, resourceMode: check.resourceMode ?? 'inherit', snapshot: identity(check.snapshot) });
     }
     for (const review of task.reviews ?? []) {
-      if (review.relevance || review.status !== 'complete') continue;
-      add(review.continues ? 'repair-assessment' : 'fresh-assessment', context, { requestId: review.requestId, snapshot: identity(review.snapshot) });
+      if (!progress.usableReview(review, task)) continue;
+      add(review.continues ? 'repair-assessment' : 'fresh-assessment', context, { kind: review.kind ?? task.kind, dimensions: [...new Set(review.dimensions ?? [])].sort(), coveredTasks: [...new Set(review.coveredTaskIds ?? [task.id])].sort(), snapshot: identity(review.snapshot), surrounding: review.contextSnapshot ? identity(review.contextSnapshot) : null });
     }
     for (const finding of task.findings ?? []) {
-      const subject = { context, finding: finding.id };
-      if (finding.validation && ['confirmed', 'refuted'].includes(finding.validation.verdict)) add('finding-validated', subject, { verdict: finding.validation.verdict, snapshot: identity(finding.validation.snapshot) });
-      if (finding.disposition) add('finding-disposed', subject, { disposition: finding.disposition, classification: finding.obligation?.classification ?? null });
-      if (finding.repaired === true && finding.disposition === 'implement') add('finding-repaired', subject, finding.repairRevision ?? null);
-      for (const closure of finding.closures ?? []) if (closure.closed === true) add('repair-closed', subject, closure.requestId ?? null);
+      const owner = (task.reviews ?? []).find(review => review.requestId === finding.raisedBy?.requestId);
+      if (!owner || (owner.revision ?? -1) < (task.requirementsRevision ?? 0)) continue;
+      const subject = { context, finding: progress.findingSubject(finding), assessment: { kind: owner.kind ?? task.kind, snapshot: identity(owner.snapshot) } };
+      const validation = finding.validation;
+      if (validation?.attributionVerified === true && ['confirmed', 'refuted'].includes(validation.verdict)) {
+        add('finding-validated', subject, { verdict: validation.verdict, snapshot: identity(validation.snapshot) });
+        if (finding.disposition) add('finding-disposed', subject, { disposition: finding.disposition, classification: finding.obligation?.classification ?? null, verdict: validation.verdict, snapshot: identity(validation.snapshot) });
+      }
+      if (finding.repaired === true && finding.disposition === 'implement') add('finding-repaired', subject);
+      if (finding.repaired === true && !finding.pendingClosure) {
+        for (const closure of finding.closures ?? []) {
+          const assessment = (task.reviews ?? []).find(review => review.requestId === closure.requestId);
+          if (closure.closed === true && closure.revision > (finding.repairRevision ?? -1) && assessment?.continues && progress.usableReview(assessment, task)) add('repair-closed', subject, identity(assessment.snapshot));
+        }
+      }
     }
   }
+  // A closing step counts once for the closing record it belongs to, whatever its text.
   const closing = state.closing;
-  if (closing?.retrospectiveEvidence) add('retrospective', null, closing.retrospectiveEvidence);
-  if (progress.HASH.test(closing?.reportEvidence?.sha256 ?? '')) add('report', null, closing.reportEvidence.sha256);
-  if (progress.HASH.test(closing?.reportEvidence?.sha256 ?? '') && validReportDelivery(state, closing.reportEvidence.sha256)) add('report-delivered', null, closing.reportEvidence.sha256);
-  if (closing?.triageEvidence) add('triage', null, closing.triageEvidence);
-  for (const followup of state.followups ?? []) if (followup.status === 'resolved' && followup.decision) add('followup-resolved', followup.id, { decision: followup.decision, route: followup.route ?? null });
+  const closingContext = { closing: closing?.docs?.occurrence ?? null };
+  if (closing?.retrospectiveEvidence) add('retrospective', closingContext);
+  if (progress.HASH.test(closing?.reportEvidence?.sha256 ?? '')) add('report', closingContext, closing.reportEvidence.sha256);
+  if (progress.HASH.test(closing?.reportEvidence?.sha256 ?? '') && validReportDelivery(state, closing.reportEvidence.sha256)) add('report-delivered', closingContext, closing.reportEvidence.sha256);
+  if (closing?.triageEvidence) add('triage', closingContext);
+  for (const followup of state.followups ?? []) if (followup.status === 'resolved' && followup.decision) add('followup-resolved', { title: followup.title, context: followup.context }, { decision: followup.decision, route: followup.route ?? null });
 
   return facts;
 }
