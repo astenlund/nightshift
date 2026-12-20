@@ -64,7 +64,19 @@ class Registry {
       const empty = version === 0 && !this.db.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get();
       requireValue(version === 1 || version === 0 && (options.create || empty), 'unsupported-release-store', 'Retained registry schema is unsupported');
       if (version === 0) this.db.exec('BEGIN IMMEDIATE; CREATE TABLE records (kind TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(kind,key)); PRAGMA user_version=1; COMMIT;');
+      requireValue(!this.earlierRelease(), 'earlier-release-store', 'This retained store holds the records of Nightshift 3.3.x, which v4 keeps apart and never opens as its own; name another store, or omit the store to use the v4 default');
     } catch (error) { this.db.close(); throw error; }
+  }
+
+  // Whether the registry belongs to 3.3.x, whose registry uses the same protocol version (commitment 17). Only 3.3.x writes activation
+  // records, and every v4 registration names the one v4 bootstrap path, where a 3.3.x one names a launcher under launchers/<hash>/.
+  earlierRelease() {
+    if (this.db.prepare("SELECT 1 FROM records WHERE kind IN ('activation','activation-failure') LIMIT 1").get()) return true;
+    return this.db.prepare("SELECT value FROM records WHERE kind='registration'").all().some(row => {
+      const value = JSON.parse(row.value);
+      const plan = value?.bootstrap ? value : value?.pending;
+      return typeof plan?.bootstrap !== 'string' || path.relative(this.root, plan.bootstrap).split(path.sep).join('/') !== BOOTSTRAP;
+    });
   }
 
   close() { this.db.close(); }

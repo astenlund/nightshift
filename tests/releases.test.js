@@ -732,3 +732,38 @@ test('a registry file that an interrupted first setup left is initialized by the
   assert.equal(version, 1, 'the next open initializes the empty registry');
   assert.throws(() => new Registry(foreign), { code: 'unsupported-release-store' });
 });
+
+// A 3.3.x registry uses the same protocol version as a v4 one, so a request that names the old store explicitly must still not open it
+// as v4's own (commitment 17), whether its registration is this profile's or one that another profile left there.
+for (const owner of ['this profile', 'another profile']) {
+  test(`setup and preparation refuse an explicit store that holds a 3.3.x registry with ${owner}'s registration and leave it unchanged`, async t => {
+    // Arrange
+    const value = fixture(t);
+    const earlier = path.join(value.root, 'earlier-store');
+    const launcher = path.join(earlier, 'launchers', 'a'.repeat(64), 'bootstrap.js');
+    fs.mkdirSync(path.dirname(launcher), { recursive: true });
+    fs.writeFileSync(launcher, '// 3.3.x bootstrap\n');
+    let profile = value.profile;
+    if (owner === 'another profile') {
+      profile = path.join(value.root, 'another-profile');
+      fs.mkdirSync(profile);
+    }
+    const key = registrationKey('codex', fs.realpathSync.native(profile));
+    const registryFile = path.join(earlier, 'registry.sqlite');
+    const db = new (require('node:sqlite').DatabaseSync)(registryFile);
+    db.exec('CREATE TABLE records (kind TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(kind,key)); PRAGMA user_version=1;');
+    db.prepare('INSERT INTO records(kind,key,value) VALUES(?,?,?)').run('registration', key, JSON.stringify({ schema: 1, key, host: 'codex', profile: fs.realpathSync.native(profile), pluginId: 'nightshift@astenlund', state: 'registered', bootstrap: launcher, bootstrapHash: 'b'.repeat(64), generation: 'c'.repeat(64), baseBundle: '00000000-0000-4000-8000-000000000000' }));
+    db.close();
+    const bytes = fs.readFileSync(registryFile);
+    const { service } = simulatedService({ ...value, store: earlier }, packageCopy(value.root, '1.0.0'));
+    let writes = 0;
+    service.overrides.applyHooks = async () => { writes++; };
+
+    // Act and Assert
+    await assert.rejects(service.setup({ host: 'codex', profile: value.profile, store: earlier }), { code: 'earlier-release-store' });
+    await assert.rejects(service.prepare({ host: 'codex', profile: value.profile, project: value.project, session: 'new', entry: 'ready' }), { code: 'earlier-release-store' });
+    assert.equal(writes, 0, 'no hooks are registered against the old store');
+    assert.deepEqual(fs.readFileSync(registryFile), bytes);
+    assert.equal(fs.existsSync(path.join(earlier, BOOTSTRAP)), false, 'no v4 bootstrap is published into the old store');
+  });
+}
