@@ -33,13 +33,14 @@ async function prepare(service, request, locatorState) {
   requireValue(ownerFree(current), 'release-setup-busy', 'Another Nightshift preparation is still active or needs recovery; retry after it finishes');
   text(session, 'native session');
   await service.dependencies.isEnabled(request.host, profile, pluginId, project);
-  // Only a deliberate opt-out of the hooks refuses preparation; missing trust or registration is what setup repairs.
+  // Only a deliberate opt-out of the hooks refuses preparation, and never for runtime work, which runs without them (commitment 11);
+  // missing trust or registration is what setup repairs.
   const inspect = async registration => {
     const inspection = registration ? { ...registration, definitions: registration.definitions ?? registration.pending?.definitions ?? {} } : { host: request.host, profile, definitions: {} };
     try {
       const hooks = await service.dependencies.inspectHooks(inspection, project, { cache: service.settingsCache });
       const verdict = classifyHooks(hooks);
-      if (verdict.state === 'disabled') requireValue(false, verdict.code, verdict.message);
+      if (verdict.state === 'disabled' && request.entry !== 'runtime') requireValue(false, verdict.code, verdict.message);
       return verdict;
     } catch (error) {
       if (error.code === 'nightshift-disabled') throw error;
