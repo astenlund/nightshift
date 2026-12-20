@@ -11,7 +11,7 @@ const { execute } = require('../internal/runtime/cli');
 const { RunStore } = require('../internal/runtime/store');
 const { close, closeManifest } = require('../internal/runtime/close');
 const { overview } = require('../internal/runtime/run-overview');
-const { BOUNDS } = require('../internal/runtime/creation-consistency');
+const { HistoryReader } = require('../internal/runtime/history-store');
 const outcomes = require('../internal/runtime/delivery-outcome');
 const { Registry } = require('../internal/releases/registry');
 const { completeReflection } = require('./fixtures/completion');
@@ -162,34 +162,37 @@ test('a closing record replaced after completion is unauthenticated: consistency
   assert.equal(read(f.root).status, 'running');
 });
 
-test('a complete delivery whose accounting is damaged is unavailable on every surface and refused by close with its cause', async t => {
-  // Each form of record-local accounting damage, with the cause every surface must name for it: the current accounting row lost, its
-  // discharge-index row lost, or its checkpoint body lost.
-  const damage = {
-    'accounting row': { cause: 'Current delivery was rolled back behind surviving revision evidence', apply: (store, state) => store.db.prepare('DELETE FROM accounting_commits WHERE run_id=? AND revision=?').run(state.id, state.revision) },
-    'discharge-index row': { cause: 'Independent closing evidence lost its discharge index row', apply: (store, state) => store.db.prepare('DELETE FROM discharge_index WHERE run_id=?').run(state.id) },
-    'accounting checkpoint body': { cause: 'Accounting artifact is missing or changed', apply: (store, state) => store.db.prepare('DELETE FROM artifacts WHERE id=(SELECT artifact FROM accounting_commits WHERE run_id=? AND revision=?)').run(state.id, state.revision) },
-  };
-  for (const [form, { cause, apply }] of Object.entries(damage)) {
-    const f = project(t);
-    await completed(f.root);
-    await closingCheck(f.root, 'post-completion tracking check', failing);
-    const state = read(f.root);
-    withStore(f.root, store => apply(store, state));
-    const unavailable = await status(f.root);
-    assert.equal(unavailable.handoverOutcome.outcome, 'unavailable', form);
-    assert.deepEqual(unavailable.handoverOutcome.causes.filter(entry => entry.kind === 'accounting').map(entry => entry.message), [cause], form);
-    assert.deepEqual(unavailable.handoverOutcome.routes.map(entry => entry.route), ['recovery'], form);
-    const members = [{ store: 'delivery', id: state.id }];
-    const manifest = closeManifest(f.root, { members }, f.context, base);
-    assert.equal(manifest.ineligible[0].code, 'close-accounting-unavailable', form);
-    assert.ok(manifest.ineligible[0].message.includes(`(${cause})`), form);
-    const [record] = overview(f.root, { dependencies: base }).records;
-    assert.deepEqual([record.outcome.outcome, record.close.offer, record.close.reason], ['unavailable', 'none', 'close-accounting-unavailable'], form);
-    assert.ok(record.close.message.includes(cause), form);
-    assert.throws(() => close(f.root, { members, choices: choicesFor(manifest), manifestHash: 'a'.repeat(64), authority: 'Yes, close it', reason: 'Settled', actor: closer }, f.context, base), error => error.code === 'close-accounting-unavailable' && error.message.includes(cause), form);
-    assert.deepEqual([read(f.root).status, read(f.root).revision], ['complete', state.revision], form);
-  }
+test('a complete delivery whose current row contradicts its latest history row is unavailable on every surface and still closes', async t => {
+  // Arrange: a held delivery whose current row no longer agrees with its latest history row. The verdict that the held write saved
+  // freezes the rows it covers, so it is removed first, as it would be by a rule change.
+  const f = project(t);
+  await completed(f.root);
+  await closingCheck(f.root, 'post-completion tracking check', failing);
+  const state = read(f.root);
+  withStore(f.root, store => {
+    store.db.prepare('DELETE FROM settled_verdicts WHERE run_id=?').run(state.id);
+    store.db.prepare("UPDATE runs SET state=json_set(state, '$.objective', 'Contradicted objective') WHERE id=?").run(state.id);
+  });
+  const cause = 'Current delivery contradicts its committed state';
+
+  // Act and Assert: status, Ready, close-manifest and the creation gate read it unavailable, with the recovery and close routes.
+  const unavailable = await status(f.root);
+  assert.equal(unavailable.handoverOutcome.outcome, 'unavailable');
+  assert.deepEqual(unavailable.handoverOutcome.causes.map(entry => [entry.kind, entry.message]), [['accounting', cause]]);
+  assert.deepEqual(unavailable.handoverOutcome.routes.map(entry => entry.route), ['recovery', 'close']);
+  const [record] = overview(f.root, { dependencies: base }).records;
+  assert.deepEqual([record.outcome.outcome, record.close.offer], ['unavailable', 'close']);
+  await assert.rejects(execute(f.root, reflection(), base), error => error.code === 'delivery-consistency-unavailable' && error.message.includes(`Delivery ${state.id} is unavailable.`));
+  const members = [{ store: 'delivery', id: state.id }];
+  const { manifest, request } = approve(f, members);
+  assert.deepEqual(manifest.ineligible, []);
+  assert.deepEqual([manifest.records[0].drops.outcome, manifest.records[0].drops.causes], ['unavailable', [cause]]);
+
+  // Act and Assert: the close settles it on the user's decision, and a new handover then starts.
+  close(f.root, request, f.context, base);
+  assert.equal(read(f.root).status, 'closed');
+  await execute(f.root, reflection(), base);
+  assert.equal(read(f.root).status, 'running');
 });
 
 test('a discharged delivery whose stored check output cannot be read still hands over', async t => {
@@ -214,9 +217,10 @@ test('a discharged delivery whose stored check output cannot be read still hands
   assert.equal(read(f.root).status, 'running');
 });
 
-test('a held delivery whose referenced evidence cannot be read is refused by close naming the tracked bug, while Ready still offers close', async t => {
+test('a held delivery whose referenced evidence cannot be read is closed on the user\'s decision, and the closure names the lost evidence', async t => {
+  // Arrange
   const f = project(t);
-  const original = await completed(f.root);
+  await completed(f.root);
   // Output past 4 KiB is stored as an evidence body of its own, which the closing predicate does not read.
   const noisy = { ...base, runContained: async (_executable, _args, options) => {
     options.onFinished({ code: 1, descendantsReclaimed: true });
@@ -227,21 +231,25 @@ test('a held delivery whose referenced evidence cannot be read is refused by clo
   const output = state.closing.docs.checks.at(-1).output?.$artifact;
   assert.ok(output, 'The long check output is stored as an artifact');
   withStore(f.root, store => store.db.prepare('DELETE FROM artifacts WHERE id=?').run(output));
-  await assert.rejects(status(f.root), { code: 'missing-evidence' });
+  const lost = [{ id: output, reason: 'missing' }];
+
+  // Act and Assert: the judgment does not read the lost body, so the record stays held, and Ready offers close.
   await assert.rejects(execute(f.root, reflection(), base), error => error.code === 'overlapping-run' && error.message.includes(`Delivery ${state.id} is held.`));
-  // An exact replay reads and returns the saved record, so it meets the missing body.
-  await assert.rejects(execute(f.root, original, base), { code: 'missing-evidence' });
-  const members = [{ store: 'delivery', id: state.id }];
-  const manifest = closeManifest(f.root, { members }, f.context, base);
-  assert.equal(manifest.ineligible[0].code, 'missing-evidence');
-  assert.equal(manifest.ineligible[0].bug, outcomes.BUG);
-  // The close entry refuses at the same evidence check, writing nothing.
-  const choices = choicesFor(closeManifest(f.root, { members }, f.context, base));
-  assert.throws(() => close(f.root, { members, choices, manifestHash: 'a'.repeat(64), authority: 'Yes, close it', reason: 'Settled', actor: closer }, f.context, base), error => error.code === 'missing-evidence' && error.message.includes(outcomes.BUG));
-  assert.equal(withStore(f.root, store => store.read(undefined, { hydrate: false })).status, 'complete');
   const [record] = overview(f.root, { dependencies: base }).records;
   assert.deepEqual(record.close, { offer: 'close' });
   assert.deepEqual(Object.keys(record.outcome).sort(), ['causes', 'outcome']);
+  const members = [{ store: 'delivery', id: state.id }];
+  const { manifest, request } = approve(f, members);
+  assert.deepEqual(manifest.ineligible, []);
+  assert.deepEqual(manifest.records[0].lostEvidence, lost);
+
+  // Act and Assert: close settles it, keeping the reference to the lost body, and its closure says which evidence was lost.
+  const result = close(f.root, request, f.context, base);
+  assert.deepEqual(result.members[0].closure.lostEvidence, lost);
+  const closed = withStore(f.root, store => store.read(undefined, { hydrate: false }));
+  assert.deepEqual([closed.status, closed.closure.lostEvidence, closed.closing.docs.checks.at(-1).output], ['closed', lost, { $artifact: output }]);
+  await execute(f.root, reflection(), base);
+  assert.equal(read(f.root).status, 'running');
 });
 
 test('a nonselected held delivery refuses a new handover as overlap and is offered close without a pickup', async t => {
@@ -266,62 +274,30 @@ test('a nonselected held delivery refuses a new handover as overlap and is offer
   assert.deepEqual(record.close, { offer: 'close' });
 });
 
-test('the creation gate reuses a closed selection\'s close row as its latest row, and close refuses a closed record past the bound', async t => {
+test('the creation gate reads a closed selection\'s close row once, as its latest row', async t => {
+  // Arrange: a closed delivery whose verdict an earlier rule saved, so the next handover judges it again.
   const f = project(t);
   await completed(f.root);
   await closingCheck(f.root, 'post-completion tracking check', failing);
   const id = read(f.root).id;
-  const members = [{ store: 'delivery', id }];
-  const { request } = approve(f, members);
-  // The longest reply and reason close accepts enlarge the closed state and its close row the most.
-  const enlarged = { ...request, authority: 'y'.repeat(4096), reason: 'r'.repeat(1024) };
-  const saved = BOUNDS.input;
-  t.after(() => { BOUNDS.input = saved; });
-  const metadata = () => withStore(f.root, store => require('../internal/runtime/settled-verdicts').metadataOf(store.db, new Set(['accounting_commits']), id));
-  // The smallest input bound under which the held record is still judged, so close admits it before writing.
-  const admitted = bound => {
-    BOUNDS.input = bound;
-    try { return closeManifest(f.root, { members }, f.context, base).ineligible.length === 0; } finally { BOUNDS.input = saved; }
+  close(f.root, approve(f, [{ store: 'delivery', id }]).request, f.context, base);
+  const closed = read(f.root);
+  withStore(f.root, store => store.db.prepare("UPDATE settled_verdicts SET rule='settled-record-verdict-3' WHERE run_id=?").run(id));
+  const original = HistoryReader.prototype.text;
+  const reads = [];
+  HistoryReader.prototype.text = function (revision, ...rest) {
+    if (this.runId === id) reads.push(revision);
+    return original.call(this, revision, ...rest);
   };
-  let low = metadata().stateBytes;
-  let high = 4 * 1024 * 1024;
-  assert.equal(admitted(high), true);
-  while (high - low > 1) {
-    const middle = Math.floor((low + high) / 2);
-    if (admitted(middle)) high = middle;
-    else low = middle;
-  }
-  BOUNDS.input = high;
-  assert.throws(() => close(f.root, enlarged, f.context, base), { code: 'close-bound-unavailable' });
-  BOUNDS.input = saved;
-  assert.equal(read(f.root).status, 'complete');
-  close(f.root, request, f.context, base);
-  // At the smallest bound the closed selection is judged within, its close row, which is its latest row, is not charged again: the
-  // slack left there is smaller than that row.
-  const { creationAssessment } = require('../internal/runtime/creation-consistency');
-  const creates = bound => {
-    BOUNDS.input = bound;
-    try {
-      withStore(f.root, store => store.transaction(() => creationAssessment(store)));
-      return true;
-    } catch (error) {
-      if (error.code !== 'delivery-consistency-unavailable') throw error;
-      return false;
-    } finally { BOUNDS.input = saved; }
-  };
-  low = metadata().stateBytes;
-  high = 4 * 1024 * 1024;
-  assert.equal(creates(high), true);
-  while (high - low > 1) {
-    const middle = Math.floor((low + high) / 2);
-    if (creates(middle)) high = middle;
-    else low = middle;
-  }
-  const closed = metadata();
-  assert.ok(high - closed.stateBytes - closed.latestBytes < closed.latestBytes, 'The close row is charged once, as the latest row');
-  BOUNDS.input = high;
+  t.after(() => { HistoryReader.prototype.text = original; });
+
+  // Act
   await execute(f.root, reflection(), base);
-  BOUNDS.input = saved;
+  HistoryReader.prototype.text = original;
+
+  // Assert: the close row is the record's latest row, read once for both the agreement check and the discharge by its close row.
+  assert.deepEqual(reads, [closed.revision]);
+  assert.equal(withStore(f.root, store => store.db.prepare('SELECT kind FROM history WHERE run_id=? AND revision=?').get(id, closed.revision).kind), 'close');
   assert.equal(read(f.root).status, 'running');
 });
 
@@ -357,7 +333,9 @@ test('the owner route depends only on the selection and a reopened task, names t
   assert.deepEqual(refused.list, [{ route: 'none', code: 'worker-activity-unknown', message: 'Fixture refusal' }]);
   assert.equal(outcomes.judgment([work(['closing']), outcomes.cause('evidence', null, 'Fixture evidence failure')]).outcome, 'unauthenticated');
   assert.equal(outcomes.judgment([outcomes.cause('bound', null, 'Fixture bound'), outcomes.cause('evidence', null, 'Fixture evidence failure')]).outcome, 'unavailable');
-  // A bound cause's recovery names the refusal close gives for it.
-  assert.match(outcomes.routes({}, outcomes.judgment([outcomes.cause('bound', null, 'Fixture bound')])).list[0].message, /close-judgment-unavailable/);
+  // An unavailable delivery is offered recovery and the close, which settles a record whose evidence is lost or too large.
+  const unavailable = outcomes.routes({}, outcomes.judgment([outcomes.cause('bound', null, 'Fixture bound')])).list;
+  assert.deepEqual(unavailable.map(entry => entry.route), ['recovery', 'close']);
+  assert.match(unavailable[0].message, /close it on the user's decision, which settles a record whose evidence is lost or too large/);
   assert.equal(outcomes.judgment([]).outcome, 'discharged');
 });

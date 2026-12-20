@@ -6,24 +6,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
-const { completionRows, legacyFollowupOutcome, main } = require('./fixtures/creation-budget.cjs');
 const { RunStore } = require('../internal/runtime/store');
-const { ProgressStore } = require('../internal/runtime/progress-store');
-const progress = require('../internal/runtime/progress');
 const { execute } = require('../internal/runtime/cli');
 const { DIMENSIONS, commitmentsFor, reportNotice, transition } = require('../internal/runtime/lifecycle');
 const { inventorySnapshot, snapshot, verifyCommand } = require('../internal/runtime/evidence');
-const { closingDischargedSince, creationAssessment } = require('../internal/runtime/creation-consistency');
-const { execute: migrationExecute } = require('../internal/runtime/legacy-migration');
+const { BOUNDS, closingDischargedSince } = require('../internal/runtime/creation-consistency');
+const { artifactBody, evidenceBudget } = require('../internal/runtime/artifact-hydration');
+const { HistoryReader, latestRevisionOfKind } = require('../internal/runtime/history-store');
 const { completeReflection } = require('./fixtures/completion');
-const { dropFacilityProvenance } = require('./fixtures/legacy-provenance');
-const { historyText, rewriteHistory } = require('./fixtures/history');
-
-test('creation bounds accounting and provenance artifacts and completion evidence per record, counting accounting artifacts against the shared input', main);
-
-test('creation bounds each completed record\'s completion row on its own rather than against the shared input allowance', completionRows);
-
-test('the inventory action and the status brief\'s legacy follow-up report reach the same outcome under the per-record artifact allowance', legacyFollowupOutcome);
+const { putHistory, rewriteHistory } = require('./fixtures/history');
 
 test('an unconfirmed morning report holds replacement until any admitted session records its recipient\'s reply', async t => {
   const parent = path.resolve(__dirname, '../.tmp/creation-report-delivery');
@@ -73,7 +64,7 @@ test('an unconfirmed morning report holds replacement until any admitted session
 });
 
 function isolatedProject(t, label) {
-  const parent = path.resolve(__dirname, '../.tmp/creation-legacy');
+  const parent = path.resolve(__dirname, '../.tmp/creation-consistency');
   fs.mkdirSync(parent, { recursive: true });
   const root = fs.mkdtempSync(path.join(parent, label + '-'));
   t.after(() => { assert.equal(path.dirname(root), parent); fs.rmSync(root, { recursive: true, force: true }); });
@@ -99,78 +90,98 @@ test('an active worker preserves exact handover replay and blocks a new handover
   await assert.rejects(execute(root, { ...request, handoverId: randomUUID(), objective: 'Different work' }, dependencies), { code: 'overlapping-run' });
 });
 
-test('a missing required discharge index row damages modern accounting', async t => {
-  const root = isolatedProject(t, 'missing-discharge-index');
-  const actor = { host: 'codex', session: 'discharge-owner' };
-  const dependencies = { nativeOwner: () => ({ pid: 12345, created: 'isolated-fixture', name: 'codex.exe' }), ownerAlive: () => true };
-  await execute(root, { action: 'handover', handoverId: randomUUID(), controller: actor, authority: 'Explicit fixture handover', objective: 'Reflect without proposals', mechanism: { verified: true, kind: 'goal', evidence: 'Simulated continuation' }, tasks: [{ id: 'reflection', title: 'Reflection', kind: 'lore', agreement: { source: 'Fixture user', outcome: 'Reflect without proposals' } }] }, dependencies);
-  const completed = await completeReflection(root, actor, execute, dependencies);
-  const store = new RunStore(root);
-  try {
-    const rows = store.db.prepare('SELECT rowid FROM discharge_index WHERE run_id=?').all(completed.id);
-    assert.ok(rows.length > 0);
-    store.db.prepare('DELETE FROM discharge_index WHERE rowid=?').run(rows[0].rowid);
-    assert.equal(migrationExecute(root, { action: 'inventory' }).counts.damagedModern, 1);
-    assert.throws(() => store.transaction(() => creationAssessment(store)), { code: 'delivery-consistency-unavailable' });
-  } finally { store.close(); }
-});
-
-const legacyOwner = { host: 'codex', session: 'legacy-owner' };
-const legacyDependencies = { nativeOwner: () => ({ pid: 12345, created: 'isolated-fixture', name: 'codex.exe' }), ownerAlive: () => true, information: pid => ({ found: true, pid, created: 'fixture-helper', name: 'node.exe' }), runContained: async (_executable, _args, options) => { options.onFinished({ code: 0, descendantsReclaimed: true }); return { code: 0, stdout: 'Simulated passing command', stderr: '', descendantsReclaimed: true }; } };
-const reflection = () => ({ action: 'handover', handoverId: randomUUID(), controller: legacyOwner, authority: 'Explicit fixture handover', objective: 'Reflect without proposals', mechanism: { verified: true, kind: 'goal', evidence: 'Simulated fixture continuation' }, tasks: [{ id: 'reflection', title: 'Reflection', kind: 'lore', agreement: { source: 'Fixture user', outcome: 'Reflect without instruction proposals' } }] });
+const owner = { host: 'codex', session: 'creation-owner' };
+const dependencies = { nativeOwner: () => ({ pid: 12345, created: 'isolated-fixture', name: 'codex.exe' }), ownerAlive: () => true, information: pid => ({ found: true, pid, created: 'fixture-helper', name: 'node.exe' }), runContained: async (_executable, _args, options) => { options.onFinished({ code: 0, descendantsReclaimed: true }); return { code: 0, stdout: 'Simulated passing command', stderr: '', descendantsReclaimed: true }; } };
+const reflection = () => ({ action: 'handover', handoverId: randomUUID(), controller: owner, authority: 'Explicit fixture handover', objective: 'Reflect without proposals', mechanism: { verified: true, kind: 'goal', evidence: 'Simulated fixture continuation' }, tasks: [{ id: 'reflection', title: 'Reflection', kind: 'lore', agreement: { source: 'Fixture user', outcome: 'Reflect without instruction proposals' } }] });
 
 function withStore(root, work) {
   const store = new RunStore(root);
   try { return work(store); } finally { store.close(); }
 }
 
-test('creation accepts an authenticated completion and refuses delivery records it cannot authenticate', async t => {
-  // A schema-2 record without its independent provenance has lost it; only a record without schema-2 accounting is legacy.
-  const halfway = (store, id) => dropFacilityProvenance(store.db, id);
-  const preSchema2 = (store, id) => {
-    halfway(store, id);
-    store.db.exec("UPDATE runs SET state=json_remove(state, '$.progress')");
-    rewriteHistory(store.db, text => {
-      const { progress: removed, ...rest } = JSON.parse(text);
-      return JSON.stringify(rest);
-    });
-  };
+// Marks every saved verdict as one an earlier rule wrote, which this runtime counts as missing and judges again, as it does after a
+// release that changes what the gate accepts.
+function staleVerdicts(store) {
+  store.db.prepare("UPDATE settled_verdicts SET rule='settled-record-verdict-3'").run();
+}
+
+test('creation bounds each completed record\'s completion row on its own rather than against the shared input allowance', async t => {
+  // Arrange: four completed deliveries whose verdicts a rule change made stale, so the next handover judges each of them again.
+  const root = isolatedProject(t, 'completion-rows');
+  const defaults = { ...BOUNDS };
+  t.after(() => Object.assign(BOUNDS, defaults));
+  const ids = [];
+  for (let i = 0; i < 4; i++) {
+    ids.push((await execute(root, reflection(), dependencies)).id);
+    await completeReflection(root, owner, execute, dependencies);
+  }
+  const { rows, stateBytes } = withStore(root, store => ({
+    rows: ids.map(id => ({ id, bytes: new HistoryReader(store.db, id).meta(latestRevisionOfKind(store.db, id, 'complete')).bytes })),
+    stateBytes: store.db.prepare('SELECT sum(length(CAST(state AS BLOB))) AS bytes FROM runs').get().bytes,
+  }));
+  const largest = Math.max(...rows.map(row => row.bytes));
+  assert.ok(rows.reduce((total, row) => total + row.bytes, 0) > largest, 'Fixture precondition: the completion rows together must pass the per-record bound');
+  // The shared allowance holds exactly the records' current states, so a pass that also charged completion rows to it would stop early.
+  BOUNDS.input = stateBytes;
+
+  // Act and Assert: one record whose own completion row passes its bound is refused, naming that record. The gate judges records in
+  // id order, so the refusal names the first of the records whose row is the largest.
+  withStore(root, staleVerdicts);
+  BOUNDS.completionRow = largest - 1;
+  const over = rows.filter(row => row.bytes === largest).map(row => row.id).sort()[0];
+  await assert.rejects(execute(root, reflection(), dependencies), error => error.code === 'delivery-consistency-unavailable' && error.message.includes(`Delivery ${over} is unavailable.`));
+
+  // Act and Assert: with every row inside its own bound, the same records are judged in one pass and the handover starts a new delivery.
+  withStore(root, staleVerdicts);
+  BOUNDS.completionRow = largest;
+  const next = await execute(root, reflection(), dependencies);
+  assert.equal(ids.includes(next.id), false);
+  assert.equal(next.status, 'running');
+});
+
+test('creation accepts a record whose state agrees with its latest history row and refuses one that contradicts it or was rolled back', async t => {
+  // The gate relies on the agreement between a record's current state and its latest history row, not on detecting a controller that
+  // rewrites both together (.nightshift/specs/store-v4-cut.md, commitment 6). Each form first removes the record's verdict, which
+  // otherwise freezes the rows it covers, so the next handover judges the damaged rows.
   const forms = {
     intact: () => {},
-    halfway,
-    'lost-index': (store, id) => store.db.exec(`DELETE FROM accounting_commits WHERE run_id='${id}'; DELETE FROM discharge_index WHERE run_id='${id}'`),
-    'pre-schema-2': preSchema2,
-    'history-gap': (store, id) => {
-      preSchema2(store, id);
-      store.db.prepare('DELETE FROM history WHERE revision=(SELECT max(revision) / 2 FROM history)').run();
+    contradicted: (store, id) => store.db.prepare("UPDATE runs SET state=json_set(state, '$.objective', 'Contradicted objective') WHERE id=?").run(id),
+    // History that runs past the current row: the record's row went back while a later revision survived.
+    'rolled-back': (store, id) => {
+      const { revision, state } = store.db.prepare('SELECT revision, state FROM runs WHERE id=?').get(id);
+      putHistory(store.db, id, revision + 1, 'fixture-later', new Date().toISOString(), JSON.stringify({ ...JSON.parse(state), revision: revision + 1 }));
     },
-    // The current state and its committed history row rewritten together no longer match the checkpoint's substantive binding.
     substituted: (store, id) => {
-      halfway(store, id);
-      store.db.exec("UPDATE runs SET state=json_set(state, '$.objective', 'Substituted objective')");
-      const latest = store.db.prepare('SELECT max(revision) AS revision FROM history').get().revision;
-      rewriteHistory(store.db, text => JSON.stringify({ ...JSON.parse(text), objective: 'Substituted objective' }), { revision: latest });
+      store.db.prepare("UPDATE runs SET state=json_set(state, '$.objective', 'Substituted objective') WHERE id=?").run(id);
+      const { revision } = store.db.prepare('SELECT revision FROM runs WHERE id=?').get(id);
+      rewriteHistory(store.db, text => JSON.stringify({ ...JSON.parse(text), objective: 'Substituted objective' }), { runId: id, revision });
     },
   };
   const outcomes = {};
   for (const [form, damage] of Object.entries(forms)) {
     const root = isolatedProject(t, form);
-    await execute(root, reflection(), legacyDependencies);
-    const completed = await completeReflection(root, legacyOwner, execute, legacyDependencies);
-    withStore(root, store => damage(store, completed.id));
-    const tables = () => withStore(root, store => ['runs', 'active', 'history', 'artifacts', 'accounting_commits', 'discharge_index'].map(table => store.db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n));
+    await execute(root, reflection(), dependencies);
+    const completed = await completeReflection(root, owner, execute, dependencies);
+    withStore(root, store => {
+      store.db.prepare('DELETE FROM settled_verdicts WHERE run_id=?').run(completed.id);
+      damage(store, completed.id);
+    });
+    const tables = () => withStore(root, store => ['runs', 'active', 'history', 'artifacts'].map(table => store.db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n));
     const before = tables();
     try {
-      outcomes[form] = (await execute(root, reflection(), legacyDependencies)).id !== completed.id ? 'accepted' : 'replayed';
+      outcomes[form] = (await execute(root, reflection(), dependencies)).id !== completed.id ? 'accepted' : 'replayed';
     } catch (error) {
-      outcomes[form] = `${error.code}: ${error.message}`;
+      // The refusal names the record, and the verdict the refused pass saved on it gives the cause.
+      const verdict = withStore(root, store => store.db.prepare('SELECT outcome, causes FROM settled_verdicts WHERE run_id=?').get(completed.id));
+      assert.ok(error.message.includes(`Delivery ${completed.id} is unavailable.`), error.message);
+      outcomes[form] = `${error.code}: ${verdict.outcome}: ${JSON.parse(verdict.causes).map(cause => cause.message).join('; ')}`;
       assert.deepEqual(tables(), before, form);
     }
   }
   assert.equal(outcomes.intact, 'accepted');
-  // A completed record that predates schema-2 markers has closing evidence without recorded discharge admissions, so it stays
-  // unavailable until earlier records can be migrated.
-  for (const form of ['halfway', 'lost-index', 'pre-schema-2', 'history-gap', 'substituted']) assert.match(outcomes[form], /^delivery-consistency-unavailable/, form);
+  assert.equal(outcomes.substituted, 'accepted');
+  assert.equal(outcomes.contradicted, 'delivery-consistency-unavailable: unavailable: Current delivery contradicts its committed state');
+  assert.equal(outcomes['rolled-back'], 'delivery-consistency-unavailable: unavailable: Current delivery was rolled back behind surviving revision evidence');
 });
 
 test('a closing record opened after completion holds replacement until the delivery completes again', async t => {
@@ -186,12 +197,12 @@ test('a closing record opened after completion holds replacement until the deliv
     git(root, 'init', '--quiet');
     git(root, 'add', '.gitignore', 'README.md');
     git(root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'core.hooksPath=.disabled-hooks', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'fixture');
-    await execute(root, reflection(), legacyDependencies);
-    const completed = await completeReflection(root, legacyOwner, execute, legacyDependencies);
-    const call = request => execute(root, { ...request, actor: legacyOwner, revision: withStore(root, store => store.read().revision) }, legacyDependencies);
+    await execute(root, reflection(), dependencies);
+    const completed = await completeReflection(root, owner, execute, dependencies);
+    const call = request => execute(root, { ...request, actor: owner, revision: withStore(root, store => store.read().revision) }, dependencies);
     await reopen(root, call, completed);
     try {
-      const next = await execute(root, reflection(), legacyDependencies);
+      const next = await execute(root, reflection(), dependencies);
 
       return next.id !== completed.id ? 'replaced' : 'replayed';
     } catch (error) {
@@ -223,7 +234,7 @@ test('a closing record opened after completion holds replacement until the deliv
     edit(root);
   }), 'replaced');
   // A passing closing check recorded on the completed record after a tracking edit owes that record its closing review.
-  const contained = { ...legacyDependencies, runContained: async (executable, args, options) => {
+  const contained = { ...dependencies, runContained: async (executable, args, options) => {
     const result = spawnSync(executable, args, { cwd: options.cwd, encoding: 'utf8', windowsHide: true, timeout: 5000 });
     options.onFinished({ code: result.status, descendantsReclaimed: true });
 
@@ -232,7 +243,7 @@ test('a closing record opened after completion holds replacement until the deliv
   assert.equal(await scenario('checked', async root => {
     edit(root);
     const revision = withStore(root, store => store.read().revision);
-    await execute(root, { action: 'check', taskId: '#closing', actor: legacyOwner, revision, check: { name: 'post-delivery tracking check', executable: process.execPath, args: ['--version'], paths: ['README.md'], timeoutMs: 5000 } }, contained);
+    await execute(root, { action: 'check', taskId: '#closing', actor: owner, revision, check: { name: 'post-delivery tracking check', executable: process.execPath, args: ['--version'], paths: ['README.md'], timeoutMs: 5000 } }, contained);
     assert.equal(withStore(root, store => store.read().closing.docs.checks.at(-1).passed), true);
   }), 'overlapping-run');
 });
@@ -340,12 +351,12 @@ test('a closing check restoring content a superseded assessment saw holds replac
     git(root, 'init', '--quiet');
     git(root, 'add', '.gitignore', 'README.md');
     git(root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'core.hooksPath=.disabled-hooks', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'fixture');
-    await execute(root, reflection(), legacyDependencies);
+    await execute(root, reflection(), dependencies);
     // Closing is reviewed before completion here, so completion is the owner's own step below.
     const withoutCompletion = (project, request, deps) => execute(project, request.action === 'complete' ? { action: 'inspect' } : request, deps);
-    await completeReflection(root, legacyOwner, withoutCompletion, legacyDependencies);
+    await completeReflection(root, owner, withoutCompletion, dependencies);
     const read = () => withStore(root, store => store.read());
-    const act = request => withStore(root, store => store.update(legacyOwner, store.read().revision, request.action, state => transition(state, request)));
+    const act = request => withStore(root, store => store.update(owner, store.read().revision, request.action, state => transition(state, request)));
     const assessment = (requestId, findings, extra = {}) => ({ requestId, kind: 'docs', session: requestId + '-session', attributionVerified: true, status: 'complete', strength: 'strong', independent: true, broad: true, dimensions: [...DIMENSIONS.docs], coverageEvidence: 'Assessed the tracking edits', coveredTaskIds: ['reflection'], commitments: commitmentsFor(read().tasks), snapshot: inventorySnapshot(root), contextSnapshot: inventorySnapshot(root), findings, ...extra });
     write(defective);
     act({ action: 'review', taskId: '#closing', review: assessment('finding-review', [{ id: 'F1', severity: 'important', required: false, consequence: 'The text permits replacing unfinished deliveries', evidence: 'The fixture requirement forbids it', surfaces: [], basis: [] }]) });
@@ -356,7 +367,7 @@ test('a closing check restoring content a superseded assessment saw holds replac
     act({ action: 'repair', taskId: '#closing', findingIds: [findingId] });
     act({ action: 'review', taskId: '#closing', review: assessment('repair-closure', [], { session: 'finding-review-session', lineage: 'finding-review', continues: { kind: 'resumed', requestId: 'finding-review', session: 'finding-review-session' }, closures: [{ id: findingId, closed: true, evidence: 'The statement is now accurate' }] }) });
     act({ action: 'review', taskId: '#closing', review: assessment('fresh-review', []) });
-    await execute(root, { action: 'complete', actor: legacyOwner, revision: read().revision }, legacyDependencies);
+    await execute(root, { action: 'complete', actor: owner, revision: read().revision }, dependencies);
     const completed = read();
     assert.equal(completed.status, 'complete');
     const check = () => act({ action: 'check', taskId: '#closing', evidence: verifyCommand(root, { name: 'post-completion closing check', executable: process.execPath, args: ['--version'], paths: ['README.md'], timeoutMs: 5000 }) });
@@ -371,7 +382,7 @@ test('a closing check restoring content a superseded assessment saw holds replac
     const tables = () => withStore(root, store => ['runs', 'active', 'history'].map(table => store.db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n));
     const before = tables();
     try {
-      const next = await execute(root, reflection(), legacyDependencies);
+      const next = await execute(root, reflection(), dependencies);
 
       return next.id !== completed.id ? 'replaced' : 'replayed';
     } catch (error) {
@@ -386,94 +397,53 @@ test('a closing check restoring content a superseded assessment saw holds replac
   assert.equal(await scenario('restored', 'restored'), 'overlapping-run');
 });
 
-// The per-record accounting bound and its count against the shared input are exercised through intact provenance by the fixture above.
-test('an exhausted artifact allowance stays exhausted when an artifact already charged is read again', async t => {
-  const root = isolatedProject(t, 'exhausted-budget');
-  await execute(root, reflection(), legacyDependencies);
+test('a judgment\'s evidence allowance charges each body once and refuses a body past it before reading it', async t => {
+  // Arrange: two stored bodies, and an allowance that holds the first but not both.
+  const root = isolatedProject(t, 'evidence-allowance');
+  await execute(root, reflection(), dependencies);
   withStore(root, store => {
-    const state = store.read(undefined, { hydrate: false });
-    const accounting = new ProgressStore(store);
-    const fresh = { bytes: 0, artifacts: new Set(), artifactLimit: progress.MAX_FRONTIER_BYTES };
-    accounting.artifact(state.progress.frontierHash, fresh);
-    assert.equal(fresh.artifacts.has(state.progress.frontierHash), true);
-    const spent = { bytes: progress.MAX_FRONTIER_BYTES + 1, artifacts: new Set([state.progress.frontierHash]), artifactLimit: progress.MAX_FRONTIER_BYTES };
-    assert.throws(() => accounting.artifact(state.progress.frontierHash, spent), { code: 'progress-history-limit' });
+    const put = value => {
+      const body = JSON.stringify(value);
+      const id = createHash('sha256').update(body).digest('hex');
+      store.db.prepare('INSERT OR IGNORE INTO artifacts VALUES (?, ?)').run(id, body);
+      return { id, bytes: Buffer.byteLength(body) };
+    };
+    const first = put({ files: [{ path: 'first.md', sha256: null }] });
+    const second = put({ files: [{ path: 'second.md', sha256: null }] });
+    const budget = evidenceBudget(first.bytes + second.bytes - 1);
+
+    // Act
+    const read = artifactBody(store.db, first.id, budget);
+    const again = artifactBody(store.db, first.id, budget);
+
+    // Assert: a body read again is not charged again, and one past the remaining allowance is refused with a resource limit.
+    assert.deepEqual(read, again);
+    assert.equal(budget.bytes, first.bytes);
+    assert.throws(() => artifactBody(store.db, second.id, budget), error => error.code === 'evidence-bound' && error.limitExceeded === true && error.evidenceId === second.id);
+    assert.equal(budget.bytes, first.bytes);
   });
 });
 
-test('closing checks are collected on an unchanged record while accounting is unavailable, never on a replaced one', async t => {
+test('closing checks are collected on an unchanged record, never on a replaced one', async t => {
   const root = isolatedProject(t, 'closing');
-  await execute(root, reflection(), legacyDependencies);
+  await execute(root, reflection(), dependencies);
   const keepRunning = (project, input, deps) => (input.action === 'complete' ? execute(project, { action: 'inspect' }, deps) : execute(project, input, deps));
-  await completeReflection(root, legacyOwner, keepRunning, legacyDependencies);
+  await completeReflection(root, owner, keepRunning, dependencies);
   fs.writeFileSync(path.join(root, 'subject.txt'), 'Stable fixture subject\r\n');
   const read = () => withStore(root, store => store.read());
-  const check = (name, dependencies = legacyDependencies) => execute(root, { action: 'check', taskId: '#closing', actor: legacyOwner, revision: read().revision, check: { name, executable: process.execPath, args: ['--version'], paths: ['subject.txt'], timeoutMs: 5000 } }, dependencies);
-  await check('healthy-control');
-  const healthy = read();
-  withStore(root, store => {
-    store.db.prepare('DELETE FROM accounting_commits WHERE run_id=? AND revision=?').run(healthy.id, healthy.revision);
-    store.update(legacyOwner, healthy.revision, 'fixture-independent-bookkeeping', state => { state.fixtureDiagnostic = 'Preserve otherwise valid work after accounting loss'; });
-  });
-  assert.equal(read().progress.status, 'unavailable');
-  await check('degraded-accounting');
+  const check = (name, deps = dependencies) => execute(root, { action: 'check', taskId: '#closing', actor: owner, revision: read().revision, check: { name, executable: process.execPath, args: ['--version'], paths: ['subject.txt'], timeoutMs: 5000 } }, deps);
+  await check('unchanged-record');
   const collected = read().closing.docs.checks.at(-1);
-  assert.equal(collected.name, 'degraded-accounting');
+  assert.equal(collected.name, 'unchanged-record');
   assert.equal(collected.passed, true);
   assert.equal(collected.pending, undefined);
-  assert.equal(read().progress.status, 'unavailable');
 
   // A closing record replaced while the check runs, under the same context and binding, mints a new occurrence identity.
-  const replacing = { ...legacyDependencies, runContained: async (executable, args, options) => {
-    withStore(root, store => store.update(legacyOwner, store.read().revision, 'fixture-closing-replacement', state => { state.closing.docs = { ...state.closing.docs, occurrence: randomUUID() }; }));
-    return legacyDependencies.runContained(executable, args, options);
+  const replacing = { ...dependencies, runContained: async (executable, args, options) => {
+    withStore(root, store => store.update(owner, store.read().revision, 'fixture-closing-replacement', state => { state.closing.docs = { ...state.closing.docs, occurrence: randomUUID() }; }));
+    return dependencies.runContained(executable, args, options);
   } };
   const occurrence = read().closing.docs.occurrence;
   await assert.rejects(check('replaced-record', replacing), { code: 'closing-origin-changed' });
   assert.notEqual(read().closing.docs.occurrence, occurrence);
-});
-
-test('creation charges reminder history separately and preserves default recovery accounting', t => {
-  const parent = path.resolve(__dirname, '../.tmp/creation-history-budget');
-  fs.mkdirSync(parent, { recursive: true });
-  const root = fs.mkdtempSync(path.join(parent, 'case-'));
-  const store = new RunStore(root, { create: true });
-  t.after(() => { store.close(); assert.equal(path.dirname(root), parent); fs.rmSync(root, { recursive: true, force: true }); });
-  const actor = { host: 'codex', session: 'budget-owner' };
-  store.create({ controller: actor, authority: 'Explicit fixture handover', objective: 'Keep pressure', mechanism: { verified: true, kind: 'goal', evidence: 'Simulated goal' }, tasks: [{ id: 'work', title: 'Work', agreement: { source: 'Fixture user', outcome: 'Preserve pressure' } }] });
-  store.remind(actor, store.read().revision, () => true);
-  const state = store.read(undefined, { hydrate: false });
-  const history = historyText(store.db, state.id, state.stopRecovery.atRevision);
-  const accounting = new ProgressStore(store);
-  let inputBytes = 0;
-  const creation = { bytes: 0, artifacts: new Set(), artifactLimit: progress.MAX_FRONTIER_BYTES, chargeInput: body => { inputBytes += Buffer.byteLength(body); } };
-  assert.deepEqual(accounting.reminderProvenance(state, creation), state.stopRecovery);
-  assert.equal(inputBytes, Buffer.byteLength(history));
-  const artifactBytes = [...creation.artifacts].reduce((sum, id) => sum + Buffer.byteLength(store.db.prepare('SELECT body FROM artifacts WHERE id=?').get(id).body), 0);
-  assert.equal(creation.bytes, artifactBytes);
-  const recovery = { bytes: 0, artifacts: new Set() };
-  accounting.reminderProvenance(state, recovery);
-  assert.equal(recovery.bytes, artifactBytes + Buffer.byteLength(history));
-  const exhausted = { bytes: progress.MAX_RECOVERY_BYTES - Buffer.byteLength(history) + 1, artifacts: new Set() };
-  assert.throws(() => accounting.reminderProvenance(state, exhausted), { code: 'progress-history-limit' });
-});
-
-test('default artifact recovery retains its combined sixteen MiB bound', t => {
-  const parent = path.resolve(__dirname, '../.tmp/default-artifact-budget');
-  fs.mkdirSync(parent, { recursive: true });
-  const root = fs.mkdtempSync(path.join(parent, 'case-'));
-  const store = new RunStore(root, { create: true });
-  t.after(() => { store.close(); assert.equal(path.dirname(root), parent); fs.rmSync(root, { recursive: true, force: true }); });
-  const body = JSON.stringify('x'.repeat(9 * 1024 * 1024));
-  const id = createHash('sha256').update(body).digest('hex');
-  store.db.prepare('INSERT INTO artifacts VALUES (?, ?)').run(id, body);
-  const accounting = new ProgressStore(store);
-  const recovery = { bytes: 0, artifacts: new Set() };
-  accounting.artifact(id, recovery);
-  assert.equal(recovery.bytes, Buffer.byteLength(body));
-  const full = { bytes: progress.MAX_RECOVERY_BYTES - Buffer.byteLength(body), artifacts: new Set() };
-  accounting.artifact(id, full);
-  assert.equal(full.bytes, progress.MAX_RECOVERY_BYTES);
-  const beyond = { bytes: progress.MAX_RECOVERY_BYTES - Buffer.byteLength(body) + 1, artifacts: new Set() };
-  assert.throws(() => accounting.artifact(id, beyond), { code: 'progress-history-limit' });
 });

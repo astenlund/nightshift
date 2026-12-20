@@ -7,12 +7,12 @@ const test = require('node:test');
 const { randomUUID } = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { execute } = require('../internal/runtime/cli');
-const { RunStore } = require('../internal/runtime/store');
-const { close, closeManifest, olderThanSupport } = require('../internal/runtime/close');
+const { RunStore, storeFile } = require('../internal/runtime/store');
+const { close, closeManifest } = require('../internal/runtime/close');
 const { overview } = require('../internal/runtime/run-overview');
 const { reportNotice } = require('../internal/runtime/lifecycle');
 const { creationAssessment } = require('../internal/runtime/creation-consistency');
-const { Registry, sessionKey } = require('../internal/releases/registry');
+const { Registry } = require('../internal/releases/registry');
 const { assertAction } = require('../internal/runtime/lifecycle');
 const { handleHook } = require('../internal/runtime/hook');
 const { awaitWorker } = require('../internal/runtime/wait');
@@ -77,7 +77,7 @@ function approve(f, members, extra = {}) {
 
 const without = (state, keys) => Object.fromEntries(Object.entries(state).filter(([key]) => !keys.includes(key)));
 
-// A store write through the ordinary update path, so history and accounting stay consistent.
+// A store write through the ordinary update path, so the current row and its history stay consistent.
 function update(f, change, store = 'delivery', id = undefined) {
   const handle = new RunStore(f.root, store === 'review' ? { review: true } : {});
   try {
@@ -113,53 +113,8 @@ function assess(f) {
   try { return handle.transaction(() => creationAssessment(handle)); } finally { handle.close(); }
 }
 
-const OLDER_IDENTITY = `3.3.12-${'b'.repeat(64)}`;
-const OLDER_REGISTRATION = 'a'.repeat(64);
-
-function seedRegistry(f, records) {
-  const registry = new Registry(f.context.store);
-  try { registry.transaction(handle => { for (const [kind, key, value] of records) handle.put(kind, key, value); }); } finally { registry.close(); }
-}
-
-// A session binding to an older release in this project, optionally with its activation and a later or earlier activation failure.
-function olderBinding(f, session, { activation, failure } = {}) {
-  const key = sessionKey(OLDER_REGISTRATION, session);
-  const records = [['session', key, { schema: 1, registration: OLDER_REGISTRATION, session, state: 'bound', identity: OLDER_IDENTITY, bundle: randomUUID(), projects: [f.root], runs: [] }]];
-  if (activation) records.push(['activation', key, { schema: 1, registration: OLDER_REGISTRATION, session, generation: 'c'.repeat(64), owner: activation.owner, observedAt: activation.observedAt }]);
-  if (failure) records.push(['activation-failure', key, { schema: 1, registration: OLDER_REGISTRATION, session, generation: 'd'.repeat(64), cause: 'Fixture SessionStart failure', observedAt: failure.observedAt }]);
-  seedRegistry(f, records);
-
-  return key;
-}
-
-function olderHostRegistration(f) {
-  const bundle = randomUUID();
-  const key = 'f'.repeat(64);
-  seedRegistry(f, [
-    ['bundle', bundle, { schema: 1, key: bundle, identity: OLDER_IDENTITY, manifestDigest: '1'.repeat(64), root: path.join(f.context.store, 'bundles', bundle) }],
-    ['registration', key, { schema: 1, key, host: 'claude', profile: f.root, state: 'registered', bootstrap: path.join(f.context.store, 'launchers', 'bootstrap.js'), bootstrapHash: '2'.repeat(64), baseBundle: bundle, generation: '3'.repeat(64) }],
-  ]);
-}
-
-// Writes a registry row that fails its record check, as a damaged or foreign registry would hold.
-function rawRegistryRow(f, kind, key) {
-  const db = new DatabaseSync(path.join(f.context.store, 'registry.sqlite'));
-  try { db.prepare('INSERT INTO records(kind, key, value) VALUES (?, ?, ?)').run(kind, key, JSON.stringify({ schema: 2 })); } finally { db.close(); }
-
-  return () => {
-    const cleanup = new DatabaseSync(path.join(f.context.store, 'registry.sqlite'));
-    try { cleanup.prepare('DELETE FROM records WHERE kind=? AND key=?').run(kind, key); } finally { cleanup.close(); }
-  };
-}
-
-function rawState(f, id, change, file = 'state.sqlite') {
-  const db = new DatabaseSync(path.join(f.root, '.nightshift/runs', file));
-  try {
-    const state = JSON.parse(db.prepare('SELECT state FROM runs WHERE id=?').get(id).state);
-    change(state);
-    db.prepare('UPDATE runs SET state=? WHERE id=?').run(JSON.stringify(state), id);
-  } finally { db.close(); }
-}
+// The keys a close changes on its member; every other key of the record stays as it was.
+const CLOSE_KEYS = ['status', 'closure', 'revision', 'updatedAt'];
 
 test('a stopped delivery closes with one close revision, an approval artifact and unchanged content; an identical retry writes nothing', async t => {
   const f = fixture(t);
@@ -171,44 +126,41 @@ test('a stopped delivery closes with one close revision, an approval artifact an
   const { manifest, request } = approve(f, [{ store: 'delivery', id: created.id }]);
   assert.equal(manifest.ineligible.length, 0);
   assert.ok(manifest.hash);
-  assert.deepEqual(Object.keys(manifest.records[0]).sort(), ['closing', 'findings', 'followups', 'hold', 'id', 'identity', 'incompleteTasks', 'objective', 'revision', 'status', 'stop', 'store', 'workers']);
+  assert.deepEqual(Object.keys(manifest.records[0]).sort(), ['closing', 'findings', 'followups', 'hold', 'id', 'identity', 'incompleteTasks', 'lostEvidence', 'objective', 'revision', 'status', 'stop', 'store', 'workers']);
+  assert.deepEqual(manifest.records[0].lostEvidence, []);
   const result = close(f.root, request, f.context, f.dependencies);
   assert.equal(result.state, 'closed');
   const after = readState(f.root, 'delivery', created.id);
   assert.equal(after.status, 'closed');
   assert.equal(after.revision, before.revision + 1);
   assert.equal(after.updatedAt, after.closure.recordedAt);
-  assert.equal(after.progress.status, 'current');
   assert.equal(after.closure.previousStatus, 'stopped');
   assert.equal(after.closure.previousRevision, before.revision);
   assert.deepEqual(after.closure.actor, closer);
-  const removed = ['status', 'closure', 'revision', 'updatedAt', 'progress', 'stopRecovery'];
-  assert.deepEqual(without(after, removed), without(before, removed));
+  assert.deepEqual(after.closure.lostEvidence, []);
+  assert.deepEqual(without(after, CLOSE_KEYS), without(before, CLOSE_KEYS));
   assert.deepEqual(after.userDecisions, before.userDecisions);
   assert.equal(after.userDecisions.length, 1);
   const entries = historyOf(f.root, 'delivery', created.id);
   assert.equal(entries.filter(entry => entry.kind === 'close').length, 1);
-  const db = new DatabaseSync(path.join(f.root, '.nightshift/runs/state.sqlite'), { readOnly: true });
+  const db = new DatabaseSync(storeFile(f.root, 'delivery'), { readOnly: true });
   try { assert.ok(db.prepare('SELECT 1 FROM artifacts WHERE id=?').get(after.closure.approval)); } finally { db.close(); }
   const again = close(f.root, request, f.context, f.dependencies);
   assert.equal(again.state, 'closed');
   assert.equal(readState(f.root, 'delivery', created.id).revision, after.revision);
 });
 
-test('a closed record holding a settled-record verdict has its close row frozen', async t => {
-  // Arrange: a delivery closed by the user, then replaced, so the next creation gate judges it settled and not selected. The
-  // replacing handover's gate still selects the closed record, so a later pass writes its verdict.
+test('the close write saves the gate\'s verdict on the closed record, which freezes its close row', async t => {
+  // Arrange: a delivery closed by the user.
   const f = fixture(t);
   const closed = await delivery(f);
   await f.call({ action: 'stop', kind: 'user-stop', reason: 'User paused' });
   const { request } = approve(f, [{ store: 'delivery', id: closed.id }]);
   close(f.root, request, f.context, f.dependencies);
-  await delivery(f);
-  assess(f);
-  const db = new DatabaseSync(path.join(f.root, '.nightshift/runs/state.sqlite'));
+  const db = new DatabaseSync(storeFile(f.root, 'delivery'));
   try {
-    assert.ok(db.prepare('SELECT 1 FROM settled_verdicts WHERE run_id=?').get(closed.id), 'Fixture precondition: the closed record holds a verdict');
     const closeRow = db.prepare("SELECT revision FROM history WHERE run_id=? AND kind='close'").get(closed.id).revision;
+    assert.deepEqual({ ...db.prepare('SELECT revision, outcome FROM settled_verdicts WHERE run_id=?').get(closed.id) }, { revision: closeRow, outcome: 'discharged' });
 
     // Act and assert
     assert.throws(() => db.prepare('UPDATE history SET kind=kind WHERE run_id=? AND revision=?').run(closed.id, closeRow), /verdicted-run/, 'rewrite');
@@ -216,7 +168,7 @@ test('a closed record holding a settled-record verdict has its close row frozen'
   } finally { db.close(); }
 });
 
-test('a running review context with an ended owner closes and no longer blocks compaction of its store', async t => {
+test('a running review context with an ended owner closes', async t => {
   const f = fixture(t);
   const opened = await review(f);
   f.live.delete(ownerProcess.pid);
@@ -225,9 +177,6 @@ test('a running review context with an ended owner closes and no longer blocks c
   const after = readState(f.root, 'review', opened.id);
   assert.equal(after.status, 'closed');
   assert.equal(after.closure.previousStatus, 'running');
-  // compact-history refuses only while a record is running (status 'running' in its SQL check), which Ready reports as blockedBy.
-  const db = new DatabaseSync(path.join(f.root, '.nightshift/runs/review-state.sqlite'), { readOnly: true });
-  try { assert.equal(db.prepare("SELECT 1 FROM runs WHERE json_extract(state, '$.status')='running' LIMIT 1").get(), undefined); } finally { db.close(); }
 });
 
 test('a manifest spanning both stores closes in one call, and resumes by identical retry after a failed review transaction', async t => {
@@ -266,8 +215,6 @@ test('close refuses complete, closed, absent and malformed members with their co
   assert.throws(() => close(f.root, { ...request, authority: '' }, f.context, f.dependencies), { code: 'migration-authority-required' });
   assert.throws(() => close(f.root, { ...request, authority: 'x'.repeat(4097) }, f.context, f.dependencies), { code: 'migration-authority-required' });
   assert.throws(() => close(f.root, request, null, f.dependencies), { code: 'migration-admission-required' });
-  // A 4 KiB reply of quotes doubles when serialized, so the closure exceeds its 8 KiB bound; a shorter reply would fit.
-  assert.throws(() => close(f.root, { ...request, authority: '"'.repeat(4096) }, f.context, f.dependencies), error => error.code === 'migration-certificate-bound' && /shorter reply or reason/.test(error.message));
   assert.equal(readState(f.root, 'delivery', created.id).status, 'stopped');
   assert.throws(() => closeManifest(f.root, { members: request.members, choices: [{ ...request.choices[0], report: 'waived' }] }, f.context, f.dependencies), { code: 'migration-decision-unavailable' });
   assert.throws(() => closeManifest(f.root, { members: request.members, choices: [{ ...request.choices[0], report: { kind: 'none' } }] }, f.context, f.dependencies), { code: 'migration-decision-unavailable' });
@@ -282,14 +229,24 @@ test('a member of an unreadable store and an oversized approval are refused with
   const f = fixture(t);
   const opened = await review(f);
   const large = await execute(f.root, { action: 'open-review', reviewContextId: randomUUID(), controller: owner, kind: 'code', authority: 'Explicit standalone revision', objective: 'x'.repeat(8 * 1024 * 1024 + 1), agreement: { source: 'fixture user', outcome: 'Fixture outcome' } }, f.dependencies);
-  const sidecar = path.join(f.root, '.nightshift/runs/review-state.sqlite-journal');
-  fs.writeFileSync(sidecar, '');
-  try {
-    const blocked = closeManifest(f.root, { members: [{ store: 'review', id: opened.id }] }, f.context, f.dependencies);
-    assert.equal(blocked.ineligible[0].code, 'migration-store-unavailable');
-    assert.ok(blocked.guard.refusals.some(refusal => refusal.store === 'review'));
-  } finally { fs.rmSync(sidecar); }
-  assert.throws(() => closeManifest(f.root, { members: [{ store: 'review', id: large.id }], acknowledgedRecords: [{ store: 'review', id: opened.id }] }, f.context, f.dependencies), { code: 'migration-manifest-unavailable' });
+  assert.throws(() => closeManifest(f.root, { members: [{ store: 'review', id: large.id }] }, f.context, f.dependencies), error => error.code === 'migration-manifest-unavailable' && /exceeds 8 MiB/.test(error.message));
+  // A review store deleted by hand while its journal survives is unreadable, never empty.
+  const file = storeFile(f.root, 'review');
+  for (const suffix of ['', '-wal', '-shm']) fs.rmSync(file + suffix, { force: true });
+  fs.writeFileSync(file + '-journal', '');
+  const blocked = closeManifest(f.root, { members: [{ store: 'review', id: opened.id }] }, f.context, f.dependencies);
+  assert.deepEqual([blocked.ineligible[0].code, blocked.ineligible[0].message], ['migration-store-unavailable', 'A SQLite journal, WAL or shared-memory file survives without its store']);
+});
+
+test('close takes no acknowledged records, since no release guard names any', async t => {
+  const f = fixture(t);
+  const created = await delivery(f);
+  await f.call({ action: 'stop', kind: 'user-stop', reason: 'User paused' });
+  const opened = await review(f);
+  const members = [{ store: 'delivery', id: created.id }];
+  assert.throws(() => closeManifest(f.root, { members, acknowledgedRecords: [{ store: 'review', id: opened.id }] }, f.context, f.dependencies), error => error.code === 'migration-decision-unavailable' && /acknowledgedRecords/.test(error.message));
+  // An empty list, which an earlier caller may still send, changes nothing.
+  assert.ok(closeManifest(f.root, { members, choices: choicesFor(closeManifest(f.root, { members }, f.context, f.dependencies)), acknowledgedRecords: [] }, f.context, f.dependencies).hash);
 });
 
 test('a changed member revision stales the approval', async t => {
@@ -410,10 +367,12 @@ test('the creation gate does not count a closed status discharged without its ma
     current.closure = { authority: 'Hand-written', reason: 'No close row', manifestHash: 'e'.repeat(64), approval: 'f'.repeat(64), reconciledWorkers: [], previousStatus: 'stopped', previousRevision: current.revision - 1, recordedAt: current.updatedAt, actor: closer };
     current.status = 'closed';
   });
-  const held = assess(f);
-  assert.equal(held.replaceable, false);
-  // The closed selection is named, with its inspection remedy, rather than left to a generic refusal.
-  assert.ok(held.blocking.includes('(selected) is closed, but its close row does not count it discharged'), held.blocking);
+  // The closed selection is named, and the verdict its write saved gives the cause.
+  const id = readState(f.root, 'delivery').id;
+  const refusal = error => error.code === 'delivery-consistency-unavailable' && error.message.includes(`Delivery ${id} is unauthenticated.`);
+  const cause = root => withVerdict(root, id).causes.map(entry => entry.message);
+  assert.throws(() => assess(f), refusal);
+  assert.deepEqual(cause(f.root), ['Its close row does not count it discharged']);
 
   // A close row whose closure differs from the current one.
   const g = fixture(t);
@@ -423,35 +382,18 @@ test('the creation gate does not count a closed status discharged without its ma
   assert.equal(assess(g).replaceable, true);
   olderUpdate(g, current => { current.closure = { ...current.closure, reason: 'Changed after the close row' }; });
   assert.equal(readState(g.root, 'delivery', second.id).status, 'closed');
-  assert.equal(assess(g).replaceable, false);
+  assert.throws(() => assess(g), error => error.code === 'delivery-consistency-unavailable' && error.message.includes(`Delivery ${second.id} is unauthenticated.`));
+  assert.deepEqual(withVerdict(g.root, second.id).causes.map(entry => entry.message), ['Its close row does not count it discharged']);
 });
 
-test('the older-release guard names other unfinished older-bound records until they are acknowledged by name', async t => {
-  const f = fixture(t);
-  const created = await delivery(f);
-  await f.call({ action: 'stop', kind: 'user-stop', reason: 'User paused' });
-  const opened = await review(f);
-  const members = [{ store: 'delivery', id: created.id }];
-  const blocked = closeManifest(f.root, { members }, f.context, f.dependencies);
-  assert.deepEqual(blocked.guard.named.map(record => record.id), [opened.id]);
-  assert.ok(blocked.guard.refusals.some(refusal => refusal.id === opened.id));
-  const proposal = closeManifest(f.root, { members, acknowledgedRecords: [{ store: 'review', id: opened.id }] }, f.context, f.dependencies);
-  assert.equal(proposal.guard.refusals.length, 0);
-  const choices = choicesFor(proposal);
-  const shuffled = closeManifest(f.root, { members, choices, acknowledgedRecords: [{ store: 'review', id: opened.id }] }, f.context, f.dependencies);
-  assert.ok(shuffled.hash);
-  assert.throws(() => closeManifest(f.root, { members, acknowledgedRecords: [{ store: 'review', id: opened.id }, { store: 'review', id: opened.id }] }, f.context, f.dependencies), { code: 'migration-decision-unavailable' });
-  assert.throws(() => closeManifest(f.root, { members, acknowledgedRecords: [{ store: 'delivery', id: 'unnamed' }] }, f.context, f.dependencies), { code: 'migration-decision-unavailable' });
-  assert.throws(() => closeManifest(f.root, { members, acknowledgedRecords: [{ store: 'review', id: opened.id, note: 'extra' }] }, f.context, f.dependencies), { code: 'migration-decision-unavailable' });
-  assert.throws(() => closeManifest(f.root, { members, acknowledgedRecords: [{ store: 'review', id: '' }] }, f.context, f.dependencies), { code: 'migration-decision-unavailable' });
-  const request = { members, choices, acknowledgedRecords: [{ store: 'review', id: opened.id }], manifestHash: shuffled.hash, authority: `Yes, and I acknowledge ${opened.id}`, reason: 'Settled', actor: closer };
-  assert.throws(() => close(f.root, { ...request, acknowledgedRecords: [] }, f.context, f.dependencies), { code: 'close-older-release-present' });
-  close(f.root, request, f.context, f.dependencies);
-  assert.equal(readState(f.root, 'delivery', created.id).status, 'closed');
-  assert.equal(olderThanSupport(null), true);
-  assert.equal(olderThanSupport('3.3.25-abc'), true);
-  assert.equal(olderThanSupport('3.3.26-abc'), false);
-});
+// The outcome and causes of the verdict saved on a record.
+function withVerdict(root, id) {
+  const db = new DatabaseSync(storeFile(root, 'delivery'), { readOnly: true });
+  try {
+    const row = db.prepare('SELECT outcome, causes FROM settled_verdicts WHERE run_id=?').get(id);
+    return { outcome: row.outcome, causes: JSON.parse(row.causes) };
+  } finally { db.close(); }
+}
 
 test('Ready omits closed records and offers close beside a pickup refusal', async t => {
   const f = fixture(t);
@@ -463,70 +405,6 @@ test('Ready omits closed records and offers close beside a pickup refusal', asyn
   close(f.root, approve(f, [{ store: 'review', id: opened.id }]).request, f.context, f.dependencies);
   const after = overview(f.root, { dependencies: f.dependencies });
   assert.equal(after.records.some(item => item.id === opened.id), false);
-  assert.deepEqual(after.compaction.find(entry => entry.store === 'review')?.blockedBy ?? [], []);
-});
-
-test('the guard refuses older-bound sessions with a live or uninspectable owner by name, warns on unrecorded ones, and close names every refusal', async t => {
-  const f = fixture(t);
-  const created = await delivery(f);
-  await f.call({ action: 'stop', kind: 'user-stop', reason: 'User paused' });
-  const members = [{ store: 'delivery', id: created.id }];
-  const aliveOwner = { pid: 9101, created: '1', name: 'claude.exe' };
-  const unknownOwner = { pid: 9102, created: '2', name: 'codex.exe' };
-  const endedOwner = { pid: 9103, created: '3', name: 'claude.exe' };
-  const earlier = '2026-11-01T10:00:00.000Z';
-  const later = '2026-11-01T11:00:00.000Z';
-  f.live.add(aliveOwner.pid);
-  const inspection = { ...f.dependencies, ownerAlive: process => process?.pid === unknownOwner.pid ? null : f.live.has(process?.pid) };
-  olderBinding(f, 'alive-session', { activation: { owner: aliveOwner, observedAt: earlier } });
-  olderBinding(f, 'alive-failed-session', { activation: { owner: aliveOwner, observedAt: earlier }, failure: { observedAt: later } });
-  olderBinding(f, 'unknown-session', { activation: { owner: unknownOwner, observedAt: earlier } });
-  olderBinding(f, 'ended-session', { activation: { owner: endedOwner, observedAt: earlier } });
-  olderBinding(f, 'failed-session', { activation: { owner: endedOwner, observedAt: earlier }, failure: { observedAt: later } });
-  olderBinding(f, 'stale-failure-session', { activation: { owner: endedOwner, observedAt: later }, failure: { observedAt: earlier } });
-  olderBinding(f, 'unstarted-session');
-  const blocked = closeManifest(f.root, { members }, f.context, inspection);
-  const reasons = Object.fromEntries(blocked.guard.refusals.map(refusal => [refusal.session, refusal.reason]));
-  assert.deepEqual(Object.keys(reasons).sort(), ['alive-failed-session', 'alive-session', 'unknown-session']);
-  assert.match(reasons['alive-session'], /^Session alive-session is bound to older release 3[.]3[.]12-b+; its activation owner host process claude[.]exe [(]pid 9101[)] is alive: exit that host process, or retire the old session binding, before closing$/);
-  assert.match(reasons['unknown-session'], /codex[.]exe [(]pid 9102[)] could not be inspected, so it may be alive: exit that host process, or retire the old session binding/);
-  assert.deepEqual(blocked.guard.warnings.map(warning => [warning.session, warning.kind]).sort(), [['failed-session', 'newer-activation-failure'], ['unstarted-session', 'no-activation']]);
-  const request = { members, choices: choicesFor(blocked), manifestHash: 'e'.repeat(64), authority: 'Yes, close it', reason: 'Settled', actor: closer };
-  assert.throws(() => close(f.root, request, f.context, inspection), error => error.code === 'close-older-release-present' && ['alive-session', 'alive-failed-session', 'unknown-session', 'pid 9101', 'pid 9102'].every(text => error.message.includes(text)));
-  f.live.delete(aliveOwner.pid);
-  const { manifest, request: approved } = approve(f, members);
-  assert.deepEqual(manifest.guard.refusals, []);
-  assert.deepEqual(manifest.guard.warnings.map(warning => warning.session).sort(), ['alive-failed-session', 'failed-session', 'unstarted-session']);
-  assert.ok(manifest.hash);
-  close(f.root, approved, f.context, f.dependencies);
-  assert.equal(readState(f.root, 'delivery', created.id).status, 'closed');
-});
-
-test('the guard refuses an older-bound requesting session, warns on an older host registration and names an unreadable registry record', async t => {
-  const f = fixture(t);
-  const created = await delivery(f);
-  await f.call({ action: 'stop', kind: 'user-stop', reason: 'User paused' });
-  const members = [{ store: 'delivery', id: created.id }];
-  olderBinding(f, closer.session);
-  olderHostRegistration(f);
-  const manifest = closeManifest(f.root, { members }, f.context, f.dependencies);
-  assert.deepEqual(manifest.guard.refusals.map(refusal => refusal.session), [closer.session]);
-  assert.match(manifest.guard.refusals[0].reason, /^Session closing-session is bound to older release .* and is the session requesting close; close from a new session on a current release$/);
-  assert.deepEqual(manifest.guard.warnings.map(warning => warning.kind), ['older-host-registration']);
-  const request = { members, choices: choicesFor(manifest), manifestHash: 'e'.repeat(64), authority: 'Yes, close it', reason: 'Settled', actor: closer };
-  assert.throws(() => close(f.root, request, f.context, f.dependencies), error => error.code === 'close-older-release-present' && error.message.includes('closing-session'));
-  const other = olderBinding(f, 'other-session');
-  for (const [kind, key, label] of [['session', 'not-a-session-key', 'session'], ['activation', other, 'activation'], ['registration', 'e'.repeat(64), 'registration']]) {
-    const restore = rawRegistryRow(f, kind, key);
-    try {
-      const unreadable = closeManifest(f.root, { members }, f.context, f.dependencies);
-      const refusal = unreadable.guard.refusals.find(item => item.registry === f.context.store);
-      assert.ok(refusal, kind);
-      assert.ok(refusal.reason.startsWith(`The release registry at ${f.context.store} could not be read:`), refusal.reason);
-      assert.match(refusal.reason, new RegExp(label, 'i'));
-    } finally { restore(); }
-  }
-  assert.deepEqual(closeManifest(f.root, { members }, null, f.dependencies).guard.refusals.map(refusal => refusal.reason), ['No admitted migration context: the older-release guard cannot read the release registry']);
 });
 
 test('a contained worker with a valid termination file is reconciled by close, after which the delivery is replaceable and setup is quiescent', async t => {
@@ -540,7 +418,7 @@ test('a contained worker with a valid termination file is reconciled by close, a
   f.live.add(helperProcess.pid);
   const active = closeManifest(f.root, { members }, f.context, f.dependencies);
   assert.equal(active.ineligible[0].code, 'worker-activity-unknown');
-  assert.match(active.ineligible[0].message, /close accepts no native worker evidence in this release/);
+  assert.equal(active.ineligible[0].message, 'Worker worker has active or uncertain work; reconcile or prove that worker\'s termination before the close');
   assert.doesNotMatch(active.ineligible[0].message, /adoption/);
   const offered = overview(f.root, { dependencies: f.dependencies }).records.find(item => item.id === created.id);
   assert.equal(offered.close.reason, 'worker-activity-unknown');
@@ -555,8 +433,7 @@ test('a contained worker with a valid termination file is reconciled by close, a
   const after = readState(f.root, 'delivery', created.id);
   assert.deepEqual(after.closure.reconciledWorkers, [{ id: 'worker', previousStatus: 'running', evidence: { kind: 'contained-termination' } }]);
   assert.equal(after.workers[0].status, 'stopped');
-  const removed = ['status', 'closure', 'revision', 'updatedAt', 'progress', 'stopRecovery'];
-  assert.deepEqual(without({ ...after, workers: after.workers.map(worker => ({ ...worker, status: undefined })) }, removed), without({ ...before, workers: before.workers.map(worker => ({ ...worker, status: undefined })) }, removed));
+  assert.deepEqual(without({ ...after, workers: after.workers.map(worker => ({ ...worker, status: undefined })) }, CLOSE_KEYS), without({ ...before, workers: before.workers.map(worker => ({ ...worker, status: undefined })) }, CLOSE_KEYS));
   assert.equal(assess(f).replaceable, true);
   assert.doesNotThrow(() => assertQuiescent(f.root));
   // An identical retry projects the closed member from its approved revision with reconciles from its closure, inspecting nothing.
@@ -570,50 +447,7 @@ test('a contained worker with a valid termination file is reconciled by close, a
   assert.equal(readState(f.root, 'delivery', created.id).revision, after.revision);
 });
 
-test('delivery accounting: close refuses records whose accounting is not current or whose store lacks it, and rolls back a save that leaves it not current', async t => {
-  const f = fixture(t);
-  const created = await delivery(f);
-  await f.call({ action: 'stop', kind: 'user-stop', reason: 'User paused' });
-  const members = [{ store: 'delivery', id: created.id }];
-  const { request } = approve(f, members);
-  const save = RunStore.prototype.save;
-  RunStore.prototype.save = function (state, kind, ...rest) {
-    const saved = save.call(this, state, kind, ...rest);
-    if (kind === 'close') state.progress = { ...state.progress, status: 'pending' };
-    return saved;
-  };
-  try { assert.throws(() => close(f.root, request, f.context, f.dependencies), { code: 'close-accounting-unavailable' }); } finally { RunStore.prototype.save = save; }
-  assert.equal(readState(f.root, 'delivery', created.id).status, 'stopped');
-  assert.equal(historyOf(f.root, 'delivery', created.id).some(entry => entry.kind === 'close'), false);
-  rawState(f, created.id, state => { state.objective = 'Changed outside the accounting'; });
-  const stale = closeManifest(f.root, { members }, f.context, f.dependencies);
-  assert.equal(stale.ineligible[0].code, 'close-accounting-unavailable');
-  assert.match(stale.ineligible[0].message, /^Its accounting is not current: consult migration inventory/);
-  const db = new DatabaseSync(path.join(f.root, '.nightshift/runs/state.sqlite'));
-  try { db.exec('DROP TABLE discharge_index'); } finally { db.close(); }
-  // The record carries saved accounting, so the lost table makes the store damaged as a whole rather than a legacy layout.
-  const damaged = closeManifest(f.root, { members }, f.context, f.dependencies);
-  assert.equal(damaged.ineligible[0].code, 'migration-store-unavailable');
-  assert.match(damaged.ineligible[0].message, /damaged as a whole/);
-});
-
-test('Ready names the accounting remedy for its status when a delivery marker is absent or not current', async t => {
-  for (const status of ['running', 'stopped']) {
-    for (const marker of ['absent', 'pending']) {
-      const f = fixture(t);
-      const created = await delivery(f);
-      if (status === 'stopped') await f.call({ action: 'stop', kind: 'user-stop', reason: 'User paused' });
-      f.live.delete(ownerProcess.pid);
-      rawState(f, created.id, state => { if (marker === 'absent') delete state.progress; else state.progress = { ...state.progress, status: 'pending' }; });
-      const record = overview(f.root, { dependencies: f.dependencies }).records.find(item => item.id === created.id);
-      assert.equal(record.close.offer, 'none');
-      assert.equal(record.close.reason, 'close-accounting-unavailable');
-      assert.match(record.close.message, status === 'running' ? /^Its saved accounting is not current: run close-manifest/ : /^Its saved accounting is not current: consult migration inventory/);
-    }
-  }
-});
-
-test('close refuses complete and retired members and a mismatched actor', async t => {
+test('close refuses a mismatched actor and admits a complete record without a completion row as unauthenticated', async t => {
   const f = fixture(t);
   const created = await delivery(f);
   await f.call({ action: 'stop', kind: 'user-stop', reason: 'User paused' });
@@ -627,33 +461,6 @@ test('close refuses complete and retired members and a mismatched actor', async 
   assert.deepEqual(unauthenticated.ineligible, []);
   assert.equal(unauthenticated.records[0].drops.outcome, 'unauthenticated');
   assert.match(unauthenticated.records[0].drops.causes.join(' '), /no recorded completion row/);
-  const g = fixture(t);
-  const second = await delivery(g);
-  await g.call({ action: 'stop', kind: 'user-stop', reason: 'User paused' });
-  const db = new DatabaseSync(path.join(g.root, '.nightshift/runs/state.sqlite'));
-  try {
-    db.exec('CREATE TABLE IF NOT EXISTS legacy_retirements (run_id TEXT PRIMARY KEY REFERENCES runs(id), artifact TEXT NOT NULL)');
-    db.prepare('INSERT INTO legacy_retirements VALUES (?, ?)').run(second.id, 'a'.repeat(64));
-  } finally { db.close(); }
-  assert.equal(closeManifest(g.root, { members: [{ store: 'delivery', id: second.id }] }, g.context, g.dependencies).ineligible[0].code, 'retired-run');
-});
-
-test('acknowledged records hash the same in either order', async t => {
-  const f = fixture(t);
-  const created = await delivery(f);
-  await f.call({ action: 'stop', kind: 'user-stop', reason: 'User paused' });
-  const first = await review(f);
-  const second = await review(f);
-  const members = [{ store: 'delivery', id: created.id }];
-  const both = [{ store: 'review', id: first.id }, { store: 'review', id: second.id }];
-  const proposal = closeManifest(f.root, { members, acknowledgedRecords: both }, f.context, f.dependencies);
-  assert.deepEqual(proposal.guard.named.map(record => record.id).sort(), [first.id, second.id].sort());
-  const choices = choicesFor(proposal);
-  const forward = closeManifest(f.root, { members, choices, acknowledgedRecords: both }, f.context, f.dependencies);
-  const reversed = closeManifest(f.root, { members, choices, acknowledgedRecords: [...both].reverse() }, f.context, f.dependencies);
-  assert.ok(forward.hash);
-  assert.equal(reversed.hash, forward.hash);
-  assert.notEqual(closeManifest(f.root, { members, choices, acknowledgedRecords: both.slice(0, 1) }, f.context, f.dependencies).hash, forward.hash);
 });
 
 test('manifest members count findings by category, for a delivery and a review context', async t => {
@@ -672,7 +479,7 @@ test('manifest members count findings by category, for a delivery and a review c
   }, 'review', opened.id);
   f.live.delete(ownerProcess.pid);
   const manifest = closeManifest(f.root, { members: [{ store: 'review', id: opened.id }] }, f.context, f.dependencies);
-  assert.deepEqual(Object.keys(manifest.records[0]).sort(), ['findings', 'followups', 'hold', 'id', 'identity', 'incompleteTasks', 'objective', 'revision', 'status', 'stop', 'store', 'workers']);
+  assert.deepEqual(Object.keys(manifest.records[0]).sort(), ['findings', 'followups', 'hold', 'id', 'identity', 'incompleteTasks', 'lostEvidence', 'objective', 'revision', 'status', 'stop', 'store', 'workers']);
   assert.deepEqual(manifest.records[0].findings, { pendingClosure: 1, pendingRepair: 2, pendingRepairRequired: 1, unverified: 1, pendingDisposition: 1 });
 });
 
@@ -680,7 +487,7 @@ test('Ready offers close for a stopped delivery that its pickup refuses as not c
   const f = fixture(t);
   const created = await delivery(f);
   await f.call({ action: 'stop', kind: 'user-stop', reason: 'User paused' });
-  const db = new DatabaseSync(path.join(f.root, '.nightshift/runs/state.sqlite'));
+  const db = new DatabaseSync(storeFile(f.root, 'delivery'));
   let copy;
   try {
     const state = JSON.parse(db.prepare('SELECT state FROM runs WHERE id=?').get(created.id).state);
@@ -704,10 +511,9 @@ test('close refuses report choices its record does not allow, and inspect shows 
   const { request } = approve(f, members);
   close(f.root, request, f.context, f.dependencies);
   const after = readState(f.root, 'review', opened.id);
-  const removed = ['status', 'closure', 'revision', 'updatedAt', 'progress', 'stopRecovery'];
-  assert.deepEqual(without(after, removed), without(before, removed));
+  assert.deepEqual(without(after, CLOSE_KEYS), without(before, CLOSE_KEYS));
   assert.equal(after.updatedAt, after.closure.recordedAt);
-  const db = new DatabaseSync(path.join(f.root, '.nightshift/runs/review-state.sqlite'), { readOnly: true });
+  const db = new DatabaseSync(storeFile(f.root, 'review'), { readOnly: true });
   try { assert.ok(db.prepare('SELECT 1 FROM artifacts WHERE id=?').get(after.closure.approval)); } finally { db.close(); }
   const inspected = await execute(f.root, { action: 'inspect', reviewContextId: opened.id }, f.dependencies);
   assert.equal(inspected.closure.reason, 'The work is settled');
@@ -741,18 +547,6 @@ test('a stopped record still carrying a closure closes again through a fresh man
   assert.equal(closed.closure.reason, request.reason);
 });
 
-test('the guard refuses naming a store whose file is absent beside a compaction backup', async t => {
-  const f = fixture(t);
-  const created = await delivery(f);
-  await f.call({ action: 'stop', kind: 'user-stop', reason: 'User paused' });
-  await review(f);
-  const file = path.join(f.root, '.nightshift/runs/review-state.sqlite');
-  fs.renameSync(file, file + '.pre-compaction');
-  const manifest = closeManifest(f.root, { members: [{ store: 'delivery', id: created.id }] }, f.context, f.dependencies);
-  const refusal = manifest.guard.refusals.find(item => item.store === 'review');
-  assert.match(refusal.reason, /^The review store cannot be read, .*compaction backup/);
-});
-
 test('close-manifest reports a running delivery whose controller is live or unclaimed with close wording', async t => {
   const f = fixture(t);
   const created = await delivery(f);
@@ -766,21 +560,24 @@ test('close-manifest reports a running delivery whose controller is live or uncl
   assert.doesNotMatch(unclaimed.ineligible[0].message, /adopt/);
 });
 
-test('close-manifest runs through the migration entry and close there requires admission', async t => {
+test('close-manifest runs through the administrative entry, close there requires admission, and any other action is refused', async t => {
   const f = fixture(t);
   const opened = await review(f);
   f.live.delete(ownerProcess.pid);
-  const { execute: migrationExecute } = require('../internal/runtime/legacy-migration');
+  const { execute: migrationExecute } = require('../internal/runtime/migration-cli');
   const members = [{ store: 'review', id: opened.id }];
   const manifest = migrationExecute(f.root, { action: 'close-manifest', members }, null, f.dependencies);
   assert.equal(manifest.records[0].id, opened.id);
-  assert.deepEqual(manifest.guard.refusals.map(refusal => refusal.reason), ['No admitted migration context: the older-release guard cannot read the release registry']);
+  assert.equal(Object.hasOwn(manifest, 'guard'), false);
   assert.throws(() => migrationExecute(f.root, { action: 'close', members, manifestHash: 'e'.repeat(64), authority: 'Yes', reason: 'Settled', actor: closer }, null, f.dependencies), { code: 'migration-admission-required' });
+  for (const action of ['inventory', 'retire', 'compact-history', undefined]) {
+    assert.throws(() => migrationExecute(f.root, { action, members }, null, f.dependencies), error => error.code === 'invalid-migration-request' && error.message.endsWith('accepted actions: close-manifest, close'), String(action));
+  }
 });
 
 test('close is a migration write action and close-manifest a read-only one', () => {
-  // The release service admits write actions only with the requester's live activation, refuses them with resource-operation-busy
-  // while another project operation runs and serializes them against later operations; the older-release guard relies on all three.
+  // The release service admits write actions only for the requester's live session, refuses them with resource-operation-busy while
+  // another project operation runs and serializes them against later operations.
   const { isMigrationAction, isReadOnlyMigrationAction } = require('../internal/runtime/migration-actions');
   assert.equal(isMigrationAction('close'), true);
   assert.equal(isReadOnlyMigrationAction('close'), false);

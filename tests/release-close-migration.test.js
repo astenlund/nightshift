@@ -8,11 +8,12 @@ const { randomUUID } = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { activate, fixture, packageCopy, simulatedService } = require('./release-fixtures');
 const { completeReflection } = require('./fixtures/completion');
-const { HistoryReader } = require('../internal/runtime/history-store');
+const { storeFile } = require('../internal/runtime/store');
+const { WRITE_LEASE } = require('../internal/runtime/store-files');
 const { acquireLock } = require('../internal/unwrap-lock');
 
-const OLDER = '3.3.12';
-const CURRENT = '3.3.26';
+const EARLIER = '4.0.0';
+const CURRENT = '4.0.1';
 const CLAIMS_RUNNER = path.join(__dirname, 'fixtures/releases/runtime-with-claims.cjs');
 const closer = { host: 'codex', session: 'closer' };
 
@@ -26,53 +27,16 @@ const RELAY_SOURCE = [
   '',
 ].join('\n');
 
-function reviewStoreFile(project) { return path.join(project, '.nightshift/runs/review-state.sqlite'); }
-
-// Rewrites the review store as a version-2 store, as releases before compact history wrote it: the same runs, active and artifacts
-// rows, and every history revision's full state text, kind and time in the uncompacted history table.
-function asVersionTwo(project) {
-  const file = reviewStoreFile(project);
-  const source = new DatabaseSync(file, { readOnly: true });
-  let saved;
-  try {
-    assert.equal(source.prepare('PRAGMA user_version').get().user_version, 3);
-    const history = source.prepare('SELECT run_id, revision FROM history ORDER BY run_id, revision').all().map(row => {
-      const text = new HistoryReader(source, row.run_id).text(row.revision);
-      return [row.run_id, row.revision, text.kind, text.recordedAt, text.state];
-    });
-    saved = {
-      runs: source.prepare('SELECT id, revision, state FROM runs ORDER BY rowid').all().map(row => [row.id, row.revision, row.state]),
-      active: source.prepare('SELECT singleton, id FROM active').all().map(row => [row.singleton, row.id]),
-      artifacts: source.prepare('SELECT id, body FROM artifacts ORDER BY rowid').all().map(row => [row.id, row.body]),
-      history,
-    };
-  } finally { source.close(); }
-  fs.rmSync(file);
-  const target = new DatabaseSync(file);
-  try {
-    target.exec('CREATE TABLE runs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, state TEXT NOT NULL); CREATE TABLE active (singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL REFERENCES runs(id)); CREATE TABLE history (run_id TEXT NOT NULL REFERENCES runs(id), revision INTEGER NOT NULL, kind TEXT NOT NULL, recorded_at TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(run_id, revision)); CREATE TABLE artifacts (id TEXT PRIMARY KEY, body TEXT NOT NULL); PRAGMA user_version=2;');
-    for (const row of saved.runs) target.prepare('INSERT INTO runs VALUES (?, ?, ?)').run(...row);
-    for (const row of saved.active) target.prepare('INSERT INTO active VALUES (?, ?)').run(...row);
-    for (const row of saved.history) target.prepare('INSERT INTO history VALUES (?, ?, ?, ?, ?)').run(...row);
-    for (const row of saved.artifacts) target.prepare('INSERT INTO artifacts VALUES (?, ?)').run(...row);
-  } finally { target.close(); }
-}
-
 function reviewStates(project) {
-  const db = new DatabaseSync(reviewStoreFile(project), { readOnly: true });
-  try {
-    return {
-      version: db.prepare('PRAGMA user_version').get().user_version,
-      states: new Map(db.prepare('SELECT id, state FROM runs').all().map(row => [row.id, JSON.parse(row.state)])),
-    };
-  } finally { db.close(); }
+  const db = new DatabaseSync(storeFile(project, 'review'), { readOnly: true });
+  try { return new Map(db.prepare('SELECT id, state FROM runs').all().map(row => [row.id, JSON.parse(row.state)])); } finally { db.close(); }
 }
 
-// A project with a completed delivery and two running review contexts, all made on the older release, whose review owners have
-// ended; the review store is then version 2. The installed release is the current one and session `closer` is admitted to migration.
-async function settledOnOlderRelease(t) {
+// A project with a completed delivery and two running review contexts, all made on the earlier release, whose review owners have ended.
+// The installed release is then the current one, and session `closer` has started on it.
+async function settledOnEarlierRelease(t) {
   const value = fixture(t);
-  const { service, state: native } = simulatedService(value, packageCopy(value.root, OLDER), OLDER);
+  const { service, state: native } = simulatedService(value, packageCopy(value.root, EARLIER), EARLIER);
   const { registration } = await service.setup({ host: 'codex', profile: value.profile });
   const call = async (session, request) => {
     const result = await service.run(registration, { session, project: value.project, entry: 'runtime', request });
@@ -92,14 +56,12 @@ async function settledOnOlderRelease(t) {
     reviews.push(await call(session, { action: 'open-review', reviewContextId: randomUUID(), kind: 'code', authority: 'Explicit standalone revision', objective: `Fixture review by ${session}`, agreement: { source: 'Fixture user', outcome: 'Assess the subject' } }));
   }
   service.dependencies.runContained = runContained;
-  asVersionTwo(value.project);
   const before = reviewStates(value.project);
-  assert.equal(before.version, 2);
   for (const review of reviews) {
-    const saved = before.states.get(review.id);
+    const saved = before.get(review.id);
     assert.equal(saved.status, 'running');
     assert.equal(saved.resourceMode, 'bound');
-    assert.match(saved.executionResources.identity, new RegExp(`^${OLDER.replaceAll('.', '[.]')}-[a-f0-9]{64}$`));
+    assert.match(saved.executionResources.identity, new RegExp(`^${EARLIER.replaceAll('.', '[.]')}-[a-f0-9]{64}$`));
     assert.notEqual(saved.ownerObservation.process.pid, process.pid);
     assert.throws(() => process.kill(saved.ownerObservation.process.pid, 0), { code: 'ESRCH' });
   }
@@ -117,7 +79,7 @@ async function settledOnOlderRelease(t) {
   };
   const members = reviews.map(review => ({ store: 'review', id: review.id }));
 
-  return { value, reviews, members, migrate, invoke };
+  return { value, service, reviews, members, migrate, invoke };
 }
 
 function refusalCode(result) {
@@ -134,17 +96,16 @@ async function approvedClose(invoke, members) {
   return { manifest, request: { action: 'close', members, choices, manifestHash: manifest.hash, authority: 'Yes, close both review contexts as shown', reason: 'Their owners ended and the reviews are settled', actor: closer } };
 }
 
-test('close through the migration entry closes two ended older-bound review contexts, after which their version-2 store compacts', async t => {
-  const { value, reviews, members, migrate, invoke } = await settledOnOlderRelease(t);
-  assert.equal(refusalCode(await migrate({ action: 'compact-history', store: 'review' })), 'compaction-run-active');
-  assert.equal(reviewStates(value.project).version, 2);
+test('close through the administrative entry, served by the installed release, closes two ended review contexts of an earlier release', async t => {
+  const { value, service, reviews, members, migrate, invoke } = await settledOnEarlierRelease(t);
+  // The service admits only close-manifest and close to the entry.
+  await assert.rejects(migrate({ action: 'compact-history', store: 'review' }), error => error.code === 'invalid-migration-request' && error.message.endsWith('accepted actions: close-manifest, close'));
 
   const { manifest, request } = await approvedClose(invoke, members);
   assert.deepEqual(manifest.records.map(record => [record.store, record.id, record.status]), reviews.map(review => ['review', review.id, 'running']));
+  assert.ok(manifest.records.every(record => record.identity.startsWith(`${EARLIER}-`)), 'Each member names the release that made it');
   assert.deepEqual(manifest.ineligible, []);
-  assert.deepEqual(manifest.guard.refusals, []);
-  assert.deepEqual(manifest.guard.named, []);
-  assert.deepEqual(manifest.guard.warnings.map(warning => [warning.session, warning.kind]).sort(), [['owner', 'no-activation'], ['reviewer-a', 'no-activation'], ['reviewer-b', 'no-activation']]);
+  assert.equal(Object.hasOwn(manifest, 'guard'), false);
   assert.match(manifest.hash, /^[a-f0-9]{64}$/);
 
   const closed = await invoke(request);
@@ -152,9 +113,8 @@ test('close through the migration entry closes two ended older-bound review cont
   assert.equal(closed.manifestHash, manifest.hash);
   assert.deepEqual(closed.members.map(member => [member.store, member.id]).sort(), members.map(member => [member.store, member.id]).sort());
   const after = reviewStates(value.project);
-  assert.equal(after.version, 2);
   for (const review of reviews) {
-    const saved = after.states.get(review.id);
+    const saved = after.get(review.id);
     assert.equal(saved.status, 'closed');
     assert.equal(saved.closure.reason, request.reason);
     assert.equal(saved.closure.authority, request.authority);
@@ -162,17 +122,16 @@ test('close through the migration entry closes two ended older-bound review cont
     assert.equal(saved.closure.previousStatus, 'running');
     assert.deepEqual(saved.closure.actor, closer);
   }
-
-  const compacted = await invoke({ action: 'compact-history', store: 'review' });
-  assert.equal(compacted.state, 'swapped');
-  assert.equal(reviewStates(value.project).version, 3);
+  // The closing session used the installed release, not the one that made the records.
+  const session = (await service.status()).sessions.find(entry => entry.session === closer.session);
+  assert.match(session.identity, new RegExp(`^${CURRENT.replaceAll('.', '[.]')}-[a-f0-9]{64}$`));
 });
 
-test('close through the migration entry refuses while another connection holds the project write-ownership mutex', async t => {
-  const { value, reviews, members, migrate, invoke } = await settledOnOlderRelease(t);
+test('close through the administrative entry refuses while another connection holds the project write lease', async t => {
+  const { value, reviews, members, migrate, invoke } = await settledOnEarlierRelease(t);
   const { request } = await approvedClose(invoke, members);
-  const lock = acquireLock(path.join(value.project, '.nightshift/runs'), { name: 'write-ownership.sqlite', label: 'runtime project', codePrefix: 'runtime-ownership' });
+  const lock = acquireLock(path.join(value.project, '.nightshift/runs'), { name: WRITE_LEASE, label: 'runtime project', codePrefix: 'runtime-ownership' });
   try { assert.equal(refusalCode(await migrate(request)), 'runtime-ownership-busy'); } finally { lock.close(); }
-  for (const review of reviews) assert.equal(reviewStates(value.project).states.get(review.id).status, 'running');
+  for (const review of reviews) assert.equal(reviewStates(value.project).get(review.id).status, 'running');
   assert.equal((await invoke(request)).state, 'closed');
 });

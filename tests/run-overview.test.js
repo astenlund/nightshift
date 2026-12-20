@@ -9,6 +9,7 @@ const { DatabaseSync } = require('node:sqlite');
 const test = require('node:test');
 const { execute } = require('../internal/runtime/cli');
 const { overview } = require('../internal/runtime/run-overview');
+const { STORE_VERSION, storeFile } = require('../internal/runtime/store');
 
 const scratch = path.resolve(__dirname, '../.tmp/run-overview-tests');
 const owner = { host: 'codex', session: 'original-owner' };
@@ -34,12 +35,12 @@ async function delivery(t) {
   return { root, id: created.id, live, dependencies, call };
 }
 
-function database(root, file = 'state.sqlite') {
-  return new DatabaseSync(path.join(root, '.nightshift/runs', file));
+function database(root, kind = 'delivery') {
+  return new DatabaseSync(storeFile(root, kind));
 }
 
-function readState(root, id, file = 'state.sqlite') {
-  const db = database(root, file);
+function readState(root, id) {
+  const db = database(root);
   try { return JSON.parse(db.prepare('SELECT state FROM runs WHERE id=?').get(id).state); } finally { db.close(); }
 }
 
@@ -61,12 +62,11 @@ function replaceState(root, id, change) {
 }
 
 // A review store built by hand at a chosen store version; overview reads only its runs table and header.
-function reviewStore(root, { version = 2, states = [], padBytes = 0 } = {}) {
-  const db = database(root, 'review-state.sqlite');
+function reviewStore(root, { version = STORE_VERSION, states = [] } = {}) {
+  const db = database(root, 'review');
   try {
     db.exec('CREATE TABLE runs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, state TEXT NOT NULL)');
     for (const state of states) db.prepare('INSERT INTO runs(id, revision, state) VALUES (?, 0, ?)').run(state.id ?? randomUUID(), typeof state === 'string' ? state : JSON.stringify(state));
-    if (padBytes) db.exec(`CREATE TABLE pad (body BLOB); INSERT INTO pad VALUES (zeroblob(${padBytes}));`);
     db.exec(`PRAGMA user_version=${version}`);
   } finally { db.close(); }
 }
@@ -119,40 +119,16 @@ test('routing names a record owned by this session and one no bound context can 
   assert.equal(only(overview(f.root, { dependencies: f.dependencies }), 'delivery')[0].pickup.reason, 'not-development');
 });
 
-test('every stopped record is reported with its stop, a non-current one without pickup, and a retired one never', async t => {
+test('every stopped record is reported with its stop, and a non-current one without pickup', async t => {
   const f = await delivery(t);
   await f.call({ action: 'stop', kind: 'user-stop', reason: 'User paused the fixture' });
   const stale = copyState(f.root, f.id);
-  const retired = copyState(f.root, f.id);
-  const db = database(f.root);
-  try {
-    db.exec('CREATE TABLE IF NOT EXISTS legacy_retirements (run_id TEXT PRIMARY KEY REFERENCES runs(id), artifact TEXT NOT NULL)');
-    db.prepare('INSERT INTO legacy_retirements(run_id, artifact) VALUES (?, ?)').run(retired, 'fixture-certificate');
-  } finally { db.close(); }
   const records = only(overview(f.root, { dependencies: f.dependencies }), 'delivery');
   assert.deepEqual(records.map(record => record.id).sort(), [f.id, stale].sort());
   const current = records.find(record => record.id === f.id);
   assert.deepEqual(current.stop, { kind: 'user-stop', reason: 'User paused the fixture' });
   assert.deepEqual(current.pickup, { offer: 'adopt' });
   assert.deepEqual(records.find(record => record.id === stale).pickup, { offer: 'none', reason: 'not-current', message: 'Only the project\'s current unfinished delivery run can be adopted' });
-});
-
-test('a retired current record is left out whatever its status', async t => {
-  for (const status of ['running', 'stopped', 'complete']) {
-    const f = await delivery(t);
-    const retired = copyState(f.root, f.id, state => {
-      state.status = status;
-      if (status === 'complete') { state.handover = { authority: 'User handed over' }; state.closing = { ...state.closing, reportEvidence: { path: '.nightshift/runs/reports/morning-report.md', sha256: 'a'.repeat(64) }, reportDelivery: null }; }
-    });
-    const db = database(f.root);
-    try {
-      db.prepare('UPDATE active SET id=? WHERE singleton=1').run(retired);
-      db.exec('CREATE TABLE IF NOT EXISTS legacy_retirements (run_id TEXT PRIMARY KEY REFERENCES runs(id), artifact TEXT NOT NULL)');
-      db.prepare('INSERT INTO legacy_retirements(run_id, artifact) VALUES (?, ?)').run(retired, 'fixture-certificate');
-    } finally { db.close(); }
-    const records = only(overview(f.root, { dependencies: f.dependencies }), 'delivery');
-    assert.deepEqual(records.map(record => [record.id, record.current, record.pickup.reason]), [[f.id, false, 'not-current']], status);
-  }
 });
 
 test('a completed current delivery is reported only while its report awaits its recipient, and is offered that report', async t => {
@@ -190,42 +166,29 @@ test('objectives and stop reasons are shortened as excerpts are, every stop kind
   assert.equal(only(overview(f.root, { dependencies: f.dependencies }), 'delivery')[0].stop.reason, 'r'.repeat(197) + '...');
 });
 
-test('compaction is due for a large uncompacted store, blocked by its running records, and finish is due beside a compacted store', async t => {
+test('a running review context is reported without a pickup that a session could take', async t => {
   const root = project(t);
   const running = reviewState(root);
-  reviewStore(root, { states: [running, reviewState(root, { status: 'complete' })], padBytes: 64 * MIB });
+  reviewStore(root, { states: [running, reviewState(root, { status: 'complete' })] });
   const result = overview(root);
   assert.deepEqual(only(result, 'review').map(record => [record.id, record.kind, record.current, record.pickup.reason]), [[running.id, 'review', false, 'controller-activity-unknown']]);
-  const [entry] = result.compaction;
-  assert.deepEqual({ ...entry, bytes: undefined }, { store: 'review', version: 2, bytes: undefined, backup: false, due: true, finishDue: false, blockedBy: [running.id] });
-  assert.ok(entry.bytes >= 64 * MIB);
-  fs.writeFileSync(path.join(root, '.nightshift/runs/review-state.sqlite.pre-compaction'), 'backup');
-  assert.deepEqual(overview(root).compaction.map(item => [item.due, item.finishDue, item.backup, item.blockedBy]), [[false, false, true, []]]);
-  const db = database(root, 'review-state.sqlite');
-  try { db.exec('PRAGMA user_version=3'); } finally { db.close(); }
-  assert.deepEqual(overview(root).compaction.map(item => [item.due, item.finishDue]), [[false, true]]);
-});
-
-test('a small uncompacted store is not due', async t => {
-  const root = project(t);
-  reviewStore(root, { states: [reviewState(root)] });
-  assert.deepEqual(overview(root).compaction.map(item => [item.version, item.due, item.finishDue]), [[2, false, false]]);
+  assert.equal(Object.hasOwn(result, 'compaction'), false);
 });
 
 test('a store with a surviving sidecar is unavailable as busy, even when the store itself is missing', async t => {
   for (const suffix of ['-journal', '-wal', '-shm']) {
     const root = project(t);
     reviewStore(root, { states: [reviewState(root)] });
-    fs.writeFileSync(path.join(root, '.nightshift/runs/review-state.sqlite' + suffix), '');
-    assert.deepEqual(overview(root), { records: [], compaction: [], unavailable: [{ store: 'review', code: 'run-overview-busy', message: 'A SQLite journal, WAL or shared-memory file survives beside the store' }], notices: [] });
-    fs.rmSync(path.join(root, '.nightshift/runs/review-state.sqlite'));
+    fs.writeFileSync(storeFile(root, 'review') + suffix, '');
+    assert.deepEqual(overview(root), { records: [], unavailable: [{ store: 'review', code: 'run-overview-busy', message: 'A SQLite journal, WAL or shared-memory file survives beside the store' }], notices: [], oldStore: null });
+    fs.rmSync(storeFile(root, 'review'));
     assert.deepEqual(overview(root).unavailable.map(item => item.code), ['run-overview-busy']);
   }
 });
 
 test('a missing store is left out, and unreadable stores are unavailable with their cause, never empty', async t => {
   const empty = project(t);
-  assert.deepEqual(overview(empty), { records: [], compaction: [], unavailable: [], notices: [] });
+  assert.deepEqual(overview(empty), { records: [], unavailable: [], notices: [], oldStore: null });
   const future = project(t);
   reviewStore(future, { version: 99, states: [reviewState(future)] });
   assert.deepEqual(overview(future).unavailable.map(item => [item.code, item.message]), [['review-resource-state-unavailable', 'Unsupported review database version 99']]);
@@ -233,15 +196,14 @@ test('a missing store is left out, and unreadable stores are unavailable with th
     const corrupt = project(t);
     reviewStore(corrupt, { states: [reviewState(corrupt), bad(corrupt)] });
     const result = overview(corrupt);
-    assert.deepEqual([result.records, result.compaction, result.unavailable.map(item => item.code)], [[], [], ['run-overview-unavailable']]);
+    assert.deepEqual([result.records, result.unavailable.map(item => item.code)], [[], ['run-overview-unavailable']]);
   }
 });
 
-test('current states over the read bound leave the store unavailable but keep its compaction entry with unknown blockers', async t => {
+test('current states over the read bound leave the store unavailable', async t => {
   const root = project(t);
   reviewStore(root, { states: ['x'.repeat(65 * MIB)] });
   const result = overview(root);
   assert.deepEqual(result.records, []);
   assert.deepEqual(result.unavailable, [{ store: 'review', code: 'run-overview-bound', message: 'Current run states exceed the 64 MiB overview bound' }]);
-  assert.deepEqual(result.compaction.map(item => [item.due, item.blockedBy]), [[true, null]]);
 });

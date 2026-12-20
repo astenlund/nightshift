@@ -74,48 +74,45 @@ function approve(f, members, dependencies = base) {
 // A worker an interrupted closing check leaves behind, whose termination nothing proves.
 const interruptedWorker = state => state.workers.push({ id: 'interrupted-closing-check', role: 'operation', status: 'unverified', session: null, assignment: 'Closing check', writes: [], startedAt: new Date().toISOString() });
 
-test('a complete delivery whose accounting became unavailable is unavailable and refuses even an exact replay', async t => {
+// Removes a record's saved verdict, which otherwise freezes the rows a fixture damages, as a rule change makes it count as missing.
+const dropVerdict = (store, id) => store.db.prepare('DELETE FROM settled_verdicts WHERE run_id=?').run(id);
+// Marks every saved verdict as one an earlier rule saved, so the next reader judges each record again.
+const staleVerdicts = store => store.db.prepare("UPDATE settled_verdicts SET rule='settled-record-verdict-3'").run();
+// An input allowance that holds the largest record's current state, and so its latest row, but never two records' states together: a
+// pass judges one record and runs out before the next.
+const oneRecord = store => store.db.prepare('SELECT max(length(CAST(state AS BLOB))) AS bytes FROM runs').get().bytes;
+
+test('a complete delivery whose current row contradicts its history is unavailable and refuses even an exact replay', async t => {
   const f = project(t);
   const original = await completed(f.root);
   const state = read(f.root);
-  // Losing the current accounting row, then one ordinary save, leaves an established but non-current checkpoint.
   withStore(f.root, store => {
-    store.db.prepare('DELETE FROM accounting_commits WHERE run_id=? AND revision=?').run(state.id, state.revision);
-    store.update(owner, state.revision, 'fixture-bookkeeping', current => { current.fixtureDiagnostic = 'After accounting loss'; });
+    dropVerdict(store, state.id);
+    store.db.prepare("UPDATE runs SET state=json_set(state, '$.objective', 'Contradicted objective') WHERE id=?").run(state.id);
   });
-  assert.equal(read(f.root).progress.status, 'unavailable');
   const unavailable = await status(f.root);
   assert.equal(unavailable.handoverOutcome.outcome, 'unavailable');
+  assert.deepEqual(unavailable.handoverOutcome.causes.map(entry => entry.message), ['Current delivery contradicts its committed state']);
   await assert.rejects(execute(f.root, original, base), { code: 'delivery-consistency-unavailable' });
   await assert.rejects(execute(f.root, reflection(), base), error => error.code === 'delivery-consistency-unavailable' && error.message.includes(state.id));
 });
 
-test('close refuses a record whose lost discharge-index row the creation gate would refuse, leaving it unchanged', async t => {
-  const f = project(t);
-  await completed(f.root);
-  // A stopped record, whose close eligibility reads its accounting marker rather than the closing outcome.
-  await execute(f.root, { action: 'stop', actor: owner, revision: read(f.root).revision, kind: 'user-stop', reason: 'Fixture stop after completion' }, base);
-  const state = read(f.root);
-  assert.equal(state.status, 'stopped');
-  withStore(f.root, store => store.db.prepare('DELETE FROM discharge_index WHERE rowid IN (SELECT rowid FROM discharge_index WHERE run_id=? LIMIT 1)').run(state.id));
-  const manifest = closeManifest(f.root, { members: [{ store: 'delivery', id: state.id }] }, f.context, base);
-  assert.equal(manifest.ineligible[0]?.code, 'close-accounting-unavailable');
-  const choices = choicesFor(manifest);
-  const request = { members: [{ store: 'delivery', id: state.id }], choices, manifestHash: 'a'.repeat(64), authority: 'Yes, close it', reason: 'Settled', actor: closer };
-  assert.throws(() => close(f.root, request, f.context, base), { code: 'close-accounting-unavailable' });
-  assert.equal(read(f.root).status, 'stopped');
-});
-
-test('a current row rolled back behind surviving history reads unavailable on status, Ready and close alike', async t => {
+test('a current row rolled back behind surviving history reads unavailable on status and Ready, and close-manifest admits it', async t => {
   const f = project(t);
   await completed(f.root);
   const earlier = withStore(f.root, store => store.db.prepare('SELECT revision, state FROM runs').get());
   await closingCheck(f.root, 'post-completion tracking check', failing);
-  withStore(f.root, store => store.db.prepare('UPDATE runs SET revision=?, state=? WHERE id=?').run(earlier.revision, earlier.state, JSON.parse(earlier.state).id));
   const id = JSON.parse(earlier.state).id;
-  assert.equal((await status(f.root)).handoverOutcome.outcome, 'unavailable');
+  withStore(f.root, store => {
+    dropVerdict(store, id);
+    store.db.prepare('UPDATE runs SET revision=?, state=? WHERE id=?').run(earlier.revision, earlier.state, id);
+  });
+  const outcome = (await status(f.root)).handoverOutcome;
+  assert.deepEqual([outcome.outcome, outcome.causes.map(entry => entry.message)], ['unavailable', ['Current delivery was rolled back behind surviving revision evidence']]);
+  assert.deepEqual(outcome.routes.map(entry => entry.route), ['recovery', 'close']);
   assert.equal(overview(f.root, { dependencies: base }).records.find(record => record.id === id).outcome.outcome, 'unavailable');
-  assert.equal(closeManifest(f.root, { members: [{ store: 'delivery', id }] }, f.context, base).ineligible[0].code, 'close-accounting-unavailable');
+  const manifest = closeManifest(f.root, { members: [{ store: 'delivery', id }] }, f.context, base);
+  assert.deepEqual([manifest.ineligible, manifest.records[0].drops.outcome], [[], 'unavailable']);
 });
 
 test('closing coverage treats an unresolvable snapshot as no coverage rather than failing the judgment', () => {
@@ -189,10 +186,12 @@ test('a scan that runs out of the shared allowance keeps every record Ready repo
   await completed(f.root);
   const saved = BOUNDS.input;
   t.after(() => { BOUNDS.input = saved; });
-  // A bound the selection's own current state and latest row fit, but no more: the scan runs out on the accounting it reads. The
-  // notice alone brings up the run state, since nothing else is listed for these discharged deliveries.
-  const selection = withStore(f.root, store => require('../internal/runtime/settled-verdicts').metadataOf(store.db, new Set(['accounting_commits']), store.read().id));
-  BOUNDS.input = selection.stateBytes + selection.latestBytes + 1;
+  // With every verdict stale, the scan judges the first record and runs out before the second. The notice alone brings up the run
+  // state, since nothing else is listed for these discharged deliveries.
+  BOUNDS.input = withStore(f.root, store => {
+    staleVerdicts(store);
+    return oneRecord(store);
+  });
   const notice = overview(f.root, { dependencies: base });
   BOUNDS.input = saved;
   assert.deepEqual(notice.records, []);
@@ -272,6 +271,7 @@ test('an identical close retry refuses when the closed record names a predecesso
   assert.throws(() => close(f.root, request, f.context, failingReview), { code: 'fixture-failure' });
   // No production writer creates this state: the saved closure points at an earlier revision than the one approved.
   withStore(f.root, store => {
+    dropVerdict(store, id);
     const saved = JSON.parse(store.db.prepare('SELECT state FROM runs WHERE id=?').get(id).state);
     saved.closure.previousRevision -= 1;
     store.db.prepare('UPDATE runs SET state=? WHERE id=?').run(JSON.stringify(saved), id);
@@ -279,38 +279,6 @@ test('an identical close retry refuses when the closed record names a predecesso
   assert.throws(() => close(f.root, request, f.context, ended), error => error.code === 'migration-manifest-stale' && error.message.includes(id));
   const review = new RunStore(f.root, { review: true });
   try { assert.notEqual(review.read(opened.id).status, 'closed'); } finally { review.close(); }
-});
-
-test('close refuses a nonselected record that fits alone but not beside the selection the creation gate reserves', async t => {
-  const f = project(t);
-  await completed(f.root);
-  const first = read(f.root).id;
-  await completed(f.root);
-  const second = read(f.root).id;
-  select(f.root, first);
-  await closingCheck(f.root, 'post-completion tracking check', failing);
-  select(f.root, second);
-  const members = [{ store: 'delivery', id: first }];
-  const { request } = approve(f, members);
-  const saved = BOUNDS.input;
-  t.after(() => { BOUNDS.input = saved; });
-  // The smallest bound under which close-manifest, judging the record alone, still admits it.
-  const admitted = bound => {
-    BOUNDS.input = bound;
-    try { return closeManifest(f.root, { members }, f.context, base).ineligible.length === 0; } finally { BOUNDS.input = saved; }
-  };
-  let low = 1;
-  let high = 4 * 1024 * 1024;
-  while (high - low > 1) {
-    const middle = Math.floor((low + high) / 2);
-    if (admitted(middle)) high = middle;
-    else low = middle;
-  }
-  BOUNDS.input = high;
-  assert.throws(() => close(f.root, request, f.context, base), { code: 'close-bound-unavailable' });
-  BOUNDS.input = saved;
-  select(f.root, first);
-  assert.equal(read(f.root).status, 'complete');
 });
 
 test('a complete delivery whose latest history cannot be read is unavailable alone, leaving the other records judged', async t => {
@@ -323,7 +291,10 @@ test('a complete delivery whose latest history cannot be read is unavailable alo
   await closingCheck(f.root, 'post-completion tracking check', failing);
   select(f.root, second);
   const latest = read(f.root).revision;
-  withStore(f.root, store => store.db.prepare('UPDATE history SET digest=? WHERE run_id=? AND revision=?').run('0'.repeat(64), second, latest));
+  withStore(f.root, store => {
+    dropVerdict(store, second);
+    store.db.prepare('UPDATE history SET digest=? WHERE run_id=? AND revision=?').run('0'.repeat(64), second, latest);
+  });
   const result = overview(f.root, { dependencies: base });
   assert.deepEqual(result.notices, []);
   assert.equal(result.records.find(record => record.id === second).outcome.outcome, 'unavailable');
@@ -332,20 +303,25 @@ test('a complete delivery whose latest history cannot be read is unavailable alo
 });
 
 test('a shortfall keeps the stopped record and the owed report Ready reports, and status still judges each delivery', async t => {
+  // Arrange: two complete deliveries for the scan, one of them the selection owing its report, and a stopped record beside them, as a
+  // delivery stopped after completion is.
   const f = project(t);
+  await completed(f.root);
   await completed(f.root);
   const discharged = read(f.root).id;
   const withholdReply = (root, input, dependencies) => (input.action === 'report-delivered' ? execute(root, { action: 'inspect' }, dependencies) : execute(root, input, dependencies));
   await completed(f.root, withholdReply);
   const owing = read(f.root).id;
-  // A stopped record beside them, as a delivery stopped after completion is.
   select(f.root, discharged);
   await execute(f.root, { action: 'stop', actor: owner, revision: read(f.root).revision, kind: 'user-stop', reason: 'Fixture stop' }, base);
   select(f.root, owing);
   const saved = BOUNDS.input;
   t.after(() => { BOUNDS.input = saved; });
-  const selection = withStore(f.root, store => require('../internal/runtime/settled-verdicts').metadataOf(store.db, new Set(['accounting_commits']), owing));
-  BOUNDS.input = selection.stateBytes + selection.latestBytes + 1;
+  // With every verdict stale, the scan judges one complete record and runs out before the next.
+  BOUNDS.input = withStore(f.root, store => {
+    staleVerdicts(store);
+    return oneRecord(store);
+  });
   const result = overview(f.root, { dependencies: base });
   BOUNDS.input = saved;
   assert.deepEqual(result.notices.map(entry => entry.code), ['closing-outcome-shortfall']);
@@ -379,7 +355,7 @@ test('whenever close commits a nonselected closed record, the next handover unde
       return true;
     } catch (error) {
       if (error.code === 'fixture-probe') return true;
-      if (['close-bound-unavailable', 'close-judgment-unavailable', 'close-accounting-unavailable'].includes(error.code)) return false;
+      if (error.code === 'close-judgment-unavailable') return false;
       throw error;
     } finally { BOUNDS.input = saved; }
   };
@@ -398,13 +374,14 @@ test('whenever close commits a nonselected closed record, the next handover unde
   BOUNDS.input = saved;
 });
 
-test('an unreadable completion row read after accounting is established is a failure of evidence', async t => {
+test('an unreadable completion row is a failure of evidence', async t => {
   const f = project(t);
   await completed(f.root);
   await closingCheck(f.root, 'post-completion tracking check', failing);
   const id = read(f.root).id;
   // A completion body whose recorded length and digest still match, but which is not JSON.
   withStore(f.root, store => {
+    dropVerdict(store, id);
     const revision = store.db.prepare("SELECT max(revision) AS revision FROM history WHERE run_id=? AND kind='complete'").get(id).revision;
     const body = '{"not json';
     store.db.prepare("UPDATE history SET body=?, bytes=?, digest=?, encoding='full' WHERE run_id=? AND revision=?").run(body, Buffer.byteLength(body), require('node:crypto').createHash('sha256').update(body).digest('hex'), id, revision);
@@ -432,8 +409,8 @@ test('Ready carries a held delivery\'s outcome and causes with its close offer, 
 });
 
 test('a shortfall keeps the held outcome judged before it, while the gate keeps its allowance refusal and each record is judged alone', async t => {
-  // The scan judges the selection first and the rest in id order: build projects until one held record sorts before another, so the
-  // allowance can run out between them. The store also holds a stopped record and a selection whose report awaits its recipient.
+  // The scan judges records in id order: build projects until one held record sorts before another, so the allowance can run out
+  // between them. The store also holds a stopped record and a selection whose report awaits its recipient.
   const withholdReply = (root, input, dependencies) => (input.action === 'report-delivered' ? execute(root, { action: 'inspect' }, dependencies) : execute(root, input, dependencies));
   let f;
   let held;
@@ -458,14 +435,17 @@ test('a shortfall keeps the held outcome judged before it, while the gate keeps 
     await closingCheck(f.root, 'post-completion tracking check', failing);
   }
   select(f.root, selection);
+  // Every verdict is stale, so the scan judges each record within the shared allowance.
+  withStore(f.root, staleVerdicts);
   const saved = BOUNDS.input;
   t.after(() => { BOUNDS.input = saved; });
   const shown = bound => {
     BOUNDS.input = bound;
     try { return overview(f.root, { dependencies: base }); } finally { BOUNDS.input = saved; }
   };
-  // The smallest bound at which the first held record is judged: the later one no longer fits after it.
-  const high = smallestBound(bound => shown(bound).records.some(record => record.id === held));
+  // The smallest bound at which the first held record is judged held: the later one no longer fits after it. Below it, a record whose
+  // latest row is past the bound reads unavailable, so only a held reading counts.
+  const high = smallestBound(bound => shown(bound).records.some(record => record.id === held && record.outcome?.outcome === 'held'));
   const result = shown(high);
   assert.equal(result.records.find(record => record.id === held).outcome.outcome, 'held');
   assert.equal(result.records.some(record => record.id === later), false);
@@ -499,55 +479,13 @@ function smallestBound(passes) {
   return high;
 }
 
-test('under a later release\'s verdict protection, close commits only what a full creation pass then counts', async t => {
-  // Record ids are random: build projects until a discharged record sorts before both the selection and the closed candidate.
-  let f;
-  let candidate;
-  for (let attempt = 0; attempt < 16 && !f; attempt++) {
-    const trial = project(t);
-    await completed(trial.root);
-    const first = read(trial.root).id;
-    await completed(trial.root);
-    const second = read(trial.root).id;
-    await completed(trial.root);
-    const third = read(trial.root).id;
-    if (first < second && first < third) [f, candidate] = [trial, second];
-  }
-  assert.ok(f, 'No fixture ordered its records as the case needs');
-  const selection = read(f.root).id;
-  select(f.root, candidate);
-  await closingCheck(f.root, 'post-completion tracking check', failing);
-  select(f.root, selection);
-  // A guard this runtime does not recognize marks the protection as a later release's: verdicts are neither accepted nor written.
-  withStore(f.root, store => store.db.exec("CREATE TRIGGER verdict_guard_later_release BEFORE DELETE ON runs BEGIN SELECT 1; END"));
-  const { request } = approve(f, [{ store: 'delivery', id: candidate }]);
-  const saved = BOUNDS.input;
-  t.after(() => { BOUNDS.input = saved; });
-  const probe = { ...base, beforeCommit: () => { throw new RunError('fixture-probe', 'Judgment passed'); } };
-  const bound = smallestBound(value => {
-    BOUNDS.input = value;
-    try {
-      close(f.root, request, f.context, probe);
-      return true;
-    } catch (error) {
-      if (error.code === 'fixture-probe') return true;
-      if (['close-bound-unavailable', 'close-judgment-unavailable', 'close-accounting-unavailable'].includes(error.code)) return false;
-      throw error;
-    } finally { BOUNDS.input = saved; }
-  });
-  BOUNDS.input = bound;
-  close(f.root, request, f.context, base);
-  const { creationAssessment } = require('../internal/runtime/creation-consistency');
-  assert.doesNotThrow(() => withStore(f.root, store => store.transaction(() => creationAssessment(store))));
-  BOUNDS.input = saved;
-});
-
 test('an unreadable completion row still names the closing work found beside it', async t => {
   const f = project(t);
   await completed(f.root);
   await closingCheck(f.root, 'post-completion tracking check', failing);
   const id = read(f.root).id;
   withStore(f.root, store => {
+    dropVerdict(store, id);
     const revision = store.db.prepare("SELECT max(revision) AS revision FROM history WHERE run_id=? AND kind='complete'").get(id).revision;
     const body = '{"not json';
     store.db.prepare("UPDATE history SET body=?, bytes=?, digest=?, encoding='full' WHERE run_id=? AND revision=?").run(body, Buffer.byteLength(body), require('node:crypto').createHash('sha256').update(body).digest('hex'), id, revision);
@@ -555,25 +493,6 @@ test('an unreadable completion row still names the closing work found beside it'
   const outcome = (await status(f.root)).handoverOutcome;
   assert.equal(outcome.outcome, 'unauthenticated');
   assert.ok(outcome.causes.some(entry => entry.kind === 'work' && entry.subject === 'post-completion tracking check'));
-});
-
-test('a damaged store holding only a stopped delivery is refused at store level, and close with choices keeps that refusal', async t => {
-  const f = project(t);
-  await execute(f.root, reflection(), base);
-  const id = read(f.root).id;
-  await execute(f.root, { action: 'stop', actor: owner, revision: read(f.root).revision, kind: 'user-stop', reason: 'Fixture stop' }, base);
-  // No complete delivery is judged, so the damage check must run on its own in every reader.
-  withStore(f.root, store => store.db.exec('DROP TABLE discharge_index'));
-  await assert.rejects(status(f.root, id), /damaged as a whole/);
-  const ready = overview(f.root, { dependencies: base });
-  assert.deepEqual([ready.records.length, ready.unavailable.map(entry => entry.store)], [0, ['delivery']]);
-  const members = [{ store: 'delivery', id }];
-  const manifest = closeManifest(f.root, { members, choices: [{ store: 'delivery', id, report: { kind: 'none' }, followups: [] }] }, f.context, base);
-  assert.deepEqual([manifest.ineligible[0].code, manifest.hash], ['migration-store-unavailable', null]);
-  // An acknowledgement the unreadable store cannot confirm is carried unchecked, so the store refusal still leads.
-  const acknowledged = closeManifest(f.root, { members, choices: [{ store: 'delivery', id, report: { kind: 'none' }, followups: [] }], acknowledgedRecords: [{ store: 'delivery', id: randomUUID() }] }, f.context, base);
-  assert.deepEqual([acknowledged.ineligible[0].code, acknowledged.hash], ['migration-store-unavailable', null]);
-  assert.throws(() => close(f.root, { members, choices: [{ store: 'delivery', id, report: { kind: 'none' }, followups: [] }], manifestHash: 'a'.repeat(64), authority: 'Yes, close it', reason: 'Settled', actor: closer }, f.context, base), { code: 'migration-store-unavailable' });
 });
 
 test('status reports an unauthenticated and an unavailable outcome on nonselected deliveries', async t => {
@@ -584,17 +503,20 @@ test('status reports an unauthenticated and an unavailable outcome on nonselecte
   const unavailable = read(f.root).id;
   await completed(f.root);
   const selection = read(f.root).id;
-  // A closing record replaced after completion is an evidence failure; a lost current accounting row makes the judgment unavailable.
+  // A closing record replaced after completion is an evidence failure; a current row that contradicts its history makes the judgment
+  // unavailable.
   select(f.root, unauthenticated);
   withStore(f.root, store => store.update(owner, store.read().revision, 'fixture-closing-replacement', state => { state.closing.docs = { ...state.closing.docs, occurrence: randomUUID() }; }));
   select(f.root, selection);
-  const lost = withStore(f.root, store => store.read(unavailable));
-  withStore(f.root, store => store.db.prepare('DELETE FROM accounting_commits WHERE run_id=? AND revision=?').run(unavailable, lost.revision));
+  withStore(f.root, store => {
+    dropVerdict(store, unavailable);
+    store.db.prepare("UPDATE runs SET state=json_set(state, '$.objective', 'Contradicted objective') WHERE id=?").run(unavailable);
+  });
   const first = (await status(f.root, unauthenticated)).handoverOutcome;
   assert.equal(first.outcome, 'unauthenticated');
   assert.ok(first.routes.every(entry => entry.route !== 'owner'));
   const second = (await status(f.root, unavailable)).handoverOutcome;
-  assert.deepEqual([second.outcome, second.routes.map(entry => entry.route)], ['unavailable', ['recovery']]);
+  assert.deepEqual([second.outcome, second.routes.map(entry => entry.route)], ['unavailable', ['recovery', 'close']]);
 });
 
 test('a stored row revision that contradicts its state reads unavailable on Ready', async t => {
@@ -604,57 +526,11 @@ test('a stored row revision that contradicts its state reads unavailable on Read
   withStore(f.root, store => store.db.prepare('UPDATE runs SET revision=revision+1 WHERE id=?').run(id));
   const record = overview(f.root, { dependencies: base }).records.find(entry => entry.id === id);
   assert.equal(record?.outcome?.outcome, 'unavailable');
-  // The other surfaces meet the damage in their own reads, as the runtime reference states.
-  await assert.rejects(execute(f.root, reflection(), base), error => error.code === 'delivery-consistency-unavailable' && error.message.includes(id));
+  // The other surfaces meet the damage in their own reads, as the runtime reference states. The handover's refusal comes from the
+  // store-level read and does not name the record; Ready above does, and only a hand edit of the store reaches this state.
+  await assert.rejects(execute(f.root, reflection(), base), { code: 'delivery-consistency-unavailable' });
   await assert.rejects(status(f.root, id), { code: 'invalid-revision' });
   assert.equal(closeManifest(f.root, { members: [{ store: 'delivery', id }] }, f.context, base).ineligible[0].code, 'migration-store-unavailable');
-});
-
-test('close refuses while an earlier record a pass can never vouch for keeps the creation pass short of the closed record', async t => {
-  let f;
-  let candidate;
-  let earlier;
-  for (let attempt = 0; attempt < 16 && !f; attempt++) {
-    const trial = project(t);
-    await completed(trial.root);
-    const first = read(trial.root).id;
-    await completed(trial.root);
-    const second = read(trial.root).id;
-    await completed(trial.root);
-    const third = read(trial.root).id;
-    if (first < second && first < third) [f, earlier, candidate] = [trial, first, second];
-  }
-  assert.ok(f, 'No fixture ordered its records as the case needs');
-  const selection = read(f.root).id;
-  select(f.root, candidate);
-  await closingCheck(f.root, 'post-completion tracking check', failing);
-  select(f.root, selection);
-  // A verdict under a rule this runtime does not know is a later release's: every pass leaves it and judges its record in full.
-  withStore(f.root, store => {
-    const metadata = require('../internal/runtime/settled-verdicts').metadataOf(store.db, new Set(['accounting_commits']), earlier);
-    store.db.prepare('DELETE FROM settled_verdicts WHERE run_id=?').run(earlier);
-    store.db.prepare('INSERT INTO settled_verdicts (run_id, revision, state_bytes, state_digest, latest_revision, latest_bytes, journal_revision, acceptance, retirement, rule) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)').run(earlier, metadata.revision, metadata.stateBytes, 'a'.repeat(64), metadata.latestRevision, metadata.latestBytes, metadata.journalRevision, 'settled-record-verdict-later');
-  });
-  const { request } = approve(f, [{ store: 'delivery', id: candidate }]);
-  const saved = BOUNDS.input;
-  t.after(() => { BOUNDS.input = saved; });
-  const probe = { ...base, beforeCommit: () => { throw new RunError('fixture-probe', 'Judgment passed'); } };
-  const bound = smallestBound(value => {
-    BOUNDS.input = value;
-    try {
-      close(f.root, request, f.context, probe);
-      return true;
-    } catch (error) {
-      if (error.code === 'fixture-probe') return true;
-      if (['close-bound-unavailable', 'close-judgment-unavailable', 'close-accounting-unavailable'].includes(error.code)) return false;
-      throw error;
-    } finally { BOUNDS.input = saved; }
-  });
-  BOUNDS.input = bound;
-  close(f.root, request, f.context, base);
-  const { creationAssessment } = require('../internal/runtime/creation-consistency');
-  assert.doesNotThrow(() => withStore(f.root, store => store.transaction(() => creationAssessment(store))));
-  BOUNDS.input = saved;
 });
 
 test('a record refusal that ends the pass still names the held delivery judged before it', async t => {
@@ -682,55 +558,20 @@ test('a record refusal that ends the pass still names the held delivery judged b
   await assert.rejects(execute(f.root, reflection(), base), error => error.code === 'delivery-consistency-unavailable' && error.message.includes(held) && error.message.includes(broken));
 });
 
-test('status identifies a retired complete delivery as retired, with no outcome', async t => {
-  const f = project(t);
-  await completed(f.root);
-  const retired = read(f.root).id;
-  await completed(f.root);
-  withStore(f.root, store => {
-    store.db.exec('CREATE TABLE IF NOT EXISTS legacy_retirements (run_id TEXT PRIMARY KEY REFERENCES runs(id), artifact TEXT NOT NULL)');
-    store.db.prepare('INSERT INTO legacy_retirements(run_id, artifact) VALUES (?, ?)').run(retired, 'fixture-certificate');
-  });
-  assert.deepEqual((await status(f.root, retired)).handoverOutcome, { retired: true });
-});
-
-test('a selection past its own bound reads unavailable on Ready, not as a store-level shortfall', async t => {
-  let f;
-  let sibling;
-  for (let attempt = 0; attempt < 12 && !f; attempt++) {
-    const trial = project(t);
-    await completed(trial.root);
-    const first = read(trial.root).id;
-    await completed(trial.root);
-    if (first < read(trial.root).id) [f, sibling] = [trial, first];
-  }
-  assert.ok(f, 'No fixture ordered its records as the case needs');
-  const selection = read(f.root).id;
-  // The sibling is held, so no verdict vouches for it and the scan reaches it.
-  select(f.root, sibling);
-  await closingCheck(f.root, 'post-completion tracking check', failing);
-  select(f.root, selection);
-  const saved = BOUNDS.input;
-  t.after(() => { BOUNDS.input = saved; });
-  const metadata = withStore(f.root, store => require('../internal/runtime/settled-verdicts').metadataOf(store.db, new Set(['accounting_commits']), selection));
-  BOUNDS.input = metadata.stateBytes + metadata.latestBytes - 1;
-  const result = overview(f.root, { dependencies: base });
-  BOUNDS.input = saved;
-  assert.equal(result.records.find(record => record.id === selection)?.outcome?.outcome, 'unavailable');
-});
-
 test('status of a readable nonselected delivery does not depend on a damaged selection', async t => {
   const f = project(t);
   await completed(f.root);
   const first = read(f.root).id;
   await completed(f.root);
   const selection = read(f.root).id;
-  // The selection is never vouched for by a verdict, so its row can be damaged directly.
+  // The verdict's guard admits moving the selection's row to a higher revision, so its row can be damaged directly.
   withStore(f.root, store => store.db.prepare('UPDATE runs SET revision=revision+1 WHERE id=?').run(selection));
   assert.equal((await status(f.root, first)).handoverOutcome.outcome, 'discharged');
 });
 
-test('a refusal led by another record does not name a discharged stopped selection as blocking', async t => {
+// A stopped selection is unfinished work in v4 (commitment 16), which a handover resumes, adopts or closes but never replaces, so a
+// refusal led by another record names it as blocking too.
+test('a refusal led by another record also names a stopped selection as blocking', async t => {
   const f = project(t);
   await completed(f.root);
   const first = read(f.root).id;
@@ -740,7 +581,7 @@ test('a refusal led by another record does not name a discharged stopped selecti
   select(f.root, first);
   withStore(f.root, store => store.update(owner, store.read().revision, 'fixture-closing-replacement', state => { state.closing.docs = { ...state.closing.docs, occurrence: randomUUID() }; }));
   select(f.root, second);
-  await assert.rejects(execute(f.root, reflection(), base), error => error.code === 'delivery-consistency-unavailable' && error.message.includes(first) && !/\(selected\) is stopped/.test(error.message));
+  await assert.rejects(execute(f.root, reflection(), base), error => error.code === 'delivery-consistency-unavailable' && error.message.includes(first) && error.message.includes(second));
 });
 
 test('a malformed worker entry gives structured refusals on status, close-manifest and the handover', async t => {
@@ -749,57 +590,16 @@ test('a malformed worker entry gives structured refusals on status, close-manife
   const id = read(f.root).id;
   // Only the current row is damaged, so the committed history disagrees with it.
   withStore(f.root, store => {
+    dropVerdict(store, id);
     const state = JSON.parse(store.db.prepare('SELECT state FROM runs WHERE id=?').get(id).state);
     state.workers.push(null);
     store.db.prepare('UPDATE runs SET state=? WHERE id=?').run(JSON.stringify(state), id);
   });
   // The ordinary read refuses the record, so status fails with that structured cause, as for any unreadable record.
   await assert.rejects(status(f.root), { code: 'invalid-state' });
-  assert.equal(closeManifest(f.root, { members: [{ store: 'delivery', id }] }, f.context, base).ineligible[0].code, 'close-accounting-unavailable');
+  // A worker entry that is not a worker record counts as uncertain work, which close refuses until it is reconciled.
+  assert.equal(closeManifest(f.root, { members: [{ store: 'delivery', id }] }, f.context, base).ineligible[0].code, 'worker-activity-unknown');
   await assert.rejects(execute(f.root, reflection(), base), error => error.code === 'delivery-consistency-unavailable' && error.message.includes(id));
-});
-
-test('a held delivery closed beside an earlier legacy record is judged on its own close row', async t => {
-  let f;
-  let earlier;
-  let candidate;
-  for (let attempt = 0; attempt < 16 && !f; attempt++) {
-    const trial = project(t);
-    const ids = [];
-    for (let index = 0; index < 3; index++) {
-      await completed(trial.root);
-      ids.push(read(trial.root).id);
-    }
-    if (ids[0] < ids[1]) [f, earlier, candidate] = [trial, ids[0], ids[1]];
-  }
-  assert.ok(f, 'No fixture ordered its records as the case needs');
-  const selection = read(f.root).id;
-  select(f.root, candidate);
-  await closingCheck(f.root, 'post-completion tracking check', failing);
-  select(f.root, selection);
-  // The earlier record as a release before schema-2 accounting saved it, whose replay the gate groups as legacy.
-  withStore(f.root, store => {
-    const { rewriteHistory } = require('./fixtures/history');
-    const strip = text => {
-      const state = JSON.parse(text);
-      delete state.progress;
-      delete state.stopRecovery;
-      state.closing = { ...state.closing, triageEvidence: null };
-      return JSON.stringify(state);
-    };
-    store.transaction(() => {
-      store.db.prepare('DELETE FROM settled_verdicts WHERE run_id=?').run(earlier);
-      store.db.prepare('UPDATE runs SET state=? WHERE id=?').run(strip(store.db.prepare('SELECT state FROM runs WHERE id=?').get(earlier).state), earlier);
-      rewriteHistory(store.db, strip, { runId: earlier });
-      store.db.prepare('DELETE FROM accounting_commits WHERE run_id=?').run(earlier);
-      store.db.prepare('DELETE FROM discharge_index WHERE run_id=?').run(earlier);
-    });
-  });
-  // The held record the pass deferred behind the legacy blocker is never judged, so it is not named as a blocker of its own.
-  await assert.rejects(execute(f.root, reflection(), base), error => error.code === 'delivery-consistency-unavailable' && error.message.includes(earlier) && /Legacy delivery consistency/.test(error.message) && !error.message.includes(`Delivery ${candidate} (complete) still has unresolved`));
-  const { request } = approve(f, [{ store: 'delivery', id: candidate }]);
-  close(f.root, request, f.context, base);
-  assert.equal(withStore(f.root, store => store.read(candidate, { hydrate: false })).status, 'closed');
 });
 
 test('a workers value that is not a list is refused by the ordinary read', async t => {
@@ -807,21 +607,12 @@ test('a workers value that is not a list is refused by the ordinary read', async
   await completed(f.root);
   const id = read(f.root).id;
   withStore(f.root, store => {
+    dropVerdict(store, id);
     const state = JSON.parse(store.db.prepare('SELECT state FROM runs WHERE id=?').get(id).state);
     state.workers = { broken: true };
     store.db.prepare('UPDATE runs SET state=? WHERE id=?').run(JSON.stringify(state), id);
   });
   await assert.rejects(status(f.root), { code: 'invalid-state' });
-});
-
-test('status gives an accounting-unavailable delivery the remedy close gives, retirement for a legacy record included', async t => {
-  const f = project(t);
-  await completed(f.root);
-  const state = read(f.root);
-  withStore(f.root, store => store.db.prepare('DELETE FROM accounting_commits WHERE run_id=? AND revision=?').run(state.id, state.revision));
-  const [recovery] = (await status(f.root)).handoverOutcome.routes;
-  assert.equal(recovery.route, 'recovery');
-  assert.match(recovery.message, /retire it when listed as legacy/);
 });
 
 test('a held selection that owes its report refuses as overlap, replays unchanged and offers the report beside close', async t => {
@@ -844,13 +635,16 @@ test('a held selection that owes its report refuses as overlap, replays unchange
   const [refused] = overview(f.root, { dependencies: base }).records;
   assert.deepEqual(refused.pickup, { offer: 'present-report' });
   assert.equal(refused.close.reason, 'worker-activity-unknown');
-  // So does an unavailable outcome on the same selection.
+  // So does an unavailable outcome on the same selection, whose saved worker still refuses close.
   const state = read(f.root);
-  withStore(f.root, store => store.db.prepare('DELETE FROM accounting_commits WHERE run_id=? AND revision=?').run(state.id, state.revision));
+  withStore(f.root, store => {
+    dropVerdict(store, state.id);
+    store.db.prepare("UPDATE runs SET state=json_set(state, '$.objective', 'Contradicted objective') WHERE id=?").run(state.id);
+  });
   const [unavailable] = overview(f.root, { dependencies: base }).records;
   assert.deepEqual(unavailable.pickup, { offer: 'present-report' });
   assert.equal(unavailable.outcome.outcome, 'unavailable');
-  assert.equal(unavailable.close.reason, 'close-accounting-unavailable');
+  assert.equal(unavailable.close.reason, 'worker-activity-unknown');
 });
 
 test('a held and an unauthenticated delivery in one pass refuse as a consistency failure naming both', async t => {
@@ -890,9 +684,7 @@ test('a nonselected delivery a current verdict vouches for reads discharged on s
   await completed(f.root);
   const first = read(f.root).id;
   await completed(f.root);
-  // A creation pass over the store writes the verdict for the settled nonselected record.
-  const { creationAssessment } = require('../internal/runtime/creation-consistency');
-  withStore(f.root, store => store.transaction(() => creationAssessment(store)));
+  // The write that completed the settled nonselected record saved its verdict.
   const db = outcomes.openStore(f.root);
   try { assert.equal(outcomes.readOutcomes(db, f.root, { ids: [first] }).byId.get(first).verdicted, true); }
   finally { db.close(); }
@@ -935,45 +727,8 @@ test('a standalone review context completed through its lifecycle stays outside 
   assert.equal((await execute(f.root, reflection(), base)).status, 'running');
 });
 
-test('a stopped selection deferred behind an earlier legacy record is not named as a blocker of its own', async t => {
-  let f;
-  let earlier;
-  for (let attempt = 0; attempt < 16 && !f; attempt++) {
-    const trial = project(t);
-    const ids = [];
-    for (let index = 0; index < 3; index++) {
-      await completed(trial.root);
-      ids.push(read(trial.root).id);
-    }
-    // The gate judges in id order, so the legacy record must sort before the record that stays selected.
-    if (ids[0] < ids[2]) [f, earlier] = [trial, ids[0]];
-  }
-  assert.ok(f, 'No fixture ordered its records as the case needs');
-  const selection = read(f.root).id;
-  assert.ok(earlier < selection, 'The legacy record sorts before the selection');
-  await closingCheck(f.root, 'post-completion tracking check', failing);
-  await execute(f.root, { action: 'stop', actor: owner, revision: read(f.root).revision, kind: 'user-stop', reason: 'Fixture stop after a failed closing check' }, base);
-  withStore(f.root, store => {
-    const { rewriteHistory } = require('./fixtures/history');
-    const strip = text => {
-      const state = JSON.parse(text);
-      delete state.progress;
-      delete state.stopRecovery;
-      state.closing = { ...state.closing, triageEvidence: null };
-      return JSON.stringify(state);
-    };
-    store.transaction(() => {
-      store.db.prepare('DELETE FROM settled_verdicts WHERE run_id=?').run(earlier);
-      store.db.prepare('UPDATE runs SET state=? WHERE id=?').run(strip(store.db.prepare('SELECT state FROM runs WHERE id=?').get(earlier).state), earlier);
-      rewriteHistory(store.db, strip, { runId: earlier });
-      store.db.prepare('DELETE FROM accounting_commits WHERE run_id=?').run(earlier);
-      store.db.prepare('DELETE FROM discharge_index WHERE run_id=?').run(earlier);
-    });
-  });
-  await assert.rejects(execute(f.root, reflection(), base), error => error.code === 'delivery-consistency-unavailable' && error.message.includes(earlier) && /Legacy delivery consistency/.test(error.message) && !error.message.includes(`Delivery ${selection} (selected) is stopped`));
-});
-
-test('an unreadable closing baseline or snapshot body makes the delivery unauthenticated and both close surfaces refuse it naming the bug', async t => {
+test('an unreadable closing baseline or snapshot body leaves a saved verdict standing, makes a fresh judgment unauthenticated, and closes', async t => {
+  // Arrange
   const f = project(t);
   await completed(f.root);
   await closingCheck(f.root, 'post-completion tracking check', base);
@@ -989,46 +744,22 @@ test('an unreadable closing baseline or snapshot body makes the delivery unauthe
   for (const [index, check] of state.closing.docs.checks.entries()) walk(check.snapshot, `checks.${index}.snapshot`);
   assert.ok(references.length > 0, 'The closing record stores a baseline or snapshot body');
   withStore(f.root, store => store.db.prepare('DELETE FROM artifacts WHERE id=?').run(references[0].id));
-  assert.equal(outcomes.outcomeOf(f.root, state.id).judgment.outcome, 'unauthenticated');
-  // Status meets the loss through its ordinary read; Ready still lists the delivery with its outcome.
-  await assert.rejects(status(f.root), { code: 'missing-evidence' });
-  assert.equal(overview(f.root, { dependencies: base }).records.find(record => record.id === state.id).outcome.outcome, 'unauthenticated');
-  const members = [{ store: 'delivery', id: state.id }];
-  const manifest = closeManifest(f.root, { members }, f.context, base);
-  assert.equal(manifest.ineligible[0].code, 'missing-evidence');
-  assert.equal(manifest.ineligible[0].bug, outcomes.BUG);
-  let refusal;
-  try { close(f.root, { members, choices: choicesFor(manifest), manifestHash: 'a'.repeat(64), authority: 'Yes, close it', reason: 'Settled', actor: closer }, f.context, base); }
-  catch (error) { refusal = error; }
-  assert.deepEqual([refusal?.code, refusal?.message.includes(outcomes.BUG)], ['missing-evidence', true]);
-  assert.equal(withStore(f.root, store => store.read(undefined, { hydrate: false })).status, 'complete');
-});
 
-test('a store missing a table its records need is refused at store level by every surface, with no record outcome', async t => {
-  // External losses no production writer leaves. The last two keep only a surviving accounting row as evidence: no record carries
-  // saved accounting, and in the last the row's own record is gone as well.
-  const stripProgress = store => { for (const row of store.db.prepare('SELECT id, state FROM runs').all()) { const state = JSON.parse(row.state); delete state.progress; store.db.prepare('UPDATE runs SET state=? WHERE id=?').run(JSON.stringify(state), row.id); } };
-  const orphan = (store, id) => {
-    store.db.exec('PRAGMA foreign_keys=OFF');
-    for (const table of ['active', 'history', 'runs']) store.db.prepare(`DELETE FROM ${table} WHERE ${table === 'history' ? 'run_id' : 'id'}=?`).run(id);
-  };
-  const forms = [['discharge_index'], ['accounting_commits'], ['artifacts'], ['active'], ['discharge_index', stripProgress], ['discharge_index', orphan]];
-  for (const [table, extra] of forms) {
-    const label = `${table}${extra ? ` with ${extra === orphan ? 'an orphaned accounting row' : 'no saved accounting'}` : ''}`;
-    const f = project(t);
-    await completed(f.root);
-    const id = read(f.root).id;
-    withStore(f.root, store => { store.db.exec(`DROP TABLE ${table}`); extra?.(store, id); });
-    if (extra === orphan) withStore(f.root, store => assert.ok(store.db.prepare('SELECT 1 FROM accounting_commits WHERE run_id=?').get(id), 'The accounting row outlives its record'));
-    await assert.rejects(execute(f.root, reflection(), base), error => error.code === 'delivery-consistency-unavailable' && /lacks/.test(error.message) && !error.message.includes(`Delivery ${id} is`), label);
-    await assert.rejects(status(f.root, id), { code: 'migration-store-unavailable' }, label);
-    const ready = overview(f.root, { dependencies: base });
-    assert.deepEqual([ready.records.length, ready.unavailable.map(entry => entry.store)], [0, ['delivery']], label);
-    const members = [{ store: 'delivery', id }];
-    const choices = [{ store: 'delivery', id, report: { kind: 'waived' }, followups: [] }];
-    assert.equal(closeManifest(f.root, { members, choices }, f.context, base).ineligible[0].code, 'migration-store-unavailable', label);
-    assert.throws(() => close(f.root, { members, choices, manifestHash: 'a'.repeat(64), authority: 'Yes, close it', reason: 'Settled', actor: closer }, f.context, base), { code: 'migration-store-unavailable' }, label);
-  }
+  // Act and Assert: the verdict the held write saved still stands for the record, so the loss does not change its outcome.
+  assert.deepEqual([outcomes.outcomeOf(f.root, state.id).judgment.outcome, outcomes.outcomeOf(f.root, state.id).verdicted], ['held', true]);
+  // A verdict saved under another rule counts as missing, and the fresh judgment meets the lost body.
+  withStore(f.root, staleVerdicts);
+  assert.equal(outcomes.outcomeOf(f.root, state.id).judgment.outcome, 'unauthenticated');
+  assert.equal(overview(f.root, { dependencies: base }).records.find(record => record.id === state.id).outcome.outcome, 'unauthenticated');
+
+  // Act and Assert: close settles it on the user's decision and names the lost body.
+  const members = [{ store: 'delivery', id: state.id }];
+  const { manifest, request } = approve(f, members);
+  const lost = [{ id: references[0].id, reason: 'missing' }];
+  assert.deepEqual([manifest.ineligible, manifest.records[0].drops.outcome, manifest.records[0].lostEvidence], [[], 'unauthenticated', lost]);
+  close(f.root, request, f.context, base);
+  const closed = withStore(f.root, store => store.read(undefined, { hydrate: false }));
+  assert.deepEqual([closed.status, closed.closure.lostEvidence], ['closed', lost]);
 });
 
 test('an interrupted closing check holds the delivery with its pending attempt and worker, refuses close until termination is proven, then closes', async t => {
@@ -1081,32 +812,18 @@ test('an interrupted closing check holds the delivery with its pending attempt a
   assert.equal((await execute(f.root, reflection(), base)).status, 'running');
 });
 
-test('a complete selection over its reserved input bound is named unavailable by the refused handover', async t => {
+test('a complete selection whose latest row is past the input bound is named unavailable by the refused handover', async t => {
+  // Arrange: a stale verdict, so the pass judges the record, which it always does for the first record without a usable verdict.
   const f = project(t);
   await completed(f.root);
   const id = read(f.root).id;
+  withStore(f.root, staleVerdicts);
   const saved = BOUNDS.input;
   t.after(() => { BOUNDS.input = saved; });
   BOUNDS.input = 1;
-  await assert.rejects(execute(f.root, reflection(), base), error => error.code === 'delivery-consistency-unavailable' && error.message.includes(`Delivery ${id} is unavailable.`));
-});
 
-test('a selection over its reserved bound is named even when an earlier record exhausts the shared allowance', async t => {
-  let f;
-  let selection;
-  for (let attempt = 0; attempt < 16 && !f; attempt++) {
-    const trial = project(t);
-    await completed(trial.root);
-    const earlier = read(trial.root).id;
-    await completed(trial.root);
-    // The gate judges in id order, so the unverdicted sibling must sort before the selection to run out first.
-    if (earlier < read(trial.root).id) [f, selection] = [trial, read(trial.root).id];
-  }
-  assert.ok(f, 'No fixture ordered its records as the case needs');
-  const saved = BOUNDS.input;
-  t.after(() => { BOUNDS.input = saved; });
-  BOUNDS.input = 1;
-  await assert.rejects(execute(f.root, reflection(), base), error => error.code === 'delivery-consistency-unavailable' && /input exceeds its byte bound/.test(error.message) && error.message.includes(`Delivery ${selection} is unavailable.`));
+  // Act and Assert
+  await assert.rejects(execute(f.root, reflection(), base), error => error.code === 'delivery-consistency-unavailable' && error.message.includes(`Delivery ${id} is unavailable.`));
 });
 
 test('an exact replay beside a held delivery refuses as overlap even while the selection owes its report', async t => {
