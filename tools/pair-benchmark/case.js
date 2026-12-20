@@ -67,7 +67,7 @@ function loadCase(file) {
 }
 
 function readRequirement(root, runId, taskId) {
-  const db = new DatabaseSync(path.join(root, '.nightshift/runs/state.sqlite'), { readOnly: true });
+  const db = new DatabaseSync(path.join(root, '.nightshift/runs', require('../../internal/runtime/store-files').STORES.delivery), { readOnly: true });
   try {
     const row = db.prepare('SELECT state FROM runs WHERE id = ?').get(runId);
     const outcome = row && JSON.parse(row.state).tasks.find(task => task.id === taskId)?.agreement?.outcome;

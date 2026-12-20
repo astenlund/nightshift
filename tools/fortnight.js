@@ -507,7 +507,7 @@ function parseArguments(argv) {
     else if (options.store) throw new Error('Only one store path is accepted');
     else options.store = argument;
   }
-  if (!options.store) throw new Error('Usage: node tools/fortnight.js <path to state.sqlite> [--anchor YYYY-MM-DD] [--json <file>]');
+  if (!options.store) throw new Error('Usage: node tools/fortnight.js <path to store-v4.sqlite or an earlier state.sqlite> [--anchor YYYY-MM-DD] [--json <file>]');
   if (!isCalendarDate(options.anchor)) throw new Error('--anchor takes a calendar date as YYYY-MM-DD');
   if (!onBaselineGrid(options.anchor)) throw new Error(`--anchor must be ${DEFAULT_ANCHOR} plus or minus a whole number of fortnights`);
   return options;
