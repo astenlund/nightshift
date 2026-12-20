@@ -93,17 +93,24 @@ function ownsRun(input, registration, store) {
 function readCall(argv) {
   const registrationKey = argv[2];
   const hook = argv[3] === '--hook';
-  // Standard input is read only when the request file is missing, to say whether a request arrived there; a console has none.
+  // Standard input is read only when the request file is refused, to say whether a request arrived there; a console has none.
   const stdinPiped = () => {
     try { return !fs.fstatSync(0).isCharacterDevice() && fs.readFileSync(0).length > 0; } catch { return false; }
   };
+  const refuseRequestFile = (problem, statement) => {
+    const piped = stdinPiped();
+    throw new RouterError('launcher-arguments-invalid', `${statement}${piped ? '; a request arrived on standard input, which only hook mode reads' : ''}. ${USAGE}`, { argument: 'request-file', problem, ...(piped ? { input: 'standard-input' } : {}) });
+  };
   requireValue(typeof registrationKey === 'string' && registrationKey.length > 0, `The registration key is missing. ${USAGE}`, 'launcher-arguments-invalid', { argument: 'registration-key', problem: 'missing' });
   requireValue(/^[a-f0-9]{64}$/.test(registrationKey), `The registration key is malformed: expected 64 lowercase hexadecimal digits. ${USAGE}`, 'launcher-arguments-invalid', { argument: 'registration-key', problem: 'malformed' });
-  if (!hook && !(typeof argv[3] === 'string' && argv[3].length > 0)) {
-    const piped = stdinPiped();
-    requireValue(false, piped ? `The request file is missing; a request arrived on standard input, which only hook mode reads. ${USAGE}` : `The request file is missing. ${USAGE}`, 'launcher-arguments-invalid', { argument: 'request-file', problem: 'missing', ...(piped ? { input: 'standard-input' } : {}) });
+  if (!hook && !(typeof argv[3] === 'string' && argv[3].length > 0)) refuseRequestFile('missing', 'The request file is missing');
+  let bytes;
+  try {
+    bytes = fs.readFileSync(hook ? 0 : argv[3]);
+  } catch (error) {
+    if (hook) throw error;
+    refuseRequestFile('malformed', `The second argument ${JSON.stringify(argv[3])} is neither --hook nor a readable request file (${error.code ?? error.message})`);
   }
-  const bytes = fs.readFileSync(hook ? 0 : argv[3]);
   requireValue(bytes.length <= 4 * 1024 * 1024, 'Nightshift request exceeds its bound');
 
   return { registrationKey, hook, input: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) };

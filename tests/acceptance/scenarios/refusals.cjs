@@ -41,7 +41,12 @@ async function namesArguments(context) {
   refuse('noRequestFile', [api.registration]);
   // A registration key of the wrong form, with a request file that exists, so only the key is wrong.
   refuse('malformedKey', ['not a registration key', envelopeFile(context, { action: 'status' })]);
-  refuse('standardInput', [api.registration], JSON.stringify({ action: 'run', entry: 'runtime', session: 'owner', project: api.project, request: { action: 'status' } }));
+  const piped = JSON.stringify({ action: 'run', entry: 'runtime', session: 'owner', project: api.project, request: { action: 'status' } });
+  refuse('standardInput', [api.registration], piped);
+  // A second argument that is neither --hook nor a readable request file: a mistyped hook flag with hook input on standard input, and
+  // a request file that does not exist with nothing on standard input.
+  refuse('mistypedHook', [api.registration, '--hok'], piped);
+  refuse('unreadableRequestFile', [api.registration, path.join(context.work, 'absent-request.json')]);
   fact('exits', exits);
 }
 

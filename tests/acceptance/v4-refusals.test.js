@@ -48,6 +48,17 @@ test('the launcher names a malformed registration key and the expected call', as
   assert.ok(exitedRefusing(facts.exits?.malformedKey), expected('the launcher reports the refusal to its caller with a nonzero exit', { exit: facts.exits?.malformedKey }));
 });
 
+test('the launcher names a second argument that is neither --hook nor a readable request file, and a request on standard input', async t => {
+  const facts = await candidateFacts(t, MODULE, 'namesArguments');
+  for (const [what, name, input] of [['a mistyped hook flag and hook input on standard input', 'mistypedHook', contract.STANDARD_INPUT], ['a request file that does not exist', 'unreadableRequestFile', null]]) {
+    const refusal = facts[name];
+    assert.deepEqual(contract.launcherArgument(refusal), { argument: contract.LAUNCHER_REQUEST_FILE, problem: contract.MALFORMED, input }, expected(`with ${what}, the refusal names ${contract.LAUNCHER_REQUEST_FILE} as the malformed argument${input ? ` and ${input} as the cause` : ' and no request on standard input'}`, refusal));
+    assert.match(refusal?.message ?? '', /--hook/, expected(`with ${what}, the refusal names hook mode of the expected call`, refusal));
+    assert.match(refusal?.message ?? '', /request file/i, expected(`with ${what}, the refusal names the request file of the expected call`, refusal));
+    assert.ok(exitedRefusing(facts.exits?.[name]), expected(`with ${what}, the launcher reports the refusal to its caller with a nonzero exit`, { exit: facts.exits?.[name] }));
+  }
+});
+
 test('a registry file that disappears during the launcher\'s check counts as absent', async t => {
   const facts = await candidateFacts(t, MODULE, 'vanishingFile', { fixtureLauncher: true });
   assert.equal(facts.control.code, 0, `SETUP: the launcher refused the request without the fault: ${JSON.stringify(facts.control)}`);
