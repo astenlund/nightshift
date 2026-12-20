@@ -28,6 +28,11 @@ function verifiedContinuation(state, mechanism) {
 function invalidateContinuation(state, reason) {
   requireDelivery(state, 'invalidate-continuation');
   text(reason, 'invalidate-continuation.reason');
+  // A Claude Code controller records no continuation outcome (commitment 11), so there is nothing to invalidate.
+  if (state.controller.host !== 'codex') {
+    state.continuation = null;
+    return;
+  }
   const same = state.continuation?.verified === false && state.continuation.status === 'unobserved' && state.continuation.reason === reason && state.continuation.runId === state.id && isDeepStrictEqual(state.continuation.controller, state.controller);
   if (!same) state.continuation = scopeObservation(state, { verified: false, status: 'unobserved', reason });
 }

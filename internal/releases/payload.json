@@ -235,8 +235,8 @@
     },
     {
       "path": "internal/runtime/continuation-health.js",
-      "bytes": 6084,
-      "sha256": "a1ef2b5da14307baa0e86f343de33b21b595d9a491414fd80b979a991db8cc53"
+      "bytes": 6288,
+      "sha256": "c0f4f7d23dde8d88282e4719aff95ae684e97e4b8b3a88f75b8dc2eccf479955"
     },
     {
       "path": "internal/runtime/continuation.js",
