@@ -88,6 +88,20 @@ function parse(text) {
   try { return JSON.parse(text); } catch { return null; }
 }
 
+// The unfinished items of a store's rows. A row whose saved state does not parse to a record makes the whole store unreadable, which
+// the decision can settle, so a handover never starts as if the work in that row did not exist (commitment 2).
+function scanRows(root, file, storeFile, kind, read, result) {
+  const damaged = read.rows.filter(row => {
+    const state = parse(row.state);
+    if (state && typeof state === 'object' && typeof state.id === 'string') {
+      result.items.push(...itemsOf(storeFile, kind, state, read.retired));
+      return false;
+    }
+    return true;
+  });
+  if (damaged.length) result.problems.push(unreadable(root, file, new Error(`the saved state of ${damaged.map(row => row.id).join(', ')} cannot be read as a record`)));
+}
+
 function fingerprint(file) {
   try {
     const stat = fs.statSync(file, { throwIfNoEntry: false });
@@ -142,7 +156,7 @@ function scanStore(root, file, kind, result) {
     if (present(backup)) {
       try {
         const read = readFile(backup);
-        for (const row of read.rows) result.items.push(...itemsOf(relative(root, backup), kind, parse(row.state), read.retired));
+        scanRows(root, backup, relative(root, backup), kind, read, result);
       } catch (error) {
         if (isBusy(error)) result.busy.push({ store: storeFile, message: `${relative(root, backup)} is busy: ${error.message}` });
         else result.problems.push(unreadable(root, backup, error));
@@ -163,7 +177,7 @@ function scanStore(root, file, kind, result) {
 
     return;
   }
-  for (const row of read.rows) result.items.push(...itemsOf(storeFile, kind, parse(row.state), read.retired));
+  scanRows(root, source, storeFile, kind, read, result);
 }
 
 // The entries of a report that no earlier decision covers.

@@ -8,6 +8,7 @@ const { RunStore } = require('../internal/runtime/store');
 const oldStores = require('../internal/runtime/old-stores');
 const { leaveOldWork, pending, requireOldStoresSettled } = require('../internal/runtime/old-store-gate');
 const { addRecord, oldStore } = require('./acceptance/harness/old-stores.cjs');
+const { DatabaseSync } = require('node:sqlite');
 
 const scratch = path.resolve(__dirname, '../.tmp/runtime-old-stores');
 const OLD_STORE = '.nightshift/runs/state.sqlite';
@@ -108,6 +109,27 @@ test('an old store whose path the filesystem refuses to describe is an unreadabl
   const condition = refusal.conditions.find(entry => entry.code === oldStores.UNREADABLE_CODE);
   assert.equal(condition?.subject, OLD_STORE, `the refusal names the store it could not read: ${JSON.stringify(refusal.conditions)}`);
   assert.match(condition.cause, /EPERM/);
+  assert.deepEqual(decision.left.stores.map(store => [store.store, store.kind]), [[OLD_STORE, 'unreadable']]);
+  const store = new RunStore(root, { open: true });
+  try { assert.equal(oldStores.refusal(pending({ kind: 'delivery', db: store.db, root: store.root })), null); } finally { store.close(); }
+});
+
+test('an old store with a row whose saved state does not parse is an unreadable store that the decision settles', t => {
+  // Arrange: a finished record beside one whose saved text was damaged, so the damaged one is the only work left to report.
+  const root = fixture(t);
+  const { file } = oldStore(root, { version: 2, kinds: ['complete'] });
+  const damaged = addRecord(file, root, 'stopped');
+  const db = new DatabaseSync(file);
+  try { db.prepare('UPDATE runs SET state=? WHERE id=?').run('{"id": "' + damaged + '", "status": ', damaged); } finally { db.close(); }
+
+  // Act
+  const refusal = refuse(root);
+  const decision = leaveOldWork(root, { authority: 'User: "leave the record that cannot be read"', report: reportOf(refusal) });
+
+  // Assert
+  const condition = refusal.conditions.find(entry => entry.code === oldStores.UNREADABLE_CODE);
+  assert.equal(condition?.subject, OLD_STORE, `the refusal names the store whose row it could not read: ${JSON.stringify(refusal.conditions)}`);
+  assert.match(condition.cause, new RegExp(damaged));
   assert.deepEqual(decision.left.stores.map(store => [store.store, store.kind]), [[OLD_STORE, 'unreadable']]);
   const store = new RunStore(root, { open: true });
   try { assert.equal(oldStores.refusal(pending({ kind: 'delivery', db: store.db, root: store.root })), null); } finally { store.close(); }
