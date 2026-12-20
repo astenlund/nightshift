@@ -20,6 +20,11 @@ test('an update during a running run changes neither the run\'s release nor its 
   assert.equal(facts.work.release, facts.release.before, expected(`the run's own release ${facts.release.before} serves the work after the update`, facts.work));
 });
 
+test('the registered Stop hook still protects a run that outlasts an update', async t => {
+  const facts = await candidateFacts(t, MODULE, 'stopAfterUpdate', { host: 'claude' });
+  assert.deepEqual(facts.stop, { blocked: true, namesRun: true }, expected('the Stop after the update reminds the controller with the run\'s state', facts.stop));
+});
+
 test('a session with another release takes over a stalled run and works with the run\'s release', async t => {
   const facts = await candidateFacts(t, MODULE, 'takeoverOtherRelease');
   assert.ok(facts.release.run, `SETUP: inspect named no release for the run before the takeover: ${JSON.stringify(facts.release)}`);

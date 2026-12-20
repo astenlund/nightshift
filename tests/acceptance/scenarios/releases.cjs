@@ -211,4 +211,16 @@ async function nextRunAfterUpdate(context) {
   fact('announced', created.ok ? contract.creationRelease(created.value) : null);
 }
 
-module.exports = { codexGoal, completeRunAfterUpdate, disabledPlugin, install3x, laterReleaseCloses, nextRunAfterUpdate, replace3x, takeoverOtherRelease, updateDuringRun };
+// A run that outlasts an update stays protected: its registered Stop hook still reminds the controller and prints the run's state.
+async function stopAfterUpdate(context) {
+  const { api, fact } = context;
+  await begin(context);
+  const runId = await runningDelivery(context, 'owner');
+  api.update(api.laterVersion());
+  await api.setup();
+  const stop = await api.hook('owner', 'Stop');
+  fact('runId', runId);
+  fact('stop', { blocked: stop.decision === 'block', namesRun: typeof stop.reason === 'string' && stop.reason.includes(runId) });
+}
+
+module.exports = { codexGoal, completeRunAfterUpdate, stopAfterUpdate, disabledPlugin, install3x, laterReleaseCloses, nextRunAfterUpdate, replace3x, takeoverOtherRelease, updateDuringRun };
