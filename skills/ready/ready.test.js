@@ -46,7 +46,7 @@ const SQLITE_WARNING = /\(node:\d+\) ExperimentalWarning: SQLite is an experimen
 // context, so its release is development mode; the catalog adapter has none of these fields to compare.
 function withoutCliFields(report) {
   const { runState, inbox, release, ...rest } = report;
-  assert.deepStrictEqual(runState, { records: [], compaction: [], unavailable: [], notices: [] });
+  assert.deepStrictEqual(runState, { records: [], unavailable: [], notices: [], oldStore: null });
   assert.strictEqual(inbox, null);
   assert.deepStrictEqual(release, { mode: 'development' });
 
@@ -306,7 +306,7 @@ test('the CLI passes its admitted context and canonical project root to the run 
   const canonicalRoot = fs.realpathSync.native(tmpRoot);
   runOverview.overview = (root, options) => {
     calls.push({ root, options });
-    return { records: [], compaction: [], unavailable: [{ store: 'review', code: 'run-overview-busy', message: 'fixture' }] };
+    return { records: [], unavailable: [{ store: 'review', code: 'run-overview-busy', message: 'fixture' }], notices: [], oldStore: null };
   };
   try {
     process.stdout.write = (chunk) => { output += chunk; return true; };
