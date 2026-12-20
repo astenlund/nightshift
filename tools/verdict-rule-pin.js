@@ -16,9 +16,9 @@ const { spawnSync } = require('node:child_process');
 const PIN = 'tools/verdict-rule-pin.json';
 const IDENTITY_SOURCE = 'internal/runtime/settled-verdicts.js';
 const CHANGELOG = 'CHANGELOG.md';
-// The modules whose judgments a verdict stands in for: record identity and shape, state and latest-row agreement, discharge, the
-// verification of the evidence a retired record's state references, and the retired-record certificate checks, together with the
-// refusal helpers every one of them uses, which decide whether a condition refuses and which refusals keep a pass's writes.
+// The modules whose judgments a verdict stands in for: record identity and shape, state and latest-row agreement and the closing
+// outcome, together with the refusal helpers every one of them uses, which decide whether a condition refuses and which refusals keep a
+// pass's writes.
 const SOURCES = Object.freeze([
   'internal/runtime/applicability.js',
   'internal/runtime/artifact-hydration.js',
@@ -26,20 +26,13 @@ const SOURCES = Object.freeze([
   'internal/runtime/conditions.js',
   'internal/runtime/creation-consistency.js',
   'internal/runtime/delivery-outcome.js',
-  'internal/runtime/discharge.js',
   'internal/runtime/documentation-paths.js',
   'internal/runtime/errors.js',
   'internal/runtime/evidence.js',
   'internal/runtime/finding-scope.js',
   'internal/runtime/history-store.js',
-  'internal/runtime/legacy-approval-v1.js',
-  'internal/runtime/legacy-backlog.js',
-  'internal/runtime/legacy-certificates.js',
-  'internal/runtime/legacy-store.js',
   'internal/runtime/lifecycle.js',
-  'internal/runtime/progress-store.js',
   'internal/runtime/progress.js',
-  'internal/runtime/provenance-store.js',
   'internal/runtime/records.js',
   'internal/runtime/relevance.js',
   'internal/runtime/report-delivery.js',
@@ -49,6 +42,7 @@ const SOURCES = Object.freeze([
   'internal/runtime/settled-verdicts.js',
   'internal/runtime/spec-readiness.js',
   'internal/runtime/statuses.js',
+  'internal/runtime/store-files.js',
   'internal/runtime/workers.js',
 ]);
 // Modules a pinned source requires that cannot change what a vouched check accepts or refuses, each with the reason. A pinned source
@@ -72,6 +66,7 @@ const EXCLUDED = Object.freeze({
   'internal/runtime/project-ownership.js': 'guards canonical writes of running work',
   'internal/runtime/review-model.js': 'captures or compares live project review guidance; historical discharge and certificate checks use recorded evidence',
   'internal/runtime/scratch.js': 'reports scratch tracking for status',
+  'internal/runtime/reminders.js': 'reached only through lifecycle obligationBrief, which shows hook evidence and the latest wait in status; no check a verdict vouches for reads them',
 });
 const scriptName = path.basename(__filename, '.js');
 
