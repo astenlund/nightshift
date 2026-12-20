@@ -734,9 +734,11 @@ test('a registry file that an interrupted first setup left is initialized by the
 });
 
 // A 3.3.x registry uses the same protocol version as a v4 one, so a request that names the old store explicitly must still not open it
-// as v4's own (commitment 17), whether its registration is this profile's or one that another profile left there.
-for (const owner of ['this profile', 'another profile']) {
-  test(`setup and preparation refuse an explicit store that holds a 3.3.x registry with ${owner}'s registration and leave it unchanged`, async t => {
+// as v4's own (commitment 17), whether its registration is this profile's or one that another profile left there, and also when an
+// interrupted 3.3.x first setup left only its captured bundle and capture operation, or only the empty schema.
+for (const owner of ['this profile', 'another profile', 'a captured bundle', 'an empty schema']) {
+  const holding = owner.endsWith('profile') ? `${owner}'s registration` : `only ${owner}`;
+  test(`setup and preparation refuse an explicit store that holds a 3.3.x registry with ${holding} and leave it unchanged`, async t => {
     // Arrange
     const value = fixture(t);
     const earlier = path.join(value.root, 'earlier-store');
@@ -752,7 +754,13 @@ for (const owner of ['this profile', 'another profile']) {
     const registryFile = path.join(earlier, 'registry.sqlite');
     const db = new (require('node:sqlite').DatabaseSync)(registryFile);
     db.exec('CREATE TABLE records (kind TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(kind,key)); PRAGMA user_version=1;');
-    db.prepare('INSERT INTO records(kind,key,value) VALUES(?,?,?)').run('registration', key, JSON.stringify({ schema: 1, key, host: 'codex', profile: fs.realpathSync.native(profile), pluginId: 'nightshift@astenlund', state: 'registered', bootstrap: launcher, bootstrapHash: 'b'.repeat(64), generation: 'c'.repeat(64), baseBundle: '00000000-0000-4000-8000-000000000000' }));
+    const bundle = '00000000-0000-4000-8000-000000000000';
+    if (owner === 'a captured bundle') {
+      db.prepare('INSERT INTO records(kind,key,value) VALUES(?,?,?)').run('bundle', bundle, JSON.stringify({ schema: 1, key: bundle, identity: `3.3.58-${'d'.repeat(64)}`, manifestDigest: 'e'.repeat(64), root: path.join(earlier, 'bundles', bundle) }));
+      db.prepare('INSERT INTO records(kind,key,value) VALUES(?,?,?)').run('operation', '11111111-1111-4111-8111-111111111111', JSON.stringify({ schema: 1, kind: 'capture', state: 'running', pid: 2147483646, bundle }));
+    } else if (owner !== 'an empty schema') {
+      db.prepare('INSERT INTO records(kind,key,value) VALUES(?,?,?)').run('registration', key, JSON.stringify({ schema: 1, key, host: 'codex', profile: fs.realpathSync.native(profile), pluginId: 'nightshift@astenlund', state: 'registered', bootstrap: launcher, bootstrapHash: 'b'.repeat(64), generation: 'c'.repeat(64), baseBundle: bundle }));
+    }
     db.close();
     const bytes = fs.readFileSync(registryFile);
     const { service } = simulatedService({ ...value, store: earlier }, packageCopy(value.root, '1.0.0'));

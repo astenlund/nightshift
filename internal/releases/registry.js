@@ -14,6 +14,9 @@ const BOOTSTRAP = 'launchers/v4/bootstrap.js';
 const LOCK_WAIT_MS = 30000;
 // A hook's blocking connections keep the earlier bound, so a wait never takes most of the host's 60-second hook budget.
 const HOOK_LOCK_WAIT_MS = 5000;
+// The mark that v4 writes into a registry in the transaction that creates its schema. A 3.3.x registry uses the same protocol version but
+// never carries the mark, so v4 refuses it whatever records an interrupted 3.3.x setup left there (commitment 17).
+const APPLICATION_ID = 0x4e535634;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const HASH = /^[a-f0-9]{64}$/;
 const IDENTITY = /^\d+\.\d+\.\d+-[a-f0-9]{64}$/;
@@ -63,20 +66,9 @@ class Registry {
       // initializes, so preparation does not keep refusing until an explicit setup runs.
       const empty = version === 0 && !this.db.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get();
       requireValue(version === 1 || version === 0 && (options.create || empty), 'unsupported-release-store', 'Retained registry schema is unsupported');
-      if (version === 0) this.db.exec('BEGIN IMMEDIATE; CREATE TABLE records (kind TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(kind,key)); PRAGMA user_version=1; COMMIT;');
-      requireValue(!this.earlierRelease(), 'earlier-release-store', 'This retained store holds the records of Nightshift 3.3.x, which v4 keeps apart and never opens as its own; name another store, or omit the store to use the v4 default');
+      if (version === 0) this.db.exec(`BEGIN IMMEDIATE; CREATE TABLE records (kind TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(kind,key)); PRAGMA user_version=1; PRAGMA application_id=${APPLICATION_ID}; COMMIT;`);
+      requireValue(this.db.prepare('PRAGMA application_id').get().application_id === APPLICATION_ID, 'earlier-release-store', 'This retained store holds the records of Nightshift 3.3.x, which v4 keeps apart and never opens as its own; name another store, or omit the store to use the v4 default');
     } catch (error) { this.db.close(); throw error; }
-  }
-
-  // Whether the registry belongs to 3.3.x, whose registry uses the same protocol version (commitment 17). Only 3.3.x writes activation
-  // records, and every v4 registration names the one v4 bootstrap path, where a 3.3.x one names a launcher under launchers/<hash>/.
-  earlierRelease() {
-    if (this.db.prepare("SELECT 1 FROM records WHERE kind IN ('activation','activation-failure') LIMIT 1").get()) return true;
-    return this.db.prepare("SELECT value FROM records WHERE kind='registration'").all().some(row => {
-      const value = JSON.parse(row.value);
-      const plan = value?.bootstrap ? value : value?.pending;
-      return typeof plan?.bootstrap !== 'string' || path.relative(this.root, plan.bootstrap).split(path.sep).join('/') !== BOOTSTRAP;
-    });
   }
 
   close() { this.db.close(); }
