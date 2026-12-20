@@ -62,7 +62,8 @@ function create(build, work, options = {}) {
   const shared = options.shared ? path.resolve(work, '..', '..', options.shared) : work;
   // A scenario can name a profile of its own, as a second host that still runs 3.3.x has, beside the shared store and project.
   const profile = path.join(shared, `profile-${options.profile ?? host}`);
-  const store = path.join(shared, 'store');
+  // A build's release store; a v4 build keeps its own beside the one 3.3.x uses, as an installed v4 does (commitment 17).
+  const store = path.join(shared, options.storeFolder ?? 'store');
   fs.mkdirSync(profile, { recursive: true });
   const { project, baseSha, write } = makeProject(path.join(shared, 'project'));
 

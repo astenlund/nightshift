@@ -10,7 +10,7 @@
       "baselineIncludesAnyOf": [{ "verified": true, "kind": "stop-hook" }, { "verified": false }],
       "candidateAnyOf": [null, "<absent>"],
       "reason": "Commitment 11: on Claude Code the continuation outcome that a controller records goes, so a brief no longer carries one.",
-      "approved": false
+      "approved": true
     },
     {
       "id": "claude-continuation-cleared-by-adoption",
@@ -21,7 +21,7 @@
       "baseline": null,
       "candidateAnyOf": [null, "<absent>"],
       "reason": "Commitment 11: on Claude Code the continuation outcome goes. 3.3.58's adoption clears it to null, which the entry claude-continuation-record cannot match because its patterns describe an object, so this entry covers the adopt step alone. The 3.3.58 value is taken from a baseline transcript of this sequence.",
-      "approved": false
+      "approved": true
     },
     {
       "id": "claude-task-stage-after-adoption",
@@ -32,7 +32,7 @@
       "baseline": "continuation-observation",
       "candidate": "implementation",
       "reason": "Commitment 11: on Claude Code no continuation outcome is required before dependent work, so the brief after the adoption and after the resume shows the task's own stage, implementation, where 3.3.58 shows continuation-observation while it waits for that outcome. On Codex the prerequisite stays. Both values are taken from a baseline transcript of this sequence, in which the task stands in implementation at both steps.",
-      "approved": false
+      "approved": true
     },
     {
       "id": "claude-continuation-condition",
@@ -41,7 +41,7 @@
       "step": "*",
       "code": "continuation-observation-required",
       "reason": "Commitment 11: on Claude Code the refusal that asks for the continuation record goes, so no condition asks for it after an adoption.",
-      "approved": false
+      "approved": true
     },
     {
       "id": "claude-work-before-continuation",
@@ -52,7 +52,7 @@
       "baseline": { "ok": false, "code": "continuation-observation-required" },
       "candidate": { "ok": true },
       "reason": "Commitment 11 and the acceptance line on hook evidence: on Claude Code, work proceeds without a continuation record.",
-      "approved": false
+      "approved": true
     },
     {
       "id": "claude-continuation-action",
@@ -63,7 +63,7 @@
       "baseline": { "ok": true },
       "candidate": { "ok": false, "code": "invalid-request" },
       "reason": "Commitment 11: on Claude Code the continuation record goes. The draft assumes that the action is refused as unknown on Claude Code; if the cut keeps it as a harmless no-op, this entry is dropped instead of approved.",
-      "approved": false
+      "approved": true
     },
     {
       "id": "store-version-and-compaction",
@@ -74,7 +74,7 @@
       "baseline": [{ "store": "delivery", "version": 3, "due": false, "finishDue": false }],
       "candidateAnyOf": ["<absent>", []],
       "reason": "Commitments 1 and 3: the run store is version 4 in a new file and starts compact, so compact-history, its offers in Ready and the compaction listing go.",
-      "approved": false
+      "approved": true
     },
     {
       "id": "hook-evidence-field",
@@ -86,7 +86,7 @@
       "baseline": "<absent>",
       "candidate": { "state": "unconfirmed", "reason": "no-stop-yet" },
       "reason": "Commitment 11: status says whether the Stop hook protects the run, on both hosts. In the delivery sequence, every session records SessionStart and no session that owns the run records a Stop before any step that returns a brief, so at every such step, which the entry finds by the brief's next field, the only correct value is unconfirmed with the reason no-stop-yet. The entry accepts exactly that object, so it can hide neither a premature confirmation nor any other field that the candidate adds to the hook evidence; a v4 field with more keys needs this entry rewritten, and the user approves that. The field name and values are those that v4-contract.cjs proposes (hookEvidence, HOOK_UNCONFIRMED, NO_STOP_YET); a change there changes this entry.",
-      "approved": false
+      "approved": true
     },
     {
       "id": "reminder-accounting-marker",
@@ -97,7 +97,7 @@
       "baselineIncludesAnyOf": [{ "schema": 2, "status": "current" }],
       "candidate": "<absent>",
       "reason": "Commitments 4 and 8: the reminder accounting goes with its tables and the reminder count leaves the revisioned state, so the handover's result, which is the created run, no longer carries the accounting marker that 3.3.58 saves as progress. The status brief never carried it, so only the two handover steps differ.",
-      "approved": false
+      "approved": true
     },
     {
       "id": "hook-integration-observation",
@@ -108,7 +108,7 @@
       "baselineIncludesAnyOf": [{ "verified": true, "status": "healthy" }],
       "candidate": "<absent>",
       "reason": "Commitments 11 and 14: hook events are recorded per session outside the revisioned state, and hook generations and activations go, so the hook-integration observation that 3.3.58 keeps in the run and shows in every brief goes too. The draft assumes the cut removes the field; if it keeps it, drop this entry instead of approving it.",
-      "approved": false
+      "approved": true
     },
     {
       "id": "latest-wait-field",
@@ -120,7 +120,7 @@
       "baseline": "<absent>",
       "candidateAnyOf": [null],
       "reason": "Commitment 10: status shows the latest recorded wait. The delivery sequence records none, so the field holds null at every step that returns a brief, which the entry finds by the brief's next field. The field name is the one that v4-contract.cjs proposes (statusWait); a change there changes this entry.",
-      "approved": false
+      "approved": true
     }
   ]
 }

@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { normalize } = require('./normalize.cjs');
 
-const ADAPTERS = { 3: './adapter-3.cjs' };
+const ADAPTERS = { 3: './adapter-3.cjs', 4: './adapter-4.cjs' };
 
 class SetupFailure extends Error {
   constructor(step, outcome) {
