@@ -708,3 +708,27 @@ test('preparation refuses a discovered release without administrative support be
   assert.equal(writes, 0, 'an unsupported release is refused before any hook registration');
   assert.equal(fs.existsSync(path.join(value.profile, 'nightshift-resources.json')), false);
 });
+
+// A first setup that stops between creating registry.sqlite and committing its schema leaves version 0 with no tables. Any open
+// initializes it, so ordinary preparation does not keep refusing; a version-0 file that holds tables is still refused.
+test('a registry file that an interrupted first setup left is initialized by the next open, and one with tables is refused', t => {
+  // Arrange
+  const value = fixture(t);
+  const empty = path.join(value.root, 'interrupted-store');
+  fs.mkdirSync(empty, { recursive: true });
+  new (require('node:sqlite').DatabaseSync)(path.join(empty, 'registry.sqlite')).close();
+  const foreign = path.join(value.root, 'foreign-store');
+  fs.mkdirSync(foreign, { recursive: true });
+  const db = new (require('node:sqlite').DatabaseSync)(path.join(foreign, 'registry.sqlite'));
+  db.exec('CREATE TABLE other (id TEXT)');
+  db.close();
+
+  // Act
+  const registry = new Registry(empty);
+  const version = registry.db.prepare('PRAGMA user_version').get().user_version;
+  registry.close();
+
+  // Assert
+  assert.equal(version, 1, 'the next open initializes the empty registry');
+  assert.throws(() => new Registry(foreign), { code: 'unsupported-release-store' });
+});

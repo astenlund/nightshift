@@ -59,7 +59,10 @@ class Registry {
     try {
       this.db.exec(`PRAGMA busy_timeout=${options.nonblocking ? 0 : options.busyTimeoutMs ?? LOCK_WAIT_MS}; PRAGMA synchronous=FULL;`);
       const version = this.db.prepare('PRAGMA user_version').get().user_version;
-      requireValue(version === 1 || version === 0 && options.create, 'unsupported-release-store', 'Retained registry schema is unsupported');
+      // A first setup that stopped between creating the file and committing its schema leaves version 0 with no tables, which any open
+      // initializes, so preparation does not keep refusing until an explicit setup runs.
+      const empty = version === 0 && !this.db.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get();
+      requireValue(version === 1 || version === 0 && (options.create || empty), 'unsupported-release-store', 'Retained registry schema is unsupported');
       if (version === 0) this.db.exec('BEGIN IMMEDIATE; CREATE TABLE records (kind TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(kind,key)); PRAGMA user_version=1; COMMIT;');
     } catch (error) { this.db.close(); throw error; }
   }
