@@ -59,6 +59,27 @@ for (const host of ['claude', 'codex']) test(`${host} setup replaces an unedited
   assert.match(refusal.message, /owned SessionStart hook was edited/);
 });
 
+// On the first v4 preparation the v4 registry has no earlier definitions, so the automatic opt-out guard must see the 3.3.x hook that
+// the write replaces, or a user's disabled setting for it would be erased (commitment 13).
+test('automatic Codex registration refuses to replace a disabled 3.3.x hook and writes nothing', async t => {
+  // Arrange
+  const value = fixture(t);
+  const desired = definitions('codex', 'C:/store/launchers/v4/bootstrap.js', key);
+  const earlier = definitions('codex', 'C:/store/launchers/hash/bootstrap.js', key);
+  const hooks = { SessionStart: [{ hooks: [earlier.SessionStart] }], state: { [stateKey(0)]: { enabled: false } } };
+  const native = [{ key: stateKey(0), source: 'user', eventName: 'sessionStart', command: earlier.SessionStart.command, currentHash: 'earlier-hash', trustStatus: 'trusted', enabled: false }];
+  const readSnapshot = async () => ({ file: source, version: 'v1', hooks, native });
+  const registration = { host: 'codex', profile: value.profile, automatic: true, definitions: desired, previousDefinitions: [] };
+  let writes = 0;
+
+  // Act
+  const refusal = await applyHooks(registration, value.project, false, () => { writes++; }, { readSnapshot }).then(() => null, error => error);
+
+  // Assert
+  assert.equal(refusal?.code, 'nightshift-disabled');
+  assert.equal(writes, 0);
+});
+
 test('Claude configuration preserves unrelated values and has replayable recovery', async t => {
   const value = fixture(t);
   const target = path.join(value.profile, 'settings.json');

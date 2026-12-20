@@ -59,11 +59,14 @@ function planHooks(currentHooks, desired, previous, remove, sourcePath, nativeHo
   const hooks = structuredClone(currentHooks ?? {});
   const states = structuredClone(hooks.state ?? {});
   const survivors = [];
+  // Every definition the plan treats as Nightshift's own, which the write keeps or replaces.
+  const ownedDefinitions = [];
   for (const event of Object.keys(EVENTS)) {
     const before = flatten(hooks, event);
     const expected = desired[event];
     const oldExpected = Array.isArray(previous) ? previous.map(value => value?.[event]).filter(Boolean) : previous?.[event];
     const matches = before.filter(item => owned(item.definition, expected, oldExpected));
+    ownedDefinitions.push(...matches.map(item => item.definition));
     requireValue(matches.filter(item => isDeepStrictEqual(item.definition, expected)).length <= 1, 'hook-configuration-conflict', `Multiple owned ${event} hook entries require reconciliation`);
     const marker = expected.args?.[1] ?? expected.command.split(' ').at(-2);
     requireValue(!before.some(item => JSON.stringify(item.definition).includes(marker) && !owned(item.definition, expected, oldExpected)), 'hook-configuration-conflict', `An owned ${event} hook was edited`);
@@ -109,7 +112,7 @@ function planHooks(currentHooks, desired, previous, remove, sourcePath, nativeHo
     }
   }
   if (sourcePath && (!remove || Object.hasOwn(currentHooks ?? {}, 'state') || Object.keys(states).length > 0)) hooks.state = states;
-  return { hooks, survivors };
+  return { hooks, survivors, owned: ownedDefinitions };
 }
 
 function codexOperationOptions(profile, cwd, options = {}) {
@@ -222,10 +225,11 @@ async function reconcileCodexJournal(registration, cwd, options = {}) {
 async function applyHooks(registration, cwd, remove = false, beforeWrite = () => {}, options = {}) {
   const context = inspectionContext(cwd, options);
   if (registration.host === 'codex') {
-    const snapshot = await codexSnapshot(registration.profile, context, options);
+    const snapshot = await (options.readSnapshot ?? codexSnapshot)(registration.profile, context, options);
     const plan = planHooks(snapshot.hooks, registration.definitions, registration.previousDefinitions, remove, snapshot.file, snapshot.native);
     if (registration.automatic) {
-      const commands = [registration.definitions, ...(registration.previousDefinitions ?? [])].flatMap(definitions => Object.values(definitions).map(definition => definition.command));
+      // The opt-out guard sees every definition the write treats as Nightshift's own, a 3.3.x hook that it replaces included (commitment 13).
+      const commands = [...[registration.definitions, ...(registration.previousDefinitions ?? [])].flatMap(definitions => Object.values(definitions)), ...plan.owned].map(definition => definition.command);
       requireValue(!snapshot.native.some(item => commands.includes(item.command) && item.enabled === false), 'nightshift-disabled', DISABLED_MESSAGE);
     }
     if (isDeepStrictEqual(snapshot.hooks, plan.hooks)) return;
