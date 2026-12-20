@@ -89,9 +89,20 @@ function parse(text) {
 }
 
 function fingerprint(file) {
-  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  try {
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
 
-  return stat ? `${stat.size}:${Math.trunc(stat.mtimeMs)}` : 'absent';
+    return stat ? `${stat.size}:${Math.trunc(stat.mtimeMs)}` : 'absent';
+  } catch (error) {
+    // A file whose metadata the system refuses is named by the refusal, which stays the same while the access stays denied.
+    return `inaccessible:${error.code ?? 'error'}`;
+  }
+}
+
+function unreadable(root, file, error) {
+  const store = relative(root, file);
+
+  return { store, kind: 'unreadable', message: `${store} could not be read: ${error.message}`, key: `${store}|unreadable|${fingerprint(file)}` };
 }
 
 // The report of every old store in the project: `items` lists unfinished records, `problems` stores that cannot be read or whose
@@ -102,49 +113,57 @@ function report(root) {
   for (const folder of [RUNS, EARLIER_RUNS]) {
     for (const [kind, name] of Object.entries(OLD_STORES)) {
       const file = path.join(root, folder, name);
-      const backup = file + BACKUP;
-      const building = file + BUILDING;
-      const storeFile = relative(root, file);
-      // A store missing under its own name while a compaction's backup or build survives is a swap that 3.3.x did not finish: the
-      // backup holds the records, and the interruption is reported beside them.
-      let source = file;
-      // A compaction that stopped before its first rename leaves the original store readable beside the store it was building. One that
-      // stopped after it leaves its backup and build, and a later 3.3.x run can create a fresh store beside them, so the backup still holds
-      // the records the swap did not bring back; it is read beside the store.
-      if (present(file) && present(building)) {
-        const left = [backup, building].filter(present).map(entry => relative(root, entry));
-        result.problems.push({ store: storeFile, kind: 'interrupted-compaction', message: `An interrupted compaction left ${left.join(' and ')} beside ${storeFile}`, key: `${storeFile}|interrupted|${left.map(entry => `${entry}:${fingerprint(path.join(root, entry))}`).join(',')}` });
-        if (present(backup)) {
-          try {
-            const read = readFile(backup);
-            for (const row of read.rows) result.items.push(...itemsOf(relative(root, backup), kind, parse(row.state), read.retired));
-          } catch (error) {
-            if (isBusy(error)) result.busy.push({ store: storeFile, message: `${relative(root, backup)} is busy: ${error.message}` });
-            else result.problems.push({ store: relative(root, backup), kind: 'unreadable', message: `${relative(root, backup)} could not be read: ${error.message}`, key: `${relative(root, backup)}|unreadable|${fingerprint(backup)}` });
-          }
-        }
+      try { scanStore(root, file, kind, result); } catch (error) {
+        // A filesystem failure other than absence, such as access that Windows denies to the store or a file beside it, leaves the
+        // store unread, which the user's decision can settle as for a store whose contents cannot be read.
+        if (typeof error?.syscall !== 'string') throw error;
+        result.problems.push(unreadable(root, file, error));
       }
-      if (!present(file)) {
-        if (!present(backup) && !present(building)) continue;
-        const left = [backup, building].filter(present).map(entry => relative(root, entry));
-        result.problems.push({ store: storeFile, kind: 'interrupted-compaction', message: `An interrupted compaction left ${left.join(' and ')} in place of ${storeFile}`, key: `${storeFile}|interrupted|${left.map(entry => `${entry}:${fingerprint(path.join(root, entry))}`).join(',')}` });
-        if (!present(backup)) continue;
-        source = backup;
-      }
-      let read;
-      try { read = readFile(source); } catch (error) {
-        if (isBusy(error)) {
-          result.busy.push({ store: storeFile, message: `${relative(root, source)} is busy: ${error.message}` });
-          continue;
-        }
-        result.problems.push({ store: relative(root, source), kind: 'unreadable', message: `${relative(root, source)} could not be read: ${error.message}`, key: `${relative(root, source)}|unreadable|${fingerprint(source)}` });
-        continue;
-      }
-      for (const row of read.rows) result.items.push(...itemsOf(storeFile, kind, parse(row.state), read.retired));
     }
   }
 
   return result;
+}
+
+// Adds one old store's unfinished records and problems to the report. A filesystem failure other than absence throws.
+function scanStore(root, file, kind, result) {
+  const backup = file + BACKUP;
+  const building = file + BUILDING;
+  const storeFile = relative(root, file);
+  // A store missing under its own name while a compaction's backup or build survives is a swap that 3.3.x did not finish: the backup
+  // holds the records, and the interruption is reported beside them.
+  let source = file;
+  // A compaction that stopped before its first rename leaves the original store readable beside the store it was building. One that
+  // stopped after it leaves its backup and build, and a later 3.3.x run can create a fresh store beside them, so the backup still holds
+  // the records the swap did not bring back; it is read beside the store.
+  if (present(file) && present(building)) {
+    const left = [backup, building].filter(present).map(entry => relative(root, entry));
+    result.problems.push({ store: storeFile, kind: 'interrupted-compaction', message: `An interrupted compaction left ${left.join(' and ')} beside ${storeFile}`, key: `${storeFile}|interrupted|${left.map(entry => `${entry}:${fingerprint(path.join(root, entry))}`).join(',')}` });
+    if (present(backup)) {
+      try {
+        const read = readFile(backup);
+        for (const row of read.rows) result.items.push(...itemsOf(relative(root, backup), kind, parse(row.state), read.retired));
+      } catch (error) {
+        if (isBusy(error)) result.busy.push({ store: storeFile, message: `${relative(root, backup)} is busy: ${error.message}` });
+        else result.problems.push(unreadable(root, backup, error));
+      }
+    }
+  }
+  if (!present(file)) {
+    if (!present(backup) && !present(building)) return;
+    const left = [backup, building].filter(present).map(entry => relative(root, entry));
+    result.problems.push({ store: storeFile, kind: 'interrupted-compaction', message: `An interrupted compaction left ${left.join(' and ')} in place of ${storeFile}`, key: `${storeFile}|interrupted|${left.map(entry => `${entry}:${fingerprint(path.join(root, entry))}`).join(',')}` });
+    if (!present(backup)) return;
+    source = backup;
+  }
+  let read;
+  try { read = readFile(source); } catch (error) {
+    if (isBusy(error)) result.busy.push({ store: storeFile, message: `${relative(root, source)} is busy: ${error.message}` });
+    else result.problems.push(unreadable(root, source, error));
+
+    return;
+  }
+  for (const row of read.rows) result.items.push(...itemsOf(storeFile, kind, parse(row.state), read.retired));
 }
 
 // The entries of a report that no earlier decision covers.
@@ -167,7 +186,8 @@ function refusal(found) {
     });
   }
   if (found.items.length === 0 && found.problems.length === 0) return null;
-  const leave = { operation: LEAVE_ACTION, fields: { authority: null } };
+  // The decision that answers this refusal names the list it showed, so that it covers that list and no list another refusal showed.
+  const leave = { operation: LEAVE_ACTION, fields: { authority: null, report: reportId(found) } };
   const finish = { operation: null, outside: true, step: 'Finish the work on 3.3.x before upgrading' };
   const message = `Old run stores hold work that no decision covers: ${describe(found)}. ${CONTINUE_ON_3X}; finish it there, or record the user's decision to leave it with ${LEAVE_ACTION}`;
 
@@ -184,4 +204,14 @@ function digest(keys) {
   return createHash('sha256').update(JSON.stringify([...keys].sort())).digest('hex');
 }
 
-module.exports = { BUSY_CODE, CONTINUE_ON_3X, LEAVE_ACTION, UNREADABLE_CODE, WAIT_CODE, describe, digest, refusal, report, uncovered };
+// The keys of the entries a refusal shows.
+function shownKeys(found) {
+  return [...found.items, ...found.problems].map(entry => entry.key);
+}
+
+// The identity of the list a refusal shows: the digest of its keys, which the record of the shown list keeps.
+function reportId(found) {
+  return digest(shownKeys(found));
+}
+
+module.exports = { BUSY_CODE, CONTINUE_ON_3X, LEAVE_ACTION, UNREADABLE_CODE, WAIT_CODE, describe, digest, refusal, report, reportId, shownKeys, uncovered };

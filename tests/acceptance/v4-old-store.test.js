@@ -89,6 +89,26 @@ test('work that 3.3.x adds after the list was shown and before the user replies 
   assert.doesNotMatch(next.first.message ?? '', new RegExp(stopped.id), expected(`the next report does not list again the delivery ${stopped.id} that the reply covered`, next.first));
 });
 
+test('a reply covers only the list it answers when another refusal showed later work before the reply', async t => {
+  const work = workFolder(t, 'refusalBeforeReply');
+  const run = async (build, name, options = {}) => requireTranscript(await runScenario(builds[build](), { module: MODULE, name }, work, { ...SHARED, ...options })).facts;
+  const stopped = await run('baseline', 'stoppedWork3x');
+  const shown = await run('candidate', 'showOldWork');
+  const later = await run('baseline', 'laterWork3x', { profile: 'still-on-3x' });
+  // Another session's handover shows the stopped delivery and the later review context before the first user's reply arrives.
+  const intervening = await run('candidate', 'showOldWork');
+  const replied = await run('candidate', 'replyToList', { report: shown.report });
+  const next = await run('candidate', 'nextHandover');
+  assert.ok(stopped.id && later.id, `SETUP: 3.3.58 did not leave the stopped delivery and the later review context: ${JSON.stringify({ stopped, later })}`);
+  assertWaits(shown.first, [stopped.id], 'the handover that shows the stopped old delivery');
+  assertWaits(intervening.first, [stopped.id, later.id], 'the intervening handover that shows both');
+  assert.ok(shown.report, expected('the refusal names the list it showed, which the reply sends back', shown));
+  assert.equal(replied.decision.ok, true, expected('the runtime records the reply to the list it showed', replied.decision));
+  // Commitment 2: a decision covers only the list that the user was shown, not the later list that another refusal showed.
+  assertWaits(next.first, [later.id], 'the next handover over the review context that the reply did not cover');
+  assert.doesNotMatch(next.first.message ?? '', new RegExp(stopped.id), expected(`the next report does not list again the delivery ${stopped.id} that the reply covered`, next.first));
+});
+
 test('an unreadable old store is reported and settled by the decision', async t => {
   const facts = await candidateFacts(t, MODULE, 'unreadable');
   assertReportedAndSettled(facts, [], 'a handover over an unreadable store');

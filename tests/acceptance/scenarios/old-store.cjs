@@ -122,17 +122,24 @@ async function decideOldWork(context) {
   fact('decision', outcome(await step('decision', () => api.runtime('owner', decision))));
 }
 
-// Run by the candidate: a handover that shows the old work, and later the user's reply to that list, as two separate visits.
+// The list that a refusal offers to leave, which the user's reply to that refusal names.
+const offeredReport = result => (result.conditions ?? []).flatMap(condition => condition.ways ?? []).find(way => way.operation === contract.LEAVE_OLD_WORK)?.fields?.report ?? null;
+
+// Run by the candidate: a handover that shows the old work, and later the user's reply to that list, as two separate visits. The reply
+// names the list when the options carry the report that the showing refusal offered.
 async function showOldWork(context) {
   const { api, step, fact } = context;
   await begin(context);
-  fact('first', outcome(await step('handover with old work', () => api.runtime('owner', handoverRequest(api)))));
+  const first = await step('handover with old work', () => api.runtime('owner', handoverRequest(api)));
+  fact('first', outcome(first));
+  fact('report', offeredReport(first));
 }
 
 async function replyToList(context) {
   const { api, step, fact } = context;
   await begin(context);
-  fact('decision', outcome(await step('decision', () => api.runtime('owner', decision))));
+  const report = context.options.report;
+  fact('decision', outcome(await step('decision', () => api.runtime('owner', report ? { ...decision, report } : decision))));
 }
 
 // A decision made at one entry point covers the same unchanged list at the other: a handover's decision admits a new review

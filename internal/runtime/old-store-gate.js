@@ -9,6 +9,8 @@ const { randomUUID } = require('node:crypto');
 const { requireCondition, text } = require('./errors');
 const oldStores = require('./old-stores');
 
+const REPORT_REQUIRED = 'old-work-report-required';
+
 // The keys that earlier decisions cover, read from the v4 delivery store's connection.
 function coveredKeys(db) {
   if (!db) return new Set();
@@ -36,8 +38,25 @@ function pending(store) {
 
 // Records the list a refusal shows, in the v4 delivery store, so the decision that answers it covers that list alone.
 function recordShown(db, found) {
-  const keys = [...found.items, ...found.problems].map(entry => entry.key);
-  db.prepare('INSERT INTO old_store_reports VALUES (?, ?, ?)').run(new Date().toISOString(), JSON.stringify(keys), oldStores.digest(keys));
+  db.prepare('INSERT INTO old_store_reports VALUES (?, ?, ?)').run(new Date().toISOString(), JSON.stringify(oldStores.shownKeys(found)), oldStores.reportId(found));
+}
+
+// The keys of the list that the user's reply answers. A request names the list by the `report` that its refusal offered. A request
+// that names none is accepted only while every refusal so far showed the same list, since then it cannot cover work the user was not
+// shown.
+function answeredList(db, request) {
+  if (request.report !== undefined) {
+    text(request.report, 'report');
+    const row = db.prepare('SELECT keys FROM old_store_reports WHERE digest = ? LIMIT 1').get(request.report);
+    requireCondition(row, 'no-old-work', `No refusal showed the list ${request.report}: request the handover or the review context again, which reports the unfinished work`);
+
+    return new Set(JSON.parse(row.keys));
+  }
+  const lists = db.prepare('SELECT digest, MIN(keys) AS keys FROM old_store_reports GROUP BY digest').all();
+  requireCondition(lists.length > 0, 'no-old-work', 'No list of unfinished old work has been shown yet: request the handover or the review context first, which reports it');
+  requireCondition(lists.length === 1, REPORT_REQUIRED, `More than one list of unfinished old work has been shown, so a decision that names no list could cover work the user was not shown: send with ${oldStores.LEAVE_ACTION} the report that the refusal the user answered offers`);
+
+  return new Set(JSON.parse(lists[0].keys));
 }
 
 function requireOldStoresSettled(store) {
@@ -68,8 +87,8 @@ function requireOldStoresSettled(store) {
   throw refusal;
 }
 
-// Records the user's decision to leave the old stores' unfinished work as it stands: every item and problem the report lists now. A
-// busy store is not settled by a decision, so the decision waits until it can be read.
+// Records the user's decision to leave the old stores' unfinished work as it stands: the entries of the list the user answered that the
+// report still lists. A busy store is not settled by a decision, so the decision waits until it can be read.
 function leaveOldWork(root, request) {
   text(request.authority, 'authority');
   const { RunStore } = require('./store');
@@ -79,12 +98,11 @@ function leaveOldWork(root, request) {
       const found = oldStores.report(store.root);
       requireCondition(found.busy.length === 0, oldStores.BUSY_CODE, `An old run store stayed busy, so its work cannot be listed for the decision: ${found.busy.map(entry => entry.message).join('; ')}. Retry once the other process has finished`);
       const covered = coveredKeys(store.db);
-      const shownRow = store.db.prepare('SELECT keys FROM old_store_reports ORDER BY rowid DESC LIMIT 1').get();
-      const shown = new Set(shownRow ? JSON.parse(shownRow.keys) : []);
+      const shown = answeredList(store.db, request);
       // Only what the user was shown and is still unfinished is covered; anything else stays reported at the next handover.
       const open = oldStores.uncovered(found, covered);
       const visible = { items: open.items.filter(item => shown.has(item.key)), problems: open.problems.filter(problem => shown.has(problem.key)) };
-      requireCondition(visible.items.length > 0 || visible.problems.length > 0, 'no-old-work', shownRow ? 'No unfinished work that a handover or a new review context showed waits for a decision' : 'No list of unfinished old work has been shown yet: request the handover or the review context first, which reports it');
+      requireCondition(visible.items.length > 0 || visible.problems.length > 0, 'no-old-work', 'No unfinished work that the answered list showed waits for a decision');
       const keys = [...visible.items, ...visible.problems].map(entry => entry.key);
       const decision = { id: randomUUID(), recordedAt: new Date().toISOString(), authority: request.authority, covered: keys };
       store.db.prepare('INSERT INTO old_store_decisions VALUES (?, ?, ?, ?, ?)').run(decision.id, decision.recordedAt, decision.authority, JSON.stringify(keys), oldStores.digest(keys));

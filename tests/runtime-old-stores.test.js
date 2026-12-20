@@ -1,0 +1,114 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const { RunStore } = require('../internal/runtime/store');
+const oldStores = require('../internal/runtime/old-stores');
+const { leaveOldWork, pending, requireOldStoresSettled } = require('../internal/runtime/old-store-gate');
+const { addRecord, oldStore } = require('./acceptance/harness/old-stores.cjs');
+
+const scratch = path.resolve(__dirname, '../.tmp/runtime-old-stores');
+const OLD_STORE = '.nightshift/runs/state.sqlite';
+
+function fixture(t) {
+  fs.mkdirSync(scratch, { recursive: true });
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(scratch, 'case-')));
+  t.after(() => { assert.equal(path.dirname(root), scratch); fs.rmSync(root, { recursive: true, force: true }); });
+
+  return root;
+}
+
+// The refusal that a handover's creation check raises over the project's old stores, with the list it showed recorded.
+function refuse(root) {
+  const store = new RunStore(root, { open: true });
+  try {
+    requireOldStoresSettled({ kind: 'delivery', db: store.db, root: store.root });
+  } catch (error) {
+    assert.equal(error.code, oldStores.WAIT_CODE, `the creation check waits for the decision: ${error.stack}`);
+
+    return error;
+  } finally { store.close(); }
+  throw new Error('The creation check did not refuse');
+}
+
+function reportOf(refusal) {
+  const reports = new Set(refusal.conditions.flatMap(condition => condition.ways).filter(way => way.operation === oldStores.LEAVE_ACTION).map(way => way.fields.report));
+  assert.equal(reports.size, 1, `every leave way of one refusal names the same list: ${JSON.stringify(refusal.conditions)}`);
+
+  return [...reports][0];
+}
+
+function pendingIds(root) {
+  const store = new RunStore(root, { open: true });
+  try { return pending({ kind: 'delivery', db: store.db, root: store.root }).items.map(item => item.id).sort(); } finally { store.close(); }
+}
+
+test('a reply names the list it answers and covers none of the work that a later refusal showed', t => {
+  // Arrange
+  const root = fixture(t);
+  const { file, id: first } = oldStore(root, { version: 2, kinds: ['stopped'] });
+  const shown = reportOf(refuse(root));
+  const later = addRecord(file, root, 'stopped');
+  // Another session's refusal shows the later work beside the first before the user's reply arrives.
+  refuse(root);
+
+  // Act
+  const decision = leaveOldWork(root, { authority: 'User: "leave it"', report: shown });
+
+  // Assert
+  assert.deepEqual(decision.left.records.map(record => record.id), [first]);
+  assert.deepEqual(pendingIds(root), [later]);
+});
+
+test('a reply that names no list is refused once refusals have shown different lists', t => {
+  // Arrange
+  const root = fixture(t);
+  const { file } = oldStore(root, { version: 2, kinds: ['stopped'] });
+  refuse(root);
+  addRecord(file, root, 'stopped');
+  refuse(root);
+
+  // Act and Assert
+  assert.throws(() => leaveOldWork(root, { authority: 'User: "leave it"' }), error => error.code === 'old-work-report-required');
+  assert.equal(pendingIds(root).length, 2);
+});
+
+test('a reply that names no list covers the one list that every refusal showed', t => {
+  // Arrange
+  const root = fixture(t);
+  const { id } = oldStore(root, { version: 2, kinds: ['stopped'] });
+  refuse(root);
+
+  // Act
+  const decision = leaveOldWork(root, { authority: 'User: "leave it"' });
+
+  // Assert
+  assert.deepEqual(decision.left.records.map(record => record.id), [id]);
+  assert.deepEqual(pendingIds(root), []);
+});
+
+test('an old store whose path the filesystem refuses to describe is an unreadable store that the decision settles', t => {
+  // Arrange
+  const root = fixture(t);
+  oldStore(root, { version: 2, kinds: ['stopped'] });
+  const denied = path.join(root, OLD_STORE);
+  const denial = (syscall, file) => Object.assign(new Error(`EPERM: operation not permitted, ${syscall} '${file}'`), { code: 'EPERM', errno: -4048, syscall, path: file });
+  const { lstatSync, statSync } = fs;
+  fs.lstatSync = (file, ...rest) => { if (path.resolve(String(file)) === denied) throw denial('lstat', file); return lstatSync(file, ...rest); };
+  fs.statSync = (file, ...rest) => { if (path.resolve(String(file)) === denied) throw denial('stat', file); return statSync(file, ...rest); };
+  t.after(() => { fs.lstatSync = lstatSync; fs.statSync = statSync; });
+
+  // Act
+  const refusal = refuse(root);
+  const decision = leaveOldWork(root, { authority: 'User: "leave the store I cannot read"', report: reportOf(refusal) });
+
+  // Assert
+  const condition = refusal.conditions.find(entry => entry.code === oldStores.UNREADABLE_CODE);
+  assert.equal(condition?.subject, OLD_STORE, `the refusal names the store it could not read: ${JSON.stringify(refusal.conditions)}`);
+  assert.match(condition.cause, /EPERM/);
+  assert.deepEqual(decision.left.stores.map(store => [store.store, store.kind]), [[OLD_STORE, 'unreadable']]);
+  const store = new RunStore(root, { open: true });
+  try { assert.equal(oldStores.refusal(pending({ kind: 'delivery', db: store.db, root: store.root })), null); } finally { store.close(); }
+});
