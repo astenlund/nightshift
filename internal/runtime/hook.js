@@ -62,15 +62,25 @@ function yieldMessage(brief) {
   return null;
 }
 
+// A continuation file that cannot be written leaves the wait unused, so a pause still gets its message.
+function usedWait(root, state, session, kindsAfter) {
+  try {
+    return reminders.useWait(root, state, session, kindsAfter);
+  } catch {
+    return false;
+  }
+}
+
 // The Stop hook's reading of a run, without the project's write lock: another writer never ends continuation (commitment 10).
 function stop(store, state, root, input) {
   if (!state.handover) return {};
+  // A wait the controller recorded as its last step silences this end of a turn, and is used up by it, before any pause message: the wait
+  // covers the next observed Stop whatever the run waits on.
+  const kindsAfter = revision => store.transitions(state.id).filter(row => row.revision > revision).map(row => row.kind);
+  if (usedWait(root, state, input.session_id, kindsAfter)) return {};
   const brief = conditions => obligationBrief(state, root, { verifyFreshness: false, conditions });
   const message = yieldMessage(brief(false));
   if (message !== null) return { systemMessage: message };
-  // A wait the controller recorded as its last step silences this end of a turn, and is used up by it.
-  const kindsAfter = revision => store.transitions(state.id).filter(row => row.revision > revision).map(row => row.kind);
-  if (reminders.useWait(root, state, input.session_id, kindsAfter)) return {};
   const token = reminders.tokenOf(store.db, state.id) ?? `revision:${state.revision}`;
   const result = reminders.remind(root, state.id, token);
   if (!result.issued) return { continue: false, stopReason: 'Nightshift continuation made no recorded progress after three reminders. Work remains incomplete. Reconcile the saved state before resumption.' };

@@ -325,6 +325,44 @@ test('a worker result after the wait leaves it standing, and a Stop from another
   assert.equal(f.hook().decision, 'block');
 });
 
+test('a wait recorded after a block on a user decision silences the next Stop before the pause message', async t => {
+  // Arrange
+  const f = fixture(t);
+  f.handover();
+  f.block('user-decision');
+  await recordWait(f);
+
+  // Act
+  const silenced = f.hook();
+  const used = (await execute(f.root, { action: 'status', actor })).wait;
+  const next = f.hook();
+
+  // Assert
+  assert.deepEqual(silenced, {});
+  assert.equal(used.used, true);
+  assert.match(next.systemMessage, /paused on user decisions for work/);
+});
+
+test('an unreadable continuation file gives unavailable hook evidence and no wait without failing the operation', async t => {
+  // Arrange
+  const f = fixture(t);
+  f.handover();
+  await recordWait(f);
+  const file = path.join(f.root, '.nightshift', 'runs', 'continuation-v4.sqlite');
+  fs.rmSync(file);
+  fs.mkdirSync(file);
+
+  // Act
+  const status = await execute(f.root, { action: 'status', actor });
+  const followup = await execute(f.root, { action: 'followup', actor, revision: f.store.read().revision, item: { id: 'later', context: 'A step after the file became unreadable', recommendation: 'Track' } });
+
+  // Assert
+  assert.deepEqual(status.hookEvidence, { state: 'unavailable', reason: 'continuation-unreadable' });
+  assert.equal(status.wait, null);
+  assert.deepEqual(followup.hookEvidence, { state: 'unavailable', reason: 'continuation-unreadable' });
+  assert.ok(f.store.read().followups.some(item => item.id === 'later'));
+});
+
 test('record-wait needs a nonempty reason and the current owner and revision', async t => {
   // Arrange
   const f = fixture(t);

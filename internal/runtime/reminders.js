@@ -131,11 +131,17 @@ function write(root, action) {
   } finally { db.close(); }
 }
 
-function read(root, action) {
+// Reads the file for status and briefs, which run after the run's own transaction has committed: a file that cannot be opened or read,
+// such as one another writer holds past the busy timeout, gives `unavailable` instead of failing the committed operation (commitment 11).
+function read(root, action, unavailable) {
   const file = path.join(root, RUNS, FILE);
   if (!fs.existsSync(file)) return action(null);
-  const db = open(root);
-  try { return action(db); } finally { db.close(); }
+  try {
+    const db = open(root);
+    try { return action(db); } finally { db.close(); }
+  } catch {
+    return unavailable;
+  }
 }
 
 // Counts one reminder for the run's current progress token: {issued: true} for the first three since the token last changed, or
@@ -165,13 +171,13 @@ function latestWaitRow(db, runId) {
   return db?.prepare('SELECT * FROM waits WHERE run_id=? ORDER BY recorded_at DESC, rowid DESC LIMIT 1').get(runId) ?? null;
 }
 
-// The latest wait of a run for status: {reason, recordedAt, used} or null.
+// The latest wait of a run for status: {reason, recordedAt, used}, or null when the run has none or the file cannot be read.
 function latestWait(root, runId) {
   return read(root, db => {
     const row = latestWaitRow(db, runId);
 
     return row ? { reason: row.reason, recordedAt: row.recorded_at, used: row.used_at !== null } : null;
-  });
+  }, null);
 }
 
 // Uses the run's latest wait for this Stop event when it covers it: unused, recorded by the owning session, and the last thing the
@@ -193,7 +199,7 @@ function recordHookEvent(root, session, event) {
 }
 
 // Whether the Stop hook protects the run of `state`: "confirmed" once its owning session has recorded a Stop event since it took the
-// run, otherwise "unconfirmed" with the reason. `since` is when the session took the run.
+// run, "unavailable" when the file cannot be read, otherwise "unconfirmed" with the reason. `since` is when the session took the run.
 function hookEvidence(root, state) {
   const session = state.controller?.session;
   const since = state.adoption?.observedAt ?? state.controllerClaim?.observedAt ?? state.createdAt;
@@ -203,7 +209,7 @@ function hookEvidence(root, state) {
     if (!events.some(entry => entry.event === 'SessionStart')) return { state: 'unconfirmed', reason: 'no-session-start', next: 'No SessionStart event shows that the registered hooks run in this session; restart the session or check that Nightshift\'s hooks are registered and trusted' };
 
     return { state: 'unconfirmed', reason: 'no-stop-yet' };
-  });
+  }, { state: 'unavailable', reason: 'continuation-unreadable' });
 }
 
 module.exports = { FILE, MAX_REMINDERS, WORKER_RESULTS, credits, hookEvidence, latestWait, recordHookEvent, recordProgress, recordWait, remind, tokenOf, useWait };
