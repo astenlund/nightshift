@@ -548,7 +548,7 @@ Bring each case to the outcome the breakout states for it, and leave the settled
 
 **Requires:** none.
 
-### Two release tests fail under the full suite's default concurrency
+### A release-recovery test fails under the full suite's default concurrency
 
 Recorded at the follow-up triage of this repository's delivery `43a40cf9` on 2026-12-09, at the user's decision. The delivery recorded the full deterministic suite, `node --test tests/*.test.js`, as a check in development mode on a 24-CPU Windows machine under Node 22.23.2. At the default concurrency, 1,930 of 1,932 tests passed. `tests/release-migration.test.js` "an older binding keeps its own release while a nonselected delivery is retired" failed an assertion at line 157 after 76 seconds, and `tests/release-recovery.test.js` "development verification is explicit and genuine bound helpers still inherit context" failed with `spawnSync ... ETIMEDOUT` after 108 seconds. Both passed in one targeted run of the two tests together, outside the full suite, and the whole suite passed with `--test-concurrency=12`. Whether they fail on CI's Windows runner was not checked, and the cause is not established; load on the spawned helpers is the hypothesis.
 
