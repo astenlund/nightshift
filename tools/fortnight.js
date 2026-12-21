@@ -14,6 +14,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { statesOfKinds, transitions: historyTransitions } = require('../internal/runtime/history-store');
+const { overlayWorkerProgress } = require('../internal/runtime/store');
 
 const DEFAULT_ANCHOR = '2026-10-18';
 const DAY_MS = 86400000;
@@ -166,8 +167,10 @@ function readStore(store) {
     db.exec('BEGIN');
     reading = true;
     const meta = historyTransitions(db);
+    // A v4 store keeps the progress its workers reported since the run's last save, such as a launch phase, outside the run row.
+    const progress = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='worker_progress'").get() !== undefined;
     const runs = db.prepare('SELECT id, state FROM runs').all().map(row => {
-      const state = JSON.parse(row.state);
+      const state = progress ? overlayWorkerProgress(db, JSON.parse(row.state)) : JSON.parse(row.state);
       return { id: row.id, status: state.status, createdAt: state.createdAt, records: recordsOf(state), workers: workersOf(state) };
     });
     const closingReviews = new Map();

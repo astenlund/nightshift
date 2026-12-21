@@ -222,6 +222,25 @@ test('the numbers of a v4 store, whose history is compact from the start, equal 
   }
 });
 
+test('a v4 launch recorded only as worker progress over a reserved run row counts as an attempt of unknown cost', () => {
+  const v4 = fixture({ v4: true });
+  try {
+    // The dispatch registered NEVER as reserved, and its helper stopped after recording the launch as progress, before any result.
+    const db = new DatabaseSync(v4.store);
+    try {
+      const final = JSON.parse(db.prepare('SELECT state FROM runs WHERE id=?').get(RUN).state);
+      Object.assign(final.workers.find(worker => worker.id === NEVER), { status: 'starting', phase: 'reserved' });
+      db.prepare('UPDATE runs SET state=? WHERE id=?').run(JSON.stringify(final), RUN);
+      db.exec('CREATE TABLE worker_progress (run_id TEXT NOT NULL, worker_id TEXT NOT NULL, fields TEXT NOT NULL, PRIMARY KEY(run_id, worker_id))');
+      assert.deepEqual(compute(v4.store, { anchor: '2026-10-18' }).dispatches, { total: 14, withoutReceipt: 2, unknownWithoutReceipt: 1 });
+      db.prepare('INSERT INTO worker_progress VALUES (?, ?, ?)').run(RUN, NEVER, JSON.stringify({ status: 'running', phase: 'launched', attemptsLaunched: 1 }));
+    } finally { db.close(); }
+    assert.deepEqual(compute(v4.store, { anchor: '2026-10-18' }).dispatches, { total: 14, withoutReceipt: 2, unknownWithoutReceipt: 2 });
+  } finally {
+    fs.rmSync(v4.root, { recursive: true, force: true });
+  }
+});
+
 test('fresh assessments count neither an imported replacement, a fresh receipt never imported nor a task left incomplete', () => {
   const replacement = { continues: { kind: 'replacement', requestId: FRESH } };
   // Each dispatch is a worker with its own native session and artifact folder, as the replacement's continuation requires of FRESH.
