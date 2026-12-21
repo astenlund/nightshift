@@ -66,6 +66,10 @@ test('manifest validation rejects omissions, alias paths and stale bytes', t => 
   const omitted = structuredClone(manifest);
   omitted.files = omitted.files.filter(file => file.path !== 'skills/ready/ready.js');
   assert.throws(() => validateManifest(omitted), /Missing required/);
+  // The bootstrap is read by literal path, so no require() makes the dependency scan reach it.
+  const withoutBootstrap = structuredClone(manifest);
+  withoutBootstrap.files = withoutBootstrap.files.filter(file => file.path !== 'internal/releases/bootstrap.js');
+  assert.throws(() => validateManifest(withoutBootstrap), /Missing required runtime resource: internal\/releases\/bootstrap\.js/);
   const alias = structuredClone(manifest);
   alias.files.push({ ...alias.files[0], path: alias.files[0].path.toUpperCase() });
   assert.throws(() => validateManifest(alias), /Unexpected or duplicate/);

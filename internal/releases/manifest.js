@@ -51,7 +51,7 @@ function validateManifest(manifest) {
     total += file.bytes;
   }
   requireValue(total <= MAX_PAYLOAD_BYTES, 'invalid-release-manifest', 'Release payload exceeds its size bound');
-  for (const required of ['.claude-plugin/plugin.json', '.codex-plugin/plugin.json', 'LICENSE', 'internal/releases/launcher.js', 'internal/runtime/cli.js', 'internal/runtime/hook.js', 'skills/ready/ready.js', 'skills/init-backlog/init-backlog.js', 'skills/init-backlog/unwrap.js']) {
+  for (const required of ['.claude-plugin/plugin.json', '.codex-plugin/plugin.json', 'LICENSE', 'internal/releases/launcher.js', 'internal/releases/bootstrap.js', 'internal/runtime/cli.js', 'internal/runtime/hook.js', 'skills/ready/ready.js', 'skills/init-backlog/init-backlog.js', 'skills/init-backlog/unwrap.js']) {
     requireValue(names.has(required.toUpperCase()), 'invalid-release-manifest', `Missing required runtime resource: ${required}`);
   }
   for (const skill of ['exploring', 'handover', 'inbox', 'init-backlog', 'ready', 'revise-code', 'revise-docs', 'revise-lore', 'revise-spec']) requireValue(names.has(`skills/${skill}/SKILL.md`.toUpperCase()), 'invalid-release-manifest', `Missing public skill: ${skill}`);
