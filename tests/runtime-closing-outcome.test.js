@@ -274,7 +274,7 @@ test('a nonselected held delivery refuses a new handover as overlap and is offer
   assert.deepEqual(record.close, { offer: 'close' });
 });
 
-test('the creation gate reads a closed selection\'s close row once, as its latest row', async t => {
+test('the creation gate judges a closed selection from its close row\'s recorded length and digest, reading no history text', async t => {
   // Arrange: a closed delivery whose verdict an earlier rule saved, so the next handover judges it again.
   const f = project(t);
   await completed(f.root);
@@ -295,8 +295,9 @@ test('the creation gate reads a closed selection\'s close row once, as its lates
   await execute(f.root, reflection(), base);
   HistoryReader.prototype.text = original;
 
-  // Assert: the close row is the record's latest row, read once for both the agreement check and the discharge by its close row.
-  assert.deepEqual(reads, [closed.revision]);
+  // Assert: the close row is the record's latest row, and its recorded length and digest show that it holds the current row, so no
+  // history text is read.
+  assert.deepEqual(reads, []);
   assert.equal(withStore(f.root, store => store.db.prepare('SELECT kind FROM history WHERE run_id=? AND revision=?').get(id, closed.revision).kind), 'close');
   assert.equal(read(f.root).status, 'running');
 });
