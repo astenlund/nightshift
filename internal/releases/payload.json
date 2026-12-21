@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 206647,
-      "sha256": "65f758e089b2e9ba0eb4465f02210d8d9586d4daacaca79655e59e9c57ba2c57"
+      "bytes": 206773,
+      "sha256": "ff59095e9373dc8c8c68c8a29b27251ee09a4dc88fba444a1eed65cf1d344f34"
     },
     {
       "path": "internal/runtime/actions.js",
@@ -215,8 +215,8 @@
     },
     {
       "path": "internal/runtime/cli.js",
-      "bytes": 35340,
-      "sha256": "6401f1ca32d46cb081281005a748bc941e015e572a27ac35b266847b9d5115ba"
+      "bytes": 35394,
+      "sha256": "84042e6467dc6f488aacc6d7174b9008ad456cbfc6a8d67d13a788174d6e14d9"
     },
     {
       "path": "internal/runtime/close.js",
@@ -305,8 +305,8 @@
     },
     {
       "path": "internal/runtime/limits.js",
-      "bytes": 3982,
-      "sha256": "a0918843b703d51684274a5610dcb0e26f587648be22cabe9a754f02959e83cb"
+      "bytes": 4373,
+      "sha256": "556e9c69b0ad6902fa95c406384bcc2514f45f6c5196e50510c62f1609051bff"
     },
     {
       "path": "internal/runtime/migration-actions.js",
@@ -465,8 +465,8 @@
     },
     {
       "path": "internal/runtime/store.js",
-      "bytes": 26686,
-      "sha256": "f03df2a481e63a0c6ebb935f6017d778531ce12e83edd484d989eb73a365afcc"
+      "bytes": 26907,
+      "sha256": "9171623f079c3b28a30c13ed7b216b041cc6690164cc560cc7a82be7041cb9be"
     },
     {
       "path": "internal/runtime/targets.js",
