@@ -253,6 +253,27 @@ test('Ready refuses explicitly disabled or missing registered hooks', async t =>
   assert.deepEqual((await service.status()).sessions, []);
 });
 
+test('automatic preparation does not reinstall hooks that a user removed from a committed registration', async t => {
+  // Arrange
+  const value = fixture(t);
+  const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const setup = await service.setup({ host: 'codex', profile: value.profile });
+  const applied = [];
+  service.overrides.applyHooks = async pending => { applied.push(pending); };
+  state.configured = false;
+  const request = { host: 'codex', profile: value.profile, project: value.project, session: 'new' };
+
+  // Act
+  const prepared = await service.prepare({ ...request, entry: 'runtime', request: { action: 'status' } });
+  const ready = service.prepare({ ...request, entry: 'ready' });
+
+  // Assert
+  assert.equal(prepared.state, 'prepared');
+  await assert.rejects(ready, error => error.code === 'nightshift-disabled' && /were removed or changed; reconcile them explicitly/.test(error.message));
+  assert.deepEqual(applied, [], 'preparation leaves the removed hooks for an explicit setup');
+  assert.equal(service.registration(setup.registration).pending, null);
+});
+
 test('a concurrent removal prevents automatic registration from reviving Nightshift', async t => {
   const value = fixture(t);
   const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));

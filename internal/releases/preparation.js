@@ -54,8 +54,10 @@ async function prepare(service, request, locatorState) {
     current = await service.recoverPending(key, project);
     verdict = await inspect(current);
   }
-  // Hooks that are missing or changed, as after an earlier release's setup, are registered again.
-  if (!current || current.pending || current.state === 'preparing' || verdict.state === 'unconfigured') {
+  // Setup runs only for a registration that is missing or unfinished, which covers a first setup and the replacement of 3.3.x
+  // hooks, because a 3.3.x installation has no v4 registration for this key. Hooks that a user removed or edited in a committed
+  // registration are left for an explicit setup to reconcile: runtime work runs without them, and Ready refuses them.
+  if (!current || current.pending || current.state === 'preparing') {
     await service.setup({ host: request.host, profile, pluginId, automatic: true, project });
     current = service.registration(key);
   }
