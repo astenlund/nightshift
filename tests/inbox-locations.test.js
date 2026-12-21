@@ -97,7 +97,7 @@ test('the command line reports usage errors and results as JSON, resolving the s
     return { status: result.status, output: JSON.parse(result.stdout) };
   };
   assert.deepEqual(run('set', 'DLSS5-Bot', folder), { status: 0, output: { name: 'DLSS5-Bot', path: folder, state: 'ok', replaced: null } });
-  assert.ok(fs.existsSync(path.join(root, 'Nightshift', FILE)));
+  assert.ok(fs.existsSync(path.join(root, 'Nightshift', 'v4', FILE)));
   assert.deepEqual(run('get', 'dlss5-bot'), { status: 0, output: { name: 'DLSS5-Bot', path: folder, state: 'ok' } });
   const usage = run('get');
   assert.equal(usage.status, 1);
