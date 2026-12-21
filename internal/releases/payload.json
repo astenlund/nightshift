@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 206773,
-      "sha256": "ff59095e9373dc8c8c68c8a29b27251ee09a4dc88fba444a1eed65cf1d344f34"
+      "bytes": 206993,
+      "sha256": "953815d7c5a8e21bf787d5bb8ca8df7ad01922a14dfe3993f02b7db53561f225"
     },
     {
       "path": "internal/runtime/actions.js",
@@ -655,8 +655,8 @@
     },
     {
       "path": "skills/ready/SKILL.md",
-      "bytes": 10018,
-      "sha256": "dd150026126adbdfddf854c5c52e98d0ce059ae6fccb4650acf54613186c7ccf"
+      "bytes": 10256,
+      "sha256": "1af5e6388029782a2ab23d32b783d79ef8be1c441c3faf38c72ef0281d5b9a22"
     },
     {
       "path": "skills/ready/ready.js",
