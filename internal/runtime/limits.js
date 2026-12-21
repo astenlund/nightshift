@@ -14,9 +14,15 @@ function validateLimits(limits) {
   return limits;
 }
 
+// Every model attempt launched on the run. A finished dispatch adds its worker's attempts to the run total; until then the worker holds
+// them, also when a reconciliation records the worker's end without that dispatch finishing.
+function spentDispatches(state) {
+  return (state.dispatches ?? 0) + (state.workers ?? []).reduce((sum, worker) => sum + (worker?.attemptsLaunched ?? 0), 0);
+}
+
 function exhaustedLimit(state, options = {}) {
   if (state.limits?.deadlineUtc && (options.now ?? Date.now()) >= Date.parse(state.limits.deadlineUtc)) return 'The authorized run deadline has been reached';
-  if (options.dispatch && state.limits?.maxDispatches !== undefined && (state.dispatches ?? 0) >= state.limits.maxDispatches) return 'The authorized model-dispatch allowance has been reached';
+  if (options.dispatch && state.limits?.maxDispatches !== undefined && spentDispatches(state) >= state.limits.maxDispatches) return 'The authorized model-dispatch allowance has been reached';
   return null;
 }
 

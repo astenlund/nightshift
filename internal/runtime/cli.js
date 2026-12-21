@@ -330,13 +330,14 @@ async function execute(root, request, dependencies = {}) {
           onSession: continuation?.kind === 'resumed' ? undefined : session => updateWorker({ session }),
           onFinalizing: () => updateWorker({ phase: 'finalizing' }),
           onPrepared: assignment => updateWorker({ snapshotDigest: assignment.snapshot.digest, reviewModelDigest: reviewModelDigest(assignment.reviewModel), coveredTaskIds: assignment.coveredTaskIds, commitments: assignment.commitments, baseSha: assignment.baseSha, relevance: require('./relevance').relevanceBinding(assignment.relevance) }),
-          onAttempt: () => {
+          // The allowance check and the attempt it admits share one write, so two dispatches in flight cannot both pass on one read.
+          onAttempt: () => updateWorker(() => {
             const current = store.read();
             assertAction(current, request);
-            const launched = current.workers.find(worker => worker.id === id).attemptsLaunched ?? 0;
-            requireCondition(!exhaustedLimit({ ...current, dispatches: (current.dispatches ?? 0) + launched }, { dispatch: true }), 'resource-limit', 'The authorized model-dispatch allowance has been reached');
-            updateWorker({ attemptsLaunched: launched + 1, phase: 'launching' });
-          },
+            requireCondition(!exhaustedLimit(current, { dispatch: true }), 'resource-limit', 'The authorized model-dispatch allowance has been reached');
+
+            return { attemptsLaunched: (current.workers.find(worker => worker.id === id).attemptsLaunched ?? 0) + 1, phase: 'launching' };
+          }),
           deadlineUtc: state.limits?.deadlineUtc,
           operationDeadlineUtc: dependencies.resourceContext?.operationDeadlineUtc,
           timeoutMs: attemptTimeoutMs,

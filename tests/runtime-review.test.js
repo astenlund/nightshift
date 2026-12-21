@@ -1184,6 +1184,56 @@ test('dispatch allowance counts attempts and prevents an otherwise valid fallbac
   } finally { store.close(); }
 });
 
+test('an attempt that an interrupted dispatch left uncharged still counts against the allowance after its worker is reconciled', async t => {
+  const f = fixture(t);
+  const store = new RunStore(f.root, { create: true });
+  const actor = { host: 'codex', session: 'controller' };
+  store.create({ mechanism: fixtureContinuation(), objective: f.requirements, authority: 'User', controller: actor, controllerClaim: fixtureControllerClaim(actor), limits: { maxDispatches: 1 }, tasks: [{ id: f.taskId, title: 'Work', agreement: { source: 'User', outcome: f.requirements } }] });
+  let calls = 0;
+  try {
+    // The dispatch registered its worker and recorded its launched attempt as progress; its helper then ended before dispatch-finished.
+    const registered = store.update(actor, 0, 'dispatch-started', state => { state.workers.push({ id: 'interrupted', role: 'reviewer', taskId: f.taskId, writes: [], status: 'starting', phase: 'reserved' }); });
+    store.recordProgress(registered.id, 'interrupted', { attemptsLaunched: 1, phase: 'launching' });
+    await executeWithFixtureController(f.root, { action: 'worker-finished', actor, revision: store.read().revision, workerId: 'interrupted', status: 'failed', evidence: 'The dispatch helper ended before it recorded a result' });
+    assert.equal(store.read().dispatches, 0);
+    await assert.rejects(executeWithFixtureController(f.root, { action: 'dispatch', actor, revision: store.read().revision, taskId: f.taskId, review: f }, { runAgent: () => { calls++; throw new Error('Unexpected model call'); } }), { code: 'resource-limit', message: 'The authorized model-dispatch allowance has been reached' });
+    assert.equal(calls, 0);
+  } finally { store.close(); }
+});
+
+test('two dispatches in flight cannot both pass the allowance', async t => {
+  const f = fixture(t);
+  const store = new RunStore(f.root, { create: true });
+  const actor = { host: 'codex', session: 'controller' };
+  store.create({ mechanism: fixtureContinuation(), objective: f.requirements, authority: 'User', controller: actor, controllerClaim: fixtureControllerClaim(actor), limits: { maxDispatches: 1 }, tasks: [f.taskId, 'second'].map(id => ({ id, title: 'Work ' + id, agreement: { source: 'User', outcome: f.requirements } })) });
+  let release;
+  const released = new Promise(resolve => { release = resolve; });
+  let entered;
+  const launched = new Promise(resolve => { entered = resolve; });
+  const calls = [];
+  // The first attempt stays in flight until the second dispatch has been answered; any later attempt finishes at once.
+  const runAgent = async options => {
+    calls.push(options.host);
+    if (calls.length === 1) {
+      entered();
+      await released;
+    }
+    return mockAgent(options);
+  };
+  try {
+    const first = executeWithFixtureController(f.root, { action: 'dispatch', actor, revision: 0, taskId: f.taskId, review: f }, { runAgent });
+    await launched;
+    await assert.rejects(executeWithFixtureController(f.root, { action: 'dispatch', actor, revision: store.read().revision, taskId: 'second', review: f }, { runAgent }), { code: 'resource-limit', message: 'The authorized model-dispatch allowance has been reached' });
+    assert.equal(calls.length, 1);
+    release();
+    await first;
+    assert.equal(store.read().dispatches, 1);
+  } finally {
+    release();
+    store.close();
+  }
+});
+
 test('fallback prerequisites and the attempt timeout are refused before any worker is reserved', async t => {
   const f = fixture(t);
   const store = new RunStore(f.root, { create: true });

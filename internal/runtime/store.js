@@ -127,12 +127,14 @@ class RunStore {
   }
 
   // Records progress that a worker reports, such as its process, session or phase, without a revision. Each call merges its fields into
-  // the worker's pending progress.
+  // the worker's pending progress. Fields given as a function are computed inside the write's transaction, so a check they make on the
+  // current state holds until the write commits.
   recordProgress(runId, workerId, fields) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      const change = typeof fields === 'function' ? fields() : fields;
       const row = this.db.prepare('SELECT fields FROM worker_progress WHERE run_id=? AND worker_id=?').get(runId, workerId);
-      const merged = { ...(row ? JSON.parse(row.fields) : {}), ...fields };
+      const merged = { ...(row ? JSON.parse(row.fields) : {}), ...change };
       this.db.prepare('INSERT INTO worker_progress VALUES (?, ?, ?) ON CONFLICT(run_id, worker_id) DO UPDATE SET fields=excluded.fields').run(runId, workerId, JSON.stringify(merged));
       this.db.exec('COMMIT');
     } catch (error) {
