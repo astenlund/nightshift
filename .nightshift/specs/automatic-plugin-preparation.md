@@ -1,6 +1,6 @@
 # Automatic Nightshift preparation
 
-Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitment 11 of the cut replaces the hook-integration observation with hook evidence in status, commitments 14 and 15 delete activations and hook generations and keep the hook text the same in every v4 release, and commitment 16 selects the release by run rather than by session binding. The rest of this spec stays as history.
+Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitment 11 of the cut replaces the hook-integration observation with hook evidence in status, commitments 14 and 15 delete activations and hook generations and keep the hook text the same in every v4 release, and commitment 16 selects the release by run rather than by session binding. Because commitments 11 and 14 mean that missing native trust or activation no longer refuses runtime admission, three parts of this spec give way: the closed list that exempts only Ready, the check of trust and activation at admission, and the rule to leave dependent work pending when trust is denied. A disabled or removed plugin still refuses, commitment 13 keeps the check that leaves registered hooks inert while the plugin is disabled, and granting trust stays the user's action on the host. The rest of this spec stays as history.
 
 ## Agreement and outcome
 

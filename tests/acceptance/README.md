@@ -40,7 +40,7 @@ Several files know how a 3.3.x build is constructed and what it needs injected:
 - `harness/sql-trace.cjs` records the `node:sqlite` statements of every child the release service launches while a trace is active, the administrative entry included, and of the scenario process, with the database file each targets and the values that a read binds, so a case can see which evidence bodies an operation read and which store it touched.
 - `harness/blocked-swap.cjs` and `harness/vanishing-journal.cjs` are controlled faults. `blocked-swap.cjs` knows which file 3.3.x renames, and only baseline scenarios use it, since it makes 3.3.58 leave an interrupted swap. `vanishing-journal.cjs` acts on the file that the adapter's `journalFault` names, which for 3.3.x is the registry's rollback journal.
 
-The scenarios use only the operations that the adapter exposes. The cut adds an adapter for the v4 build beside `adapter-3.cjs` and registers it in `harness/child.cjs`. Where the v4 build's construction differs, the cut also adds v4 versions of the other files above, which the new adapter launches. The adapter for the v4 build then decides, for example, whether a handover carries a continuation outcome, where evidence bodies live and which file is the write lease.
+The scenarios use only the operations that the adapter exposes. The cut adds `harness/adapter-4.cjs` for the v4 build and registers it in `harness/child.cjs`. That adapter wraps `adapter-3.cjs`, and both builds share the runtime child, the fixture launchers, the SQL trace and the faults. The v4 adapter overrides only the store files, the access to evidence bodies, the write lease and the continuation outcome, which a handover no longer carries on Claude Code.
 
 ## The differential test
 
