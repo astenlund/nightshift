@@ -7,6 +7,8 @@ metadata:
 
 # Migrate delivery records without schema-2 accounting
 
+Since 4.0.0, where this record conflicts with [the store v4 cut](../specs/store-v4-cut.md), this record gives way. Commitment 4 of the cut deletes the inventory, the retirement and the certificates of the administrative migration entry, and the handover skill no longer routes a migration request. Commitment 2 of the cut replaces that route, for stores of earlier releases, with a read-only report of unfinished work that the user settles. The rest of this record stays as history.
+
 Raised on 2026-10-09 in run `67af3471-c7c7-4e28-ab57-88e3ba299126` while delivering [Handover as the delivery boundary](handover-only-delivery.md). Asked how 3.3.10 should treat delivery records that earlier releases saved, the user kept the creation gate fail-closed and chose a migration as the next work: "let's go with migration. that'll be the next thing after 3.3.10 is finished. as of yet, there are (probably) no other users of this plugin, so that should be safe."
 
 ## Problem
