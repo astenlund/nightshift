@@ -7,7 +7,7 @@ metadata:
 
 # Cut store v4 and reduce the release system
 
-Created on 2026-11-10 from a step of [the assessment worklist](../reports/assessment-worklist-20261018.md), at the user's decision, so that the cut has one owner. It covers the worklist's Remove 1, 2 and 4 and Add 12. [Cut the run store to version 4 and reduce the release system](../specs/store-v4-cut.md) is the governing spec, in draft since 2026-12-16.
+Created on 2026-11-10 from a step of [the assessment worklist](../reports/assessment-worklist-20261018.md), at the user's decision, so that the cut has one owner. It covers the worklist's Remove 1, 2 and 4 and Add 12. [Cut the run store to version 4 and reduce the release system](../specs/store-v4-cut.md) is the governing spec, whose commitments the user agreed on 2026-12-16 and 17. The cut is implemented for release 4.0.0, which is not yet published.
 
 ## Scope
 
@@ -15,7 +15,7 @@ One breaking release: a new store version in its own file, which reads older sto
 
 The cut keeps what the conditions work on the current store built, including the recorded-decision operation, which [Recorded decisions on the unsettleable closing hold](../specs/recorded-decisions.md) ships on the current store from 3.3.38 for the closing hold no task assessment can settle. The cut's reminder cap writes no revision, which closes the Stop hook race recorded under the worklist's Remove 1. Until 2026-12-16 the scope also held the open run from [Keep a handed-over run open for triage after delivery](handover-open-for-triage.md) and the three condition classes in the gate design; the user moved both out that day, as Decisions records.
 
-A release that adds a dependency on a slated module records here what the cut must keep.
+Until the cut was implemented for 4.0.0, a release that added a dependency on a slated module recorded here what the cut must keep.
 
 ## Decisions
 

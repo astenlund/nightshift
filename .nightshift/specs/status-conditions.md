@@ -1,5 +1,7 @@
 # Name every condition in status with its cause and way forward
 
+Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitment 16 of the cut lets a run keep the release that created it only while the run is unfinished, so a new run, `close`, `close-manifest`, every operation on a finished run, and the closing work and report confirmation of a run marked complete use the installed release, and a run no longer keeps its exact release for life. The rest of this spec stays as history.
+
 ## Outcome and authority
 
 Status names every condition that holds a delivery or a review context back. Each condition carries its cause and the ways forward, and each way forward names the operation or other step that addresses the condition, with the request fields that the state already determines. Today the controller rebuilds that procedure from several status fields, the operating brief and the `rules` string. This spec makes status the place where a controller reads what is due, and it retires the `rules` string. The operating brief and the skills keep their own statements of the procedure until step 6 of the worklist rewrites them.

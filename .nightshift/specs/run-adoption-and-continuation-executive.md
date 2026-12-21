@@ -1,5 +1,7 @@
 # Run adoption and reliable continuation
 
+Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitment 12 of the cut lets a session on Claude Code take over or close a run that an earlier session in the same host process owned before `/clear`, without proof that the process has ended, and commitments 14 and 16 drop the adoption compatibility matrix and let a session that takes over an unfinished run work with the release that created it. The rest of this spec stays as history.
+
 Executive governing scope agreed on 2026-09-21: "scope looks good, handing over". The [technical design](run-adoption-and-continuation.md) supplies implementation detail within these commitments.
 
 ## Outcome

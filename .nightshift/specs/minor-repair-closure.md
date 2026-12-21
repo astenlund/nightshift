@@ -1,5 +1,7 @@
 # Close minor repairs at the fresh gate
 
+Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitment 16 of the cut lets a run keep the release that created it only while the run is unfinished, so a new run, `close`, `close-manifest`, every operation on a finished run, and the closing work and report confirmation of a run marked complete use the installed release, and a run no longer keeps its exact release for life. The rest of this spec stays as history.
+
 ## Outcome and authority
 
 A repaired minor finding no longer waits for the reviewer that raised it to be resumed: the relevant checks and the fresh assessment that every repaired record already needs confirm it. A repaired critical or important finding keeps resumed closure as today. This is Add 4 of [the assessment worklist](../reports/assessment-worklist-20261018.md), which the user adopted on 2026-11-10 and scheduled on 2026-11-23 to follow the steering step, shipped in 3.3.43 as [the project review model](review-model.md). The user's decision of 2026-11-10 replaced the resumed-reviewer experiment as this rule's gate: the fresh gate is what catches later problems.
