@@ -1,6 +1,6 @@
 # Settled-record verdicts at delivery creation
 
-Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitment 5 of the cut saves the verdict in the write that completes or closes a record and keeps at least one new verdict per pass, commitment 6 bases the gate on agreement with the latest history row rather than on accounting and provenance, and commitment 4 deletes the retired-record and legacy checks that verdicts covered. The rest of this spec stays as history.
+Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitment 5 of the cut saves the verdict in the write that completes or closes a record, keeps at least one new verdict per pass and keeps every other rule's verdict beside the release's own, so the replacement or removal of earlier-rule verdicts that Confirming a verdict and Failure branches describe gives way, commitment 6 bases the gate on agreement with the latest history row rather than on accounting and provenance, and commitment 4 deletes the retired-record and legacy checks that verdicts covered. The rest of this spec stays as history.
 
 ## Outcome and authority
 
