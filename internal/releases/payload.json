@@ -65,8 +65,8 @@
     },
     {
       "path": "internal/releases/REFERENCE.md",
-      "bytes": 34566,
-      "sha256": "fcfdb1d4160dd1ef499c3e8c3ea00c97e767ddbbe7c14392bd53195489100259"
+      "bytes": 34747,
+      "sha256": "4641305a8389977bd86202891fb27b96062ad76fa77cb3a0929887fd8fe85bbc"
     },
     {
       "path": "internal/releases/administration.js",
