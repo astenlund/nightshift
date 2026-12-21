@@ -13,7 +13,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 const progress = require('./progress');
 const { validReportDelivery } = require('./report-delivery');
-const { RUNS, STORES, runsDirectory } = require('./store-files');
+const { RUNS, STORES, openReadOnly, runsDirectory } = require('./store-files');
 
 const FILE = 'continuation-v4.sqlite';
 const MAX_REMINDERS = 3;
@@ -120,7 +120,7 @@ function tokenOf(storeDb, runId) {
 function currentToken(root, runId) {
   const file = path.join(root, RUNS, STORES.delivery);
   if (!fs.existsSync(file)) return null;
-  const db = new DatabaseSync(file, { readOnly: true, timeout: 0 });
+  const db = openReadOnly(file, 0);
   try {
     const row = db.prepare('SELECT revision FROM runs WHERE id=?').get(runId);
 

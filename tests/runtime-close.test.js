@@ -19,6 +19,7 @@ const { handleHook } = require('../internal/runtime/hook');
 const { awaitWorker } = require('../internal/runtime/wait');
 const { assertQuiescent } = require('../internal/setup');
 const { fixtureContinuation } = require('./fixtures/continuation');
+const { leaveHotJournal } = require('./fixtures/hot-journal');
 const { completeReflection } = require('./fixtures/completion');
 
 const scratch = path.resolve(__dirname, '../.tmp/runtime-close');
@@ -238,6 +239,32 @@ test('a member of an unreadable store and an oversized approval are refused with
   fs.writeFileSync(file + '-journal', '');
   const blocked = closeManifest(f.root, { members: [{ store: 'review', id: opened.id }] }, f.context, f.dependencies);
   assert.deepEqual([blocked.ineligible[0].code, blocked.ineligible[0].message], ['migration-store-unavailable', 'A SQLite journal, WAL or shared-memory file survives without its store']);
+});
+
+// A process stopped inside a large write leaves a hot rollback journal, which a read-only connection refuses. The close manifest and
+// setup's quiescence check let SQLite roll it back, so they judge the committed records instead of reporting the store unavailable.
+test('stores that an interrupted write left with a hot journal still yield a close manifest and pass setup quiescence', async t => {
+  // Arrange
+  const f = fixture(t);
+  const created = await delivery(f);
+  await f.call({ action: 'stop', kind: 'user-stop', reason: 'User paused' });
+  const opened = await review(f);
+  const members = [{ store: 'delivery', id: created.id }, { store: 'review', id: opened.id }];
+  const before = closeManifest(f.root, { members }, f.context, f.dependencies);
+  for (const store of ['delivery', 'review']) await leaveHotJournal(storeFile(f.root, store));
+
+  // Act
+  const manifest = closeManifest(f.root, { members }, f.context, f.dependencies);
+
+  // Assert
+  assert.deepEqual([manifest.records.map(record => record.id), manifest.ineligible.map(item => item.code)], [[created.id, opened.id], ['controller-not-inactive']]);
+  assert.deepEqual([manifest.records, manifest.ineligible], [before.records, before.ineligible]);
+  for (const store of ['delivery', 'review']) assert.equal(fs.existsSync(storeFile(f.root, store) + '-journal'), false, store);
+
+  // Act and Assert
+  await leaveHotJournal(storeFile(f.root, 'delivery'));
+  assert.doesNotThrow(() => assertQuiescent(f.root));
+  assert.equal(readState(f.root, 'delivery', created.id).status, 'stopped');
 });
 
 test('close takes no acknowledged records, since no release guard names any', async t => {

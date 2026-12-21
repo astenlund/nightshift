@@ -8,6 +8,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { spawnSync } = require('node:child_process');
 const { hash, projectFile } = require('./runtime/evidence');
 const { requireCondition, safeDirectory, storeFile } = require('./runtime/store');
+const { openReadOnly, runsDirectory } = require('./runtime/store-files');
 const { UnresolvedPathError, hasUnsupportedPathLiterals, relocationMoves, rewriteReferences } = require('./migration-references');
 const { discoverUnwrapArtifacts, recoveryDiagnostics, recoverPendingUnwrap } = require('./backlog-catalog');
 const { isLockName, acquireLock, inspectLock } = require('./unwrap-lock');
@@ -176,7 +177,7 @@ function excludedReference(file, policy) {
 function assertQuiescent(root) {
   for (const file of [storeFile(root, 'delivery')]) {
     if (!fs.existsSync(file)) continue;
-    const database = new DatabaseSync(file, { readOnly: true });
+    const database = openReadOnly(file);
     try {
       // An interrupted first open leaves a file at version 0 with no tables; it holds no run, so it reads as absent.
       if (database.prepare('PRAGMA user_version').get().user_version === 0 && !database.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get()) continue;
@@ -516,7 +517,7 @@ function initialize(root, options = {}) {
     }
     const migration = setup.apply(options);
     for (const directory of ['features', 'bugs', 'patterns']) safeDirectory(setup.root, '.nightshift/' + directory, true);
-    require('./runtime/store-files').runsDirectory(setup.root);
+    runsDirectory(setup.root);
     for (const file of BACKLOG_FILES) {
       const target = projectFile(setup.root, '.nightshift/' + file);
       if (fs.existsSync(target)) continue;

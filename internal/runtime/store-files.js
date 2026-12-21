@@ -16,6 +16,8 @@ const OLD_STORES = Object.freeze({ delivery: 'state.sqlite', review: 'review-sta
 const BUILDING = '.compacting';
 const BACKUP = '.pre-compaction';
 const SIDECARS = Object.freeze(['-journal', '-wal', '-shm']);
+// SQLite's extended result code for a read-only connection that finds a hot rollback journal, which only a writable one may roll back.
+const SQLITE_READONLY_ROLLBACK = 776;
 
 // The project's runs folder, created when absent with the ignore file that keeps everything in it out of Git, whichever writer comes
 // first: a store, or the hook that records a session's events.
@@ -29,4 +31,26 @@ function runsDirectory(root) {
   return directory;
 }
 
-module.exports = { BACKUP, BUILDING, EARLIER_RUNS, OLD_STORES, RUNS, SIDECARS, STORES, WRITE_LEASE, runsDirectory };
+// Opens an existing v4 store file read-only, with `timeout` as its busy wait. A write that a process stopped before it finished can leave
+// a hot rollback journal, which a read-only connection refuses. A writable connection then lets SQLite roll the journal back to the
+// committed state, and the file is opened read-only again. SQLite treats a journal as hot only when no live writer holds the file's
+// lock, so a live writer is waited out, never rolled back. Never open a store of an earlier format this way: v4 only reads those.
+function openReadOnly(file, timeout = 0) {
+  const { DatabaseSync } = require('node:sqlite');
+  const reader = () => new DatabaseSync(file, { readOnly: true, timeout });
+  const database = reader();
+  try {
+    database.prepare('PRAGMA user_version').get();
+
+    return database;
+  } catch (error) {
+    database.close();
+    if (error?.errcode !== SQLITE_READONLY_ROLLBACK) throw error;
+  }
+  const writable = new DatabaseSync(file, { timeout });
+  try { writable.prepare('PRAGMA user_version').get(); } finally { writable.close(); }
+
+  return reader();
+}
+
+module.exports = { BACKUP, BUILDING, EARLIER_RUNS, OLD_STORES, RUNS, SIDECARS, STORES, WRITE_LEASE, openReadOnly, runsDirectory };

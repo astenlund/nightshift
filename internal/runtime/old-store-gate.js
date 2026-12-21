@@ -118,7 +118,7 @@ function readyList(root) {
   const { storeFile } = require('./store');
   let covered = new Set();
   if (fs.existsSync(storeFile(root, 'delivery'))) {
-    const db = new (require('node:sqlite').DatabaseSync)(storeFile(root, 'delivery'), { readOnly: true });
+    const db = require('./store-files').openReadOnly(storeFile(root, 'delivery'));
     try { covered = coveredKeys(db); } finally { db.close(); }
   }
   const open = oldStores.uncovered(found, covered);

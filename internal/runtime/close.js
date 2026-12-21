@@ -7,11 +7,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { DatabaseSync } = require('node:sqlite');
 const { RunError, requireCondition } = require('./errors');
 const { workerIsActive } = require('./workers');
 const { isClosed, isRecordStatus } = require('./statuses');
-const { RUNS, SIDECARS, STORES } = require('./store-files');
+const { RUNS, SIDECARS, STORES, openReadOnly } = require('./store-files');
 const { HistoryReader } = require('./history-store');
 const { MAX_TARGET_READ_BYTES, normalizeFollowups } = require('./backlog-targets');
 const { MAX_VERIFIED_BODY_BYTES } = require('./artifact-hydration');
@@ -102,8 +101,7 @@ function readStore(root, store, memberIds = []) {
   try {
     const stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) return { store, unreadable: 'The store is not an ordinary singly linked file' };
-    database = new DatabaseSync(file, { readOnly: true });
-    database.exec('PRAGMA busy_timeout=5000');
+    database = openReadOnly(file, 5000);
     // One read transaction holds the records, their closing outcomes and their evidence, so every member is judged at one revision.
     database.exec('BEGIN');
     const version = database.prepare('PRAGMA user_version').get().user_version;
@@ -131,7 +129,7 @@ function readStore(root, store, memberIds = []) {
 }
 
 function historyState(root, store, id, revision) {
-  const database = new DatabaseSync(path.join(root, RUNS, STORES[store]), { readOnly: true });
+  const database = openReadOnly(path.join(root, RUNS, STORES[store]));
   try {
     const row = new HistoryReader(database, id).text(revision);
     requireCondition(row, 'migration-store-unavailable', `History of ${id} lacks revision ${revision}`);
@@ -142,7 +140,7 @@ function historyState(root, store, id, revision) {
 
 // The member record the approval a closed member's closure names recorded for it.
 function approvedRecord(read, state, member) {
-  const database = new DatabaseSync(read.file, { readOnly: true });
+  const database = openReadOnly(read.file);
   try {
     const row = database.prepare('SELECT body FROM artifacts WHERE id=?').get(state.closure.approval ?? '');
     requireCondition(row && createHash('sha256').update(row.body).digest('hex') === state.closure.approval, 'migration-store-unavailable', `The approval recorded by the closure of ${state.id} cannot be read`);

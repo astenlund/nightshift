@@ -1,6 +1,7 @@
 'use strict';
 
 const { fixtureContinuation } = require('./fixtures/continuation');
+const { leaveHotJournal } = require('./fixtures/hot-journal');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -176,15 +177,54 @@ test('a running review context is reported without a pickup that a session could
   assert.equal(Object.hasOwn(result, 'compaction'), false);
 });
 
-test('a store with a surviving sidecar is unavailable as busy, even when the store itself is missing', async t => {
+test('a store with a surviving sidecar is read, and sidecars that survive without their store are unavailable as busy', async t => {
   for (const suffix of ['-journal', '-wal', '-shm']) {
     const root = project(t);
-    reviewStore(root, { states: [reviewState(root)] });
+    const state = reviewState(root);
+    reviewStore(root, { states: [state] });
     fs.writeFileSync(storeFile(root, 'review') + suffix, '');
-    assert.deepEqual(overview(root), { records: [], unavailable: [{ store: 'review', code: 'run-overview-busy', message: 'A SQLite journal, WAL or shared-memory file survives beside the store' }], notices: [], oldStore: null });
+    const beside = overview(root);
+    assert.deepEqual([beside.records.map(record => record.id), beside.unavailable], [[state.id], []], suffix);
     fs.rmSync(storeFile(root, 'review'));
-    assert.deepEqual(overview(root).unavailable.map(item => item.code), ['run-overview-busy']);
+    assert.deepEqual(overview(root), { records: [], unavailable: [{ store: 'review', code: 'run-overview-busy', message: 'A SQLite journal, WAL or shared-memory file survives without its store' }], notices: [], oldStore: null }, suffix);
   }
+});
+
+function rowRevisions(root, kind) {
+  const db = new DatabaseSync(storeFile(root, kind), { readOnly: true });
+  try { return db.prepare('SELECT id, revision FROM runs ORDER BY id').all().map(row => [row.id, row.revision]); } finally { db.close(); }
+}
+
+// A process stopped inside a large write leaves a hot rollback journal, which a read-only connection refuses. The read-only openers of
+// the v4 stores let SQLite roll it back, so Ready and the release service's run lookups read the committed state instead of failing.
+test('stores that an interrupted write left with a hot journal are read at their committed state', async t => {
+  // Arrange
+  const f = await delivery(t);
+  const review = reviewState(f.root);
+  reviewStore(f.root, { states: [review] });
+  const committed = { delivery: rowRevisions(f.root, 'delivery'), review: rowRevisions(f.root, 'review') };
+  for (const kind of ['delivery', 'review']) await leaveHotJournal(storeFile(f.root, kind));
+
+  // Act
+  const result = overview(f.root, { dependencies: f.dependencies });
+
+  // Assert
+  assert.deepEqual([result.unavailable, result.records.map(record => [record.store, record.id])], [[], [['delivery', f.id], ['review', review.id]]]);
+  for (const kind of ['delivery', 'review']) {
+    assert.equal(fs.existsSync(storeFile(f.root, kind) + '-journal'), false, kind);
+    assert.deepEqual(rowRevisions(f.root, kind), committed[kind], kind);
+  }
+
+  // Act
+  for (const kind of ['delivery', 'review']) await leaveHotJournal(storeFile(f.root, kind));
+  const { readRun, readRunStore } = require('../internal/releases/service');
+  const current = readRun(f.root);
+  const records = readRunStore(f.root);
+
+  // Assert
+  assert.equal(current.id, f.id);
+  assert.deepEqual(records.map(record => record.id), [f.id, review.id]);
+  for (const kind of ['delivery', 'review']) assert.deepEqual(rowRevisions(f.root, kind), committed[kind], kind);
 });
 
 test('a missing store is left out, and unreadable stores are unavailable with their cause, never empty', async t => {

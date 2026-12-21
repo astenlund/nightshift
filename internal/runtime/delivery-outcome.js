@@ -3,10 +3,9 @@
 // The post-completion closing outcome (.nightshift/specs/post-completion-closing-hold.md): what holds a complete delivery back from
 // discharge, the routes that apply to it, and the read-only judgment that status, Ready and the administrative close share with the
 // creation gate, which judges through the same judgeRecord and reads the same saved verdicts.
-const { DatabaseSync } = require('node:sqlite');
 const path = require('node:path');
 const fs = require('node:fs');
-const { RUNS, STORES } = require('./store-files');
+const { RUNS, STORES, openReadOnly } = require('./store-files');
 
 const DISCHARGED = 'discharged';
 const HELD = 'held';
@@ -112,10 +111,7 @@ function routesFor(state, value, { current = false, dependencies = {} } = {}) {
 function openStore(root) {
   const file = path.join(root, RUNS, STORES.delivery);
   if (!fs.existsSync(file)) return null;
-  const db = new DatabaseSync(file, { readOnly: true });
-  db.exec('PRAGMA busy_timeout=5000');
-
-  return db;
+  return openReadOnly(file, 5000);
 }
 
 // Judges complete deliveries read-only, writing nothing: a saved verdict under this runtime's rule stands for its record, and every

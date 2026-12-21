@@ -2,10 +2,9 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
 const { UUID } = require('./record-ids');
 const { RUN_STORE_WAIT_MS, STORE_VERSION } = require('./store');
-const { RUNS, STORES } = require('./store-files');
+const { RUNS, STORES, openReadOnly } = require('./store-files');
 const { requireCondition } = require('./errors');
 
 const REVIEW_REFERENCE_PREFIX = 'review:';
@@ -34,9 +33,8 @@ function reviewDatabase(root, waitMs) {
   requireCondition(fs.realpathSync.native(root) === root, 'review-resource-state-unavailable', 'Review project root changed');
   const stat = fs.lstatSync(file);
   requireCondition(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1, 'review-resource-state-unavailable', 'Review database must be an ordinary unlinked file');
-  const database = new DatabaseSync(file, { readOnly: true });
+  const database = openReadOnly(file, waitMs);
   try {
-    database.exec(`PRAGMA busy_timeout=${waitMs};`);
     const version = database.prepare('PRAGMA user_version').get().user_version;
     // An interrupted first open leaves a file at version 0 with no tables; it holds no records, so it reads as absent.
     if (version === 0 && !database.prepare("SELECT 1 FROM sqlite_master LIMIT 1").get()) {

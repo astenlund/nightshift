@@ -2,15 +2,14 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
 const { requireValue } = require('../releases/io');
 const { RUN_STORE_WAIT_MS, STORE_VERSION } = require('./store');
-const { RUNS, SIDECARS, STORES } = require('./store-files');
+const { RUNS, SIDECARS, STORES, openReadOnly } = require('./store-files');
 const { parseReviewState, reviewDatabase } = require('./review-inventory');
 
 const MAX_STATE_BYTES = 64 * 1024 * 1024;
 const OPENER_CODES = new Set(['run-resource-state-unavailable', 'review-resource-state-unavailable']);
-const BUSY_MESSAGE = 'A SQLite journal, WAL or shared-memory file survives beside the store';
+const BUSY_MESSAGE = 'A SQLite journal, WAL or shared-memory file survives without its store';
 const BOUND_MESSAGE = 'Current run states exceed the 64 MiB overview bound';
 
 // A run store commit keeps readers out while it writes. Launcher operations wait for it as the runtime's own store connections
@@ -20,9 +19,8 @@ function runDatabase(root, waitMs = RUN_STORE_WAIT_MS) {
   if (!fs.existsSync(file)) return null;
   const stat = fs.lstatSync(file);
   requireValue(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1, 'run-resource-state-unavailable', 'Run database is not an ordinary file');
-  const database = new DatabaseSync(file, { readOnly: true });
+  const database = openReadOnly(file, waitMs);
   try {
-    database.exec(`PRAGMA busy_timeout=${waitMs};`);
     // Only the format this runtime writes can be inventoried; the stores of earlier formats are listed through old-stores.js.
     const version = database.prepare('PRAGMA user_version').get().user_version;
     // An interrupted first open leaves a file at version 0 with no tables; it holds no records, so it reads as absent.
@@ -158,11 +156,11 @@ function unavailableFrom(store, error) {
 
 function readStore(root, definition, context, dependencies, result) {
   const file = path.join(root, RUNS, definition.file);
-  if (SIDECARS.some(suffix => fs.existsSync(file + suffix))) {
-    result.unavailable.push({ store: definition.store, code: 'run-overview-busy', message: BUSY_MESSAGE });
+  // Beside an existing store, the opener waits out a live writer and rolls back a journal that an interrupted write left.
+  if (!fs.existsSync(file)) {
+    if (SIDECARS.some(suffix => fs.existsSync(file + suffix))) result.unavailable.push({ store: definition.store, code: 'run-overview-busy', message: BUSY_MESSAGE });
     return;
   }
-  if (!fs.existsSync(file)) return;
   let database;
   try {
     database = definition.open(root);
