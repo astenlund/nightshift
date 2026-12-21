@@ -48,10 +48,6 @@ const SOURCES = Object.freeze([
 // Modules a pinned source requires that cannot change what a vouched check accepts or refuses, each with the reason. A pinned source
 // requiring a module in neither list fails the gate, so the pinned set keeps covering what the vouched checks reach.
 const EXCLUDED = Object.freeze({
-  'internal/backlog-catalog.js': 'reached only through legacy-backlog targetEntry, which followupsValid runs at every pass, vouched records included',
-  'internal/backlog-links.js': 'reached only through legacy-backlog targetEntry, which followupsValid runs at every pass, vouched records included',
-  'internal/filesystem-primitives.js': 'reached only through legacy-backlog targetEntry, which followupsValid runs at every pass, vouched records included',
-  'internal/releases/io.js': 'reached only through legacy-backlog targetEntry, which followupsValid runs at every pass, vouched records included',
   'internal/releases/entry.js': 'resolves the executing release binding for operations, not a judgment of a saved record',
   'internal/runtime/wait.js': 'reached only through lifecycle workerWays, which chooses a status way forward for a worker; no check a verdict vouches for reads it',
   'internal/runtime/review.js': 'reached from lifecycle only through admitReviewReceipt and the import selection, which admit a receipt for review import and choose a status way forward; no check a verdict vouches for reads them',
