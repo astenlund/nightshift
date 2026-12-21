@@ -120,8 +120,8 @@
     },
     {
       "path": "internal/releases/manifest.js",
-      "bytes": 5839,
-      "sha256": "073016d053758df33ed27a86a0b3aba61ca65da660ec06bbf0eff5b222a03f18"
+      "bytes": 5873,
+      "sha256": "73abd6342fcbc0742947dd02e494b1d20593ace24924c85896a7f821030481cc"
     },
     {
       "path": "internal/releases/native-host.js",
@@ -570,8 +570,8 @@
     },
     {
       "path": "internal/workflow.md",
-      "bytes": 50915,
-      "sha256": "8d8cd7b3c4924403f7cec58360142857c6dbe88fd776be91fb5baf704c683380"
+      "bytes": 51182,
+      "sha256": "8cf3049f22b938b6b3de92e394dfce31f869257c208a6b6aba69b49df66a3ac4"
     },
     {
       "path": "skills/exploring/SKILL.md",
@@ -580,8 +580,8 @@
     },
     {
       "path": "skills/handover/SKILL.md",
-      "bytes": 13812,
-      "sha256": "7f77c3b47ef01654f088ab9335aa761cefc909da74a998598dc57f590c87f84e"
+      "bytes": 13988,
+      "sha256": "1033036d51dea2c0f1924c58f9f0f5f9ffcbb0ba74a36d6c26c877f0c0185abe"
     },
     {
       "path": "skills/inbox/SKILL.md",
