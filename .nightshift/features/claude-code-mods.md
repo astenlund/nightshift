@@ -21,7 +21,7 @@ Mods exist only on Claude Code, while [the operating brief](../../internal/workf
 ## Open questions
 
 - Which views are worth a live surface: the current run's stage and queue, review and repair progress, worker activity, or CI status after a push.
-- How a mod reads state without changing it: polling the runtime's read-only `status`, reading `.nightshift/runs/state.sqlite`, or events from Nightshift's registered hooks, and what each costs.
+- How a mod reads state without changing it: polling the runtime's read-only `status`, reading the project's delivery store, which is `.nightshift/runs/store-v4.sqlite` since 4.0.0, or events from Nightshift's registered hooks, and what each costs.
 - How it ships: inside the Nightshift plugin, which the release gate and packaging would then cover, or as a separate optional plugin.
 - What Codex users see instead, and whether that asymmetry is acceptable for a visibility-only feature.
 - How it relates to [Graphical run view](run-graph-view.md), which shows the workflow in a local web page, and [Show review progress without being asked](visible-revise-progress.md), which keeps review progress visible in the conversation.
