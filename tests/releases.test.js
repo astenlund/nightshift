@@ -70,6 +70,9 @@ test('manifest validation rejects omissions, alias paths and stale bytes', t => 
   const withoutBootstrap = structuredClone(manifest);
   withoutBootstrap.files = withoutBootstrap.files.filter(file => file.path !== 'internal/releases/bootstrap.js');
   assert.throws(() => validateManifest(withoutBootstrap), /Missing required runtime resource: internal\/releases\/bootstrap\.js/);
+  const recased = structuredClone(manifest);
+  recased.files.find(file => file.path === 'internal/releases/bootstrap.js').path = 'internal/releases/Bootstrap.js';
+  assert.throws(() => validateManifest(recased), /Missing required runtime resource: internal\/releases\/bootstrap\.js/);
   const alias = structuredClone(manifest);
   alias.files.push({ ...alias.files[0], path: alias.files[0].path.toUpperCase() });
   assert.throws(() => validateManifest(alias), /Unexpected or duplicate/);
