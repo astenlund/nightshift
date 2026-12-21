@@ -120,8 +120,8 @@
     },
     {
       "path": "internal/releases/manifest.js",
-      "bytes": 5873,
-      "sha256": "73abd6342fcbc0742947dd02e494b1d20593ace24924c85896a7f821030481cc"
+      "bytes": 6021,
+      "sha256": "a86fb67df1f3dc95f0aaa4a96c0e78c039618cafdd5563a37b30a5bfb30c5976"
     },
     {
       "path": "internal/releases/native-host.js",
