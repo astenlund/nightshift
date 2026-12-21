@@ -65,8 +65,8 @@
     },
     {
       "path": "internal/releases/REFERENCE.md",
-      "bytes": 34166,
-      "sha256": "e08b8de024c7f3f400db5679bfe3edcc3768fa68ab319ae9cbf8b441d9e4d3ed"
+      "bytes": 34327,
+      "sha256": "fdd7c8e961203a6c7f76fc8fc8de9f2e845c7cbb23aa3f47f7df6f02a3631c13"
     },
     {
       "path": "internal/releases/administration.js",
@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 206373,
-      "sha256": "1d680ba28541c014f6bd5e21593f6b027c200195c6dc66ec60d0325ca6b08569"
+      "bytes": 206647,
+      "sha256": "65f758e089b2e9ba0eb4465f02210d8d9586d4daacaca79655e59e9c57ba2c57"
     },
     {
       "path": "internal/runtime/actions.js",
