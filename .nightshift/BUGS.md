@@ -552,7 +552,9 @@ Bring each case to the outcome the breakout states for it, and leave the settled
 
 Recorded at the follow-up triage of this repository's delivery `43a40cf9` on 2026-12-09, at the user's decision. The delivery recorded the full deterministic suite, `node --test tests/*.test.js`, as a check in development mode on a 24-CPU Windows machine under Node 22.23.2. At the default concurrency, 1,930 of 1,932 tests passed. `tests/release-migration.test.js` "an older binding keeps its own release while a nonselected delivery is retired" failed an assertion at line 157 after 76 seconds, and `tests/release-recovery.test.js` "development verification is explicit and genuine bound helpers still inherit context" failed with `spawnSync ... ETIMEDOUT` after 108 seconds. Both passed in one targeted run of the two tests together, outside the full suite, and the whole suite passed with `--test-concurrency=12`. Whether they fail on CI's Windows runner was not checked, and the cause is not established; load on the spawned helpers is the hypothesis.
 
-Make both tests pass whatever the suite's concurrency, or state the concurrency the suite needs where its command is documented. Tracking does not authorize implementation.
+Since 4.0.0, the named test in `tests/release-migration.test.js` is deleted, because commitment 4 of [the store v4 cut](specs/store-v4-cut.md) deletes the retirement of legacy records that it tested. Only the release-recovery test remains.
+
+Make the release-recovery test pass whatever the suite's concurrency, or state the concurrency the suite needs where its command is documented. Tracking does not authorize implementation.
 
 **Requires:** none.
 
@@ -560,7 +562,9 @@ Make both tests pass whatever the suite's concurrency, or state the concurrency 
 
 Recorded on 2026-12-10, at the user's decision, after CI run 48430620483 for the 3.3.51 push failed on one test of 1,932. The test "under a later release's verdict protection, close commits only what a full creation pass then counts", in `tests/runtime-closing-outcome-repairs.test.js`, needs a project whose first of three completed deliveries has the lowest record id. Record ids are random UUIDs, so it builds up to 16 projects and fails with "No fixture ordered its records as the case needs" when none qualifies, which happens in about (2/3)^16, 0.15%, of runs; in that run it failed after 101 seconds without testing anything.
 
-Make the fixture deterministic, for example by assigning the discharged, candidate and selected roles from the sorted ids rather than retrying, or by giving the records ids that sort as the case needs. Tracking does not authorize implementation.
+Since 4.0.0, the named case is deleted, but two other cases in the same file still retry until random ids sort as they need: "a shortfall keeps the held outcome judged before it, while the gate keeps its allowance refusal and each record is judged alone" and "a record refusal that ends the pass still names the held delivery judged before it". Each builds up to 12 projects and fails with the same message when none qualifies. Each needs one of two ids to sort before the other, so each fails in about (1/2)^12, 0.024%, of runs.
+
+Make every case in `tests/runtime-closing-outcome-repairs.test.js` that retries until random ids sort deterministic, for example by assigning its roles from the sorted ids rather than retrying, or by giving the records ids that sort as the case needs. Tracking does not authorize implementation.
 
 **Requires:** none.
 
