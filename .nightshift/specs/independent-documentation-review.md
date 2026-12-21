@@ -1,5 +1,7 @@
 # Independent documentation review
 
+Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitment 16 of the cut lets a run keep the release that created it only while the run is unfinished, so a new run, `close`, `close-manifest`, every operation on a finished run, and the closing work and report confirmation of a run marked complete use the installed release, and a run no longer keeps its exact release for life. The closing docs review of a run marked complete therefore uses the installed release, as every operation on a finished run does. The rest of this spec stays as history.
+
 Governing spec for [Independent documentation review](../features/independent-documentation-review.md), run `f440497c-a0cc-4375-bada-e834e32b49a6`. It carries the record's agreed Widened scope and Tracking direction, and the readback the user answered "yes" on 2026-09-29: backlog-only edits during a task's documentation stage are covered by a clean docs review, a live campaign on Claude Code with Opus under a 64M-token ceiling, and a preference for Codex Astra reviews. The user accepted this spec on 2026-09-29 with "spec accepted", after its fifth independent assessment found no remaining gaps. On 2026-09-30 the user decided two fail-open defects found during implementation: tracking edits outside Git fail closed, and a closing baseline whose changes lack review survives re-recorded triage; the Lifetime and Backlog only rules below carry both decisions.
 
 ## Outcome

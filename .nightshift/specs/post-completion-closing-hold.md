@@ -1,6 +1,6 @@
 # The post-completion closing hold
 
-Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitments 5 and 6 of the cut judge the closing outcome without accounting or provenance and save it as a verdict when the record completes, and commitment 7 gives an unavailable delivery whose evidence is lost or too large a route through `close`. The rest of this spec stays as history.
+Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitments 5 and 6 of the cut judge the closing outcome without accounting or provenance and save it as a verdict when the record completes, and commitment 7 gives an unavailable delivery whose evidence is lost or too large a route through `close`. Commitment 14 of the cut deletes the older-release guard in `close`, and commitment 16 lets `close` and `close-manifest` use the installed release, so neither asks a session bound to an earlier release to close from a new session. The rest of this spec stays as history.
 
 ## Outcome and authority
 
