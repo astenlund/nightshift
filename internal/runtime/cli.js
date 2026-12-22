@@ -292,7 +292,7 @@ async function execute(root, request, dependencies = {}) {
         current.baseSha = request.review.baseSha;
         // A resumed dispatch holds its known session from the start, so a concurrent resume of the same session is refused.
         const held = continuation?.kind === 'resumed' ? { session: continuation.session, host: candidates[0].host } : { session: null };
-        current.workers.push({ id, registeredRevision: current.revision + 1, ...held, ...selection, role: request.review.kind === 'skeptic' ? 'skeptic' : 'reviewer', assignment: closing ? 'Assess the closing tracking edits' : 'Assess ' + task.title, taskId: task.id, writes: [], status: 'starting', phase: 'reserved', artifactDirectory: `.nightshift/runs/reviews/${id}`, runnerPid: process.pid, helperProcess, resources: currentResources, controller: { ...state.controller }, continues: continuesRecord(continuation), lineage: continuation?.lineage ?? id });
+        current.workers.push({ id, registeredRevision: current.revision + 1, ...held, ...selection, role: request.review.kind === 'skeptic' ? 'skeptic' : 'reviewer', assignment: closing ? 'Assess the closing tracking edits' : 'Assess ' + task.title, taskId: task.id, writes: [], status: 'starting', phase: 'reserved', artifactDirectory: `.nightshift/runs/reviews/${id}`, runnerPid: process.pid, helperProcess, resources, controller: { ...state.controller }, continues: continuesRecord(continuation), lineage: continuation?.lineage ?? id });
         if (closing && !isReviewContext(current)) {
           current.workers.at(-1).progressBinding = structuredClone(task.progressBinding);
           current.workers.at(-1).closingOccurrence = task.occurrence ?? null;
@@ -312,7 +312,8 @@ async function execute(root, request, dependencies = {}) {
           ...request.review, id, runId: registered.id, recordKind: store.kind, taskId: task.id, lens, candidates, ineligibleCandidates, vibeVersions, vibePreflightRequired: true,
           continuation, continuationContext: continued?.continuationContext, findings: skepticFindings, currencyScopes,
           reviewModel,
-          resources: currentResources,
+          // The admitted binding, which names the installed release for closing work on a run marked complete.
+          resources,
           controller: state.controller,
           forbiddenSessions: [...forbiddenReviewSessions(state)],
           resourceContext: dependencies.resourceContext,

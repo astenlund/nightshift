@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 const test = require('node:test');
 const { attachedChecks, buildPrompt, dispatchReview, readReceipt, schemaFor, validateBase, validateReport } = require('../internal/runtime/review');
 const { isAdmittedModel, roleFor } = require('../internal/runtime/models');
@@ -14,6 +15,7 @@ const { fileIdentity, fresh, hash } = require('../internal/runtime/evidence');
 const { runAgent } = require('../internal/runtime/hosts');
 const { RunError, RunStore } = require('../internal/runtime/store');
 const { fixtureControllerClaim, executeWithFixtureController } = require('./fixtures/controller-claim');
+const { completeReflection } = require('./fixtures/completion');
 
 function git(root, args) {
   const result = spawnSync('git', args, { cwd: root, windowsHide: true, encoding: 'utf8' });
@@ -1287,6 +1289,34 @@ test('a dispatch whose attempts cannot fit the launcher operation bound is refus
     const result = await dispatch(240000);
     assert.equal(result.receipt.attempts.length, 2);
     assert.deepEqual(timeouts, [240000, 240000]);
+  } finally { store.close(); }
+});
+
+test('a closing dispatch on a run marked complete records the installed release that admitted it', async t => {
+  // Arrange
+  const f = fixture(t);
+  const directory = fs.mkdtempSync(f.root + '-store-');
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const actor = { host: 'codex', session: 'controller' };
+  const context = { schema: 1, store: fs.realpathSync.native(directory), registration: 'a'.repeat(64), session: actor.session, identity: '1.0.0-' + 'b'.repeat(64), mode: 'bound', bundle: 'fixture-bundle', operation: 'fixture-operation', operationDeadlineUtc: new Date(Date.now() + 3600000).toISOString() };
+  const created = (root, request) => executeWithFixtureController(root, request, { resourceContext: context });
+  await created(f.root, { action: 'handover', handoverId: randomUUID(), controller: actor, authority: 'Explicit fixture handover', objective: 'Reflect, then close', mechanism: { verified: true, kind: 'goal', evidence: 'Simulated fixture goal' }, tasks: [{ id: 'reflection', title: 'Reflection', kind: 'lore', agreement: { source: 'Fixture user', outcome: 'Reflect without instruction proposals' } }] });
+  await completeReflection(f.root, actor, created);
+  // An update after completion: the installed release keeps the run's store, registration and session but has another identity.
+  const installed = { ...context, identity: '1.0.1-' + 'c'.repeat(64) };
+  const admitted = { schema: 1, store: installed.store, registration: installed.registration, session: installed.session, identity: installed.identity };
+  const store = new RunStore(f.root);
+
+  try {
+    assert.equal(store.read().status, 'complete');
+    // Act
+    const { receipt } = await executeWithFixtureController(f.root, { action: 'dispatch', actor, revision: store.read().revision, taskId: '#closing', review: { ...f, kind: 'docs' } }, { resourceContext: installed, runAgent: options => mockAgent(options, DIMENSIONS.docs) });
+
+    // Assert
+    const saved = store.read();
+    assert.deepEqual(saved.workers.at(-1).resources, admitted);
+    assert.deepEqual(receipt.resources, admitted);
+    assert.equal(saved.resources.identity, context.identity);
   } finally { store.close(); }
 });
 
