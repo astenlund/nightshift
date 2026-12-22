@@ -6,7 +6,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { RunStore } = require('../internal/runtime/store');
 const oldStores = require('../internal/runtime/old-stores');
-const { leaveOldWork, pending, requireOldStoresSettled } = require('../internal/runtime/old-store-gate');
+const { leaveOldWork, pending, readyList, requireOldStoresSettled } = require('../internal/runtime/old-store-gate');
 const { addRecord, oldStore } = require('./acceptance/harness/old-stores.cjs');
 const { DatabaseSync } = require('node:sqlite');
 
@@ -157,3 +157,32 @@ test('an old store with a row whose saved state does not parse is an unreadable 
   const store = new RunStore(root, { open: true });
   try { assert.equal(oldStores.refusal(pending({ kind: 'delivery', db: store.db, root: store.root })), null); } finally { store.close(); }
 });
+
+// Holds an exclusive lock on an old store, as a 3.3.x process that is writing it does, until the returned function releases it.
+function holdBusy(file) {
+  const holder = new DatabaseSync(file);
+  holder.exec('BEGIN EXCLUSIVE');
+
+  return () => { holder.exec('ROLLBACK'); holder.close(); };
+}
+
+for (const beside of [false, true]) {
+  test(`Ready's message for a busy old store ${beside ? 'beside listed work' : 'alone'} offers no decision to leave the work`, t => {
+    // Arrange
+    const root = fixture(t);
+    if (beside) oldStore(root, { version: 2, kinds: ['stopped'] });
+    const { file } = oldStore(root, { version: 2, layout: 'claude', kinds: ['running'] });
+    const release = holdBusy(file);
+    let list;
+
+    // Act
+    try { list = readyList(root); } finally { release(); }
+
+    // Assert
+    assert.equal(list.busy.length, 1, `the locked store is reported busy: ${JSON.stringify(list)}`);
+    assert.equal(list.unfinished.length, beside ? 1 : 0);
+    assert.match(list.message, /An old store is busy, so a handover, a new review context or a decision to leave old work waits until the other process has finished/);
+    assert.doesNotMatch(list.message, /decides to leave it/);
+    assert.equal(list.message.includes('can be continued only on 3.3.x'), beside);
+  });
+}

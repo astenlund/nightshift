@@ -122,13 +122,20 @@ function readyList(root) {
     try { covered = coveredKeys(db); } finally { db.close(); }
   }
   const open = oldStores.uncovered(found, covered);
-  if (open.items.length === 0 && open.problems.length === 0 && open.busy.length === 0) return null;
+  const listed = open.items.length > 0 || open.problems.length > 0;
+  const busy = open.busy.length > 0;
+  if (!listed && !busy) return null;
+  // A decision to leave the work waits for a busy store as a handover does, so the message offers one only when no store is busy.
+  const sentences = [
+    ...(listed ? [`${oldStores.CONTINUE_ON_3X}. A handover or a new review context waits until the user finishes it there${busy ? '' : ' or decides to leave it'}.`] : []),
+    ...(busy ? ['An old store is busy, so a handover, a new review context or a decision to leave old work waits until the other process has finished; retry then.'] : []),
+  ];
 
   return {
     unfinished: open.items.map(({ store: file, kind, id, reason, objective }) => ({ store: file, kind, id, reason, objective })),
     stores: open.problems.map(({ store: file, kind, message }) => ({ store: file, kind, message })),
     busy: open.busy,
-    message: `${oldStores.CONTINUE_ON_3X}. A handover or a new review context waits until the user finishes it there or decides to leave it.`,
+    message: sentences.join(' '),
   };
 }
 
