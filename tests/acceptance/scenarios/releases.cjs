@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const contract = require('../v4-contract.cjs');
-const { closeRecord, handoverRequest, outcome, revision, runningDelivery, settledDelivery } = require('./common.cjs');
+const { carriesRunState, closeRecord, handoverRequest, outcome, revision, runningDelivery, settledDelivery } = require('./common.cjs');
 
 const CHECK = { name: 'unit', executable: process.execPath, args: ['--version'], paths: ['src.js'] };
 
@@ -224,9 +224,10 @@ async function stopAfterUpdate(context) {
   const runId = await runningDelivery(context, 'owner');
   api.update(api.laterVersion());
   await api.setup();
+  const current = await revision(context, 'owner');
   const stop = await api.hook('owner', 'Stop');
   fact('runId', runId);
-  fact('stop', { blocked: stop.decision === 'block', namesRun: typeof stop.reason === 'string' && stop.reason.includes(runId) });
+  fact('stop', { blocked: stop.decision === 'block', printedState: carriesRunState(stop.reason, { id: runId, revision: current }) });
 }
 
 module.exports = { codexGoal, completeRunAfterUpdate, stopAfterUpdate, disabledPlugin, install3x, laterReleaseCloses, nextRunAfterUpdate, replace3x, takeoverOtherRelease, updateDuringRun };

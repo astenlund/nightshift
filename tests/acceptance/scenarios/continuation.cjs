@@ -6,22 +6,25 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const contract = require('../v4-contract.cjs');
-const { handoverRequest, outcome, revision, runningDelivery } = require('./common.cjs');
+const { carriesRunState, handoverRequest, outcome, revision, runningDelivery } = require('./common.cjs');
 
 const CHECK = { name: 'unit', executable: process.execPath, args: ['--version'], paths: ['src.js'] };
 const REVIEW = { requirements: 'The source exports the agreed value', rules: 'Do not change reviewed inputs.', candidates: [{ host: 'claude', model: 'claude-fable-5-1', effort: 'high' }] };
 const FINDING = { id: 'value', severity: 'important', consequence: 'The exported value is wrong', evidence: 'src.js exports 2', required: true, surfaces: [], basis: [] };
 
+// Returns the running delivery's ID.
 async function running(context) {
   await context.api.setup();
   await context.api.hook('owner', 'SessionStart');
-  await runningDelivery(context, 'owner');
+
+  return runningDelivery(context, 'owner');
 }
 
-// What one end of a turn did: whether the hook blocked the yield, and whether it printed the run's state.
-async function turnEnds(context, label) {
+// What one end of a turn did: whether the hook blocked the yield and, when the case gives the run's ID and its revision as read before
+// the Stop, whether the hook printed that run's state.
+async function turnEnds(context, label, run) {
   const output = await context.api.hook('owner', 'Stop');
-  const ended = { blocked: output.decision === 'block', printedState: typeof output.reason === 'string' && output.reason.includes('"revision"') };
+  const ended = { blocked: output.decision === 'block', ...(run ? { printedState: carriesRunState(output.reason, run) } : {}) };
   await context.step(label, async () => ({ ok: true, value: ended }), value => value);
 
   return ended;
@@ -31,12 +34,13 @@ const act = async (context, label, request) => context.step(label, async () => c
 
 // Three reminders without progress end continuation, and none of them writes a revision.
 async function reminderCap(context) {
-  await running(context);
+  const id = await running(context);
   const before = await revision(context, 'owner');
   const turns = [];
   const printed = [];
   for (let index = 0; index < 4; index++) {
-    const ended = await turnEnds(context, `turn end ${index + 1}`);
+    // Reminders write no revision, so each one should carry the revision read before the first.
+    const ended = await turnEnds(context, `turn end ${index + 1}`, { id, revision: before });
     turns.push(ended.blocked);
     printed.push(ended.printedState);
   }
@@ -179,14 +183,14 @@ async function writeLock(context) {
 
 // A recorded wait shows in status and silences one end of a turn; the next one, without a new wait, draws a reminder.
 async function recordedWait(context) {
-  await running(context);
+  const id = await running(context);
   context.fact('recorded', outcome(await act(context, 'record a wait', { action: contract.RECORD_WAIT, reason: 'user', detail: 'Waiting for the user\'s answer' })));
   const status = await context.step('status', () => context.api.runtime('owner', { action: 'status' }));
   context.fact('wait', status.ok ? contract.statusWait(status.value) : null);
   // The two ends of a turn follow each other with no controller step between them, so the second shows whether the wait covered one
   // turn only. A status read between them records nothing; it shows that the Stop that used the wait up wrote no revision.
   const stamped = status.ok ? status.value.revision : null;
-  context.fact('waited', await turnEnds(context, 'turn end after the wait'));
+  context.fact('waited', await turnEnds(context, 'turn end after the wait', { id, revision: stamped }));
   context.fact('revisions', { beforeStop: stamped, afterStop: await revision(context, 'owner') });
   context.fact('next', await turnEnds(context, 'next turn end'));
   // Only after both ends of the turn, a request stamped before the first of them is still admitted.

@@ -69,4 +69,18 @@ async function closeRecord(context, session, id, report = 'waived') {
   return { manifest: { ok: true }, close: outcome(closed), closure: closed.ok ? closed.value.members?.[0]?.closure ?? null : null };
 }
 
-module.exports = { LORE, closeRecord, handoverRequest, outcome, revision, runningDelivery, settledDelivery };
+// Whether a Stop reminder carries the state of the given run: the reason's second line is the run's brief, as JSON, and the brief names
+// the run's ID and its current revision. A Stop without a reason, or a reason whose second line is not that JSON, carries no state.
+function carriesRunState(reason, run) {
+  if (typeof reason !== 'string') return false;
+  try {
+    const brief = JSON.parse(reason.split('\n')[1] ?? '');
+
+    return brief?.id === run.id && brief?.revision === run.revision;
+  } catch {
+    // A reason that does not hold the brief as JSON carries no state.
+    return false;
+  }
+}
+
+module.exports = { LORE, carriesRunState, closeRecord, handoverRequest, outcome, revision, runningDelivery, settledDelivery };
