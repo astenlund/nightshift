@@ -65,8 +65,8 @@
     },
     {
       "path": "internal/releases/REFERENCE.md",
-      "bytes": 34747,
-      "sha256": "4641305a8389977bd86202891fb27b96062ad76fa77cb3a0929887fd8fe85bbc"
+      "bytes": 34879,
+      "sha256": "de1e5c7a4ff9c84b4192316dded49033f5a8fc40173ad03f8100be5d83c665f5"
     },
     {
       "path": "internal/releases/administration.js",
@@ -135,8 +135,8 @@
     },
     {
       "path": "internal/releases/preparation.js",
-      "bytes": 7338,
-      "sha256": "dbe29bf6b7d4fc46d418e521cd2a1113e0b0575a5070e5db4bf42e947ab17dd3"
+      "bytes": 7380,
+      "sha256": "9516324dac04f2b6a19f2935c3828549005172a17c3c84a75b7a46a59d4d9569"
     },
     {
       "path": "internal/releases/process-info.ps1",
@@ -155,8 +155,8 @@
     },
     {
       "path": "internal/releases/service.js",
-      "bytes": 47296,
-      "sha256": "3b46050852d77352d753c984a7904ab17e0092c19c7c73f50a15ac30c40ca963"
+      "bytes": 47715,
+      "sha256": "4b34af33c320f7e208b3779ee13bc159fbbc7126b0d596c95fd1abbde7fdc1ab"
     },
     {
       "path": "internal/releases/settings-write.ps1",
@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 206993,
-      "sha256": "953815d7c5a8e21bf787d5bb8ca8df7ad01922a14dfe3993f02b7db53561f225"
+      "bytes": 207372,
+      "sha256": "b00d02ca32afbe2fe70a20162184a7aee32b635613673344b41207113cf0e556"
     },
     {
       "path": "internal/runtime/actions.js",
@@ -215,8 +215,8 @@
     },
     {
       "path": "internal/runtime/cli.js",
-      "bytes": 35394,
-      "sha256": "84042e6467dc6f488aacc6d7174b9008ad456cbfc6a8d67d13a788174d6e14d9"
+      "bytes": 35470,
+      "sha256": "7cfceeea204cd809237bad71285a5d24fa82bb3384e87db0665fdac51179d88a"
     },
     {
       "path": "internal/runtime/close.js",
@@ -335,8 +335,8 @@
     },
     {
       "path": "internal/runtime/old-store-gate.js",
-      "bytes": 7674,
-      "sha256": "b632162a87d244d30a2e405e8845742335dcb286a799eadb5178ffa52b84d313"
+      "bytes": 8109,
+      "sha256": "184da51ff2df6be65976735665c9e2ab076492d46c164a2b75b70bb96f893926"
     },
     {
       "path": "internal/runtime/old-stores.js",
