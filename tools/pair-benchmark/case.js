@@ -5,6 +5,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
+const { OLD_STORES, RUNS, STORES } = require('../../internal/runtime/store-files');
 
 const LF = String.fromCharCode(10);
 const CR = String.fromCharCode(13);
@@ -66,16 +67,29 @@ function loadCase(file) {
   return { ...definition, truth: path.resolve(path.dirname(file), definition.truth) };
 }
 
-function readRequirement(root, runId, taskId) {
-  const db = new DatabaseSync(path.join(root, '.nightshift/runs', require('../../internal/runtime/store-files').STORES.delivery), { readOnly: true });
+// The stored state of a run, or undefined when the store file is absent or does not hold the run. The file is opened read-only.
+function readRunState(file, runId) {
+  if (!fs.existsSync(file)) return undefined;
+  const db = new DatabaseSync(file, { readOnly: true });
   try {
-    const row = db.prepare('SELECT state FROM runs WHERE id = ?').get(runId);
-    const outcome = row && JSON.parse(row.state).tasks.find(task => task.id === taskId)?.agreement?.outcome;
-    if (typeof outcome !== 'string' || !outcome.length) throw new Error(`Run store lacks an agreed outcome for ${runId}/${taskId}`);
-    return outcome;
+    return db.prepare('SELECT state FROM runs WHERE id = ?').get(runId)?.state;
   } finally {
     db.close();
   }
+}
+
+// The agreed outcome of a task. A case mined before store v4 names a run in the old delivery store, which v4 leaves in place
+// and never migrates, so the lookup reads the v4 store first and the old store second, and uses the first one that holds the run.
+function readRequirement(root, runId, taskId) {
+  let state;
+  for (const name of [STORES.delivery, OLD_STORES.delivery]) {
+    state = readRunState(path.join(root, RUNS, name), runId);
+    if (state !== undefined) break;
+  }
+  const outcome = state && JSON.parse(state).tasks.find(task => task.id === taskId)?.agreement?.outcome;
+  if (typeof outcome !== 'string' || !outcome.length) throw new Error(`Run store lacks an agreed outcome for ${runId}/${taskId}`);
+
+  return outcome;
 }
 
 function include(file) {

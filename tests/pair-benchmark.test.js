@@ -8,7 +8,7 @@ const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
 const { DIMENSIONS } = require('../internal/runtime/lifecycle');
-const { STORES } = require('../internal/runtime/store-files');
+const { OLD_STORES, STORES } = require('../internal/runtime/store-files');
 const { schemaFor } = require('../internal/runtime/review');
 const replySchemas = require('../tools/pair-benchmark/reply-schemas');
 const { pairSkepticReply } = require('../tools/pair-benchmark/review');
@@ -36,7 +36,17 @@ const put = (root, file, contents) => {
 const read = (root, file) => fs.readFileSync(path.join(root, file), 'utf8');
 const rev = (root, expression) => String(git(root, ['rev-parse', expression])).trim();
 
-function fixture(t) {
+// Writes a run store under `name` in `folder` that holds the run `runId` with the case's agreed outcome.
+function writeRunStore(folder, name, runId, taskId) {
+  const db = new DatabaseSync(path.join(folder, name));
+  db.exec('CREATE TABLE runs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, state TEXT NOT NULL)');
+  db.prepare('INSERT INTO runs (id, revision, state) VALUES (?, ?, ?)').run(runId, 0, JSON.stringify({ tasks: [{ id: taskId, agreement: { outcome: requirement } }] }));
+  db.close();
+}
+
+// `stores.holding` names the store that holds the case's run, or is null when no store does, and every store in `stores.others` holds
+// an unrelated run. The default is the v4 delivery store alone.
+function fixture(t, stores = { holding: STORES.delivery, others: [] }) {
   fs.mkdirSync(TMP, { recursive: true });
   const dir = fs.mkdtempSync(path.join(TMP, 'pair-benchmark-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -69,11 +79,8 @@ function fixture(t) {
     { path: LOCK, sha256: hash(LOCK_BYTES) },
     { path: 'value.test.js', sha256: hash(read(root, 'value.test.js')) },
   ] } });
-  const db = new DatabaseSync(path.join(folder, STORES.delivery));
-  db.exec('CREATE TABLE runs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, state TEXT NOT NULL)');
-  db.prepare('INSERT INTO runs (id, revision, state) VALUES (?, ?, ?)').run(runId, 0,
-    JSON.stringify({ tasks: [{ id: taskId, agreement: { outcome: requirement } }] }));
-  db.close();
+  if (stores.holding) writeRunStore(folder, stores.holding, runId, taskId);
+  for (const name of stores.others) writeRunStore(folder, name, randomUUID(), taskId);
   put(root, SOURCE, REPAIRED);
   const laterBlob = String(git(root, ['hash-object', '-w', SOURCE])).trim();
   put(root, 'node_modules/fixture/index.js', 'module.exports = 5;' + LF);
@@ -828,6 +835,32 @@ test('rebuild rejects a byte-different lockfile before copying dependencies', t 
   const { definition, output, root } = fixture(t);
   put(root, LOCK, LOCK_BYTES + LF);
   assert.throws(() => prepare(definition, output), /Dependency lockfile differs: package-lock[.]json/);
+  assert.equal(fs.existsSync(output), false);
+});
+
+for (const [name, others] of [['an old-only project', []], ['an old store beside a v4 store that lacks the run', [STORES.delivery]]]) {
+  test(`prepare reads the agreed outcome of a case mined before store v4 from ${name}`, t => {
+    // Arrange
+    const { definition, output, root } = fixture(t, { holding: OLD_STORES.delivery, others });
+    const oldStore = path.join(root, '.nightshift/runs', OLD_STORES.delivery);
+    const before = fs.readFileSync(oldStore);
+
+    // Act
+    const prepared = prepare(definition, output);
+
+    // Assert
+    assert.equal(read(output, SOURCE), REVIEWED);
+    assert.equal(prepared.changeCommit, rev(output, 'HEAD'));
+    assert.deepEqual(fs.readFileSync(oldStore), before);
+  });
+}
+
+test('prepare refuses a case whose run neither the v4 store nor the old store holds', t => {
+  // Arrange
+  const { definition, output } = fixture(t, { holding: null, others: [STORES.delivery, OLD_STORES.delivery] });
+
+  // Act and assert
+  assert.throws(() => prepare(definition, output), new RegExp(`^Error: Run store lacks an agreed outcome for ${definition.runId}/${definition.taskId}$`));
   assert.equal(fs.existsSync(output), false);
 });
 
