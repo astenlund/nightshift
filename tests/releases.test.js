@@ -537,6 +537,32 @@ test('SessionStart names the release that serves the session: its unfinished run
   assert.ok(owner.hookSpecificOutput.additionalContext.includes(setup.bootstrap));
 });
 
+test('a hook whose working directory reaches the project through a junction routes by the canonical project root', async t => {
+  // Arrange
+  const value = fixture(t);
+  const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const setup = await service.setup({ host: 'claude', profile: value.profile });
+  const created = await service.run(setup.registration, handover('former', value.project, 'claude'));
+  assert.equal(created.code, 0, created.stderr);
+  state.source = packageCopy(value.root, '1.0.1'); state.version = '1.0.1';
+  await service.resolve(setup.registration, { session: 'other', project: value.project, entry: 'ready' });
+  const linked = path.join(value.root, 'project-junction');
+  fs.symlinkSync(value.project, linked, 'junction');
+  const lookups = [];
+  const hook = new ReleaseService(value.store, { ...service.overrides, nativeOwner: (host, profile) => { lookups.push(host); return service.overrides.nativeOwner(host, profile); } }, { nativeHook: true });
+  const start = session => hook.hook(setup.registration, { cwd: linked, session_id: session, hook_event_name: 'SessionStart', source: 'startup' });
+
+  // Act
+  const owner = await start('former');
+  const ownerLookups = lookups.splice(0);
+  await start('cleared');
+
+  // Assert
+  assert.match(owner.hookSpecificOutput.additionalContext, /Nightshift native session: former\. Release: 1[.]0[.]0\./, 'the owner keeps the run\'s release');
+  assert.deepEqual(ownerLookups, []);
+  assert.deepEqual(lookups, ['claude'], 'a cleared session beside the running run looks up its process');
+});
+
 test('the hooks of a disabled plugin do nothing', async t => {
   // Arrange
   const value = fixture(t);

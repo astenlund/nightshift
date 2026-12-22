@@ -290,8 +290,8 @@
     },
     {
       "path": "internal/runtime/hook.js",
-      "bytes": 10230,
-      "sha256": "0e14ecfe389b087ed31c6b7e7919218bc779220bca4cb29388f2c8f126d78894"
+      "bytes": 10473,
+      "sha256": "fef6976ab95871519ee981a22244325ff81a57b974ed00019f415d887c2e12f1"
     },
     {
       "path": "internal/runtime/hosts.js",

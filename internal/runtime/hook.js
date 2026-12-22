@@ -8,10 +8,12 @@ const { obligationBrief, reportNotice, transition } = require('./lifecycle');
 const { exhaustedLimit } = require('./limits');
 const reminders = require('./reminders');
 
+// A host may send its working directory in a spelling other than the canonical one, such as a lowercase drive letter or a path through
+// a junction. The search returns the canonical root, because the run store records that root and refuses a read through any other.
 function projectRoot(cwd) {
   let current = path.resolve(cwd);
   while (true) {
-    if (fs.existsSync(path.join(current, '.git')) || fs.existsSync(path.join(current, '.nightshift'))) return current;
+    if (fs.existsSync(path.join(current, '.git')) || fs.existsSync(path.join(current, '.nightshift'))) return fs.realpathSync.native(current);
     const parent = path.dirname(current);
     if (parent === current) return null;
     current = parent;
@@ -99,9 +101,8 @@ function handleHook(input) {
   // hook creates no `.nightshift` folder, so a SessionStart event waits in the Git directory for a run that the session creates later.
   if (['SessionStart', 'Stop'].includes(input.hook_event_name)) {
     try {
-      const real = fs.realpathSync.native(root);
-      if (fs.existsSync(path.join(root, '.nightshift'))) reminders.recordHookEvent(real, input.session_id, input.hook_event_name);
-      else if (starting) reminders.recordPendingSessionStart(real, input.session_id);
+      if (fs.existsSync(path.join(root, '.nightshift'))) reminders.recordHookEvent(root, input.session_id, input.hook_event_name);
+      else if (starting) reminders.recordPendingSessionStart(root, input.session_id);
     } catch {
       // Evidence that cannot be recorded leaves the session unconfirmed, which never refuses work.
     }
