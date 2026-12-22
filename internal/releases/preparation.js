@@ -58,7 +58,7 @@ async function prepare(service, request, locatorState) {
   // hooks, because a 3.3.x installation has no v4 registration for this key. Hooks that a user removed or edited in a committed
   // registration are left for an explicit setup to reconcile: runtime work runs without them, and Ready refuses them.
   if (!current || current.pending || current.state === 'preparing') {
-    await service.setup({ host: request.host, profile, pluginId, automatic: true, project });
+    await service.setup({ host: request.host, profile, pluginId, automatic: true, runtimeWork: request.entry === 'runtime', project });
     current = service.registration(key);
   }
   await service.captureCurrent(current, undefined, (registry, bundle) => {

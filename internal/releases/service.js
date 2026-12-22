@@ -285,20 +285,26 @@ class ReleaseService {
       return { ...value, automatic, replacesEarlier: true, previousDefinitions: [previous?.definitions, previous?.pending?.definitions].filter(Boolean) };
     });
     let journal;
+    const commit = () => this.registry(registry => {
+      const value = registry.get('registration', key);
+      requireValue(value.pending?.ownerToken === nonce, 'release-setup-conflict', 'Host configuration ownership changed');
+      registry.put('registration', key, { ...value, ...value.pending, state: 'registered', pending: null, ownerPid: undefined, ownerToken: undefined, journal: undefined, remove: undefined });
+    });
     try {
       await applyHooks(pending, profile, false, value => {
         journal = value;
         this.registry(registry => { const saved = registry.get('registration', key); requireValue(saved.pending?.ownerToken === nonce, 'release-setup-conflict', 'Host configuration ownership changed'); saved.pending.journal = journal; registry.put('registration', key, saved); });
       }, { project, cache: this.settingsCache });
-      this.registry(registry => {
-        const value = registry.get('registration', key);
-        requireValue(value.pending?.ownerToken === nonce, 'release-setup-conflict', 'Host configuration ownership changed');
-        registry.put('registration', key, { ...value, ...value.pending, state: 'registered', pending: null, ownerPid: undefined, ownerToken: undefined, journal: undefined, remove: undefined });
-      });
+      commit();
       this.dependencies.discardJournal(journal);
     } catch (error) {
-      this.registry(registry => { const value = registry.get('registration', key); if (value?.pending?.ownerToken === nonce) { value.pending.ownerPid = null; value.pending.error = error.code ?? 'configuration-failed'; registry.put('registration', key, value); } });
-      throw error;
+      // Runtime work runs without hooks (commitment 11). The opt-out guard refuses before anything is written, so preparation for
+      // runtime work registers the resources and leaves the hooks as they are; an explicit setup reconciles them later.
+      if (automatic && request.runtimeWork === true && !journal && error.code === 'nightshift-disabled') commit();
+      else {
+        this.registry(registry => { const value = registry.get('registration', key); if (value?.pending?.ownerToken === nonce) { value.pending.ownerPid = null; value.pending.error = error.code ?? 'configuration-failed'; registry.put('registration', key, value); } });
+        throw error;
+      }
     }
     const registration = this.registration(key);
     let nativeState;

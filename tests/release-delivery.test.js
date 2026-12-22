@@ -286,6 +286,33 @@ test('runtime preparation preserves deliberately disabled hooks for new delivery
   assert.equal(state.disabled, true);
 });
 
+for (const host of ['claude', 'codex']) {
+  test(`first runtime preparation on ${host} registers without writing hooks that are disabled`, async t => {
+    // Arrange
+    const value = fixture(t);
+    const { service, state } = simulatedService(value, packageCopy(value.root, '3.3.10'), '3.3.10');
+    const writes = [];
+    // Models the opt-out guard of the retained applyHooks, which refuses an automatic setup before it writes anything.
+    service.overrides.applyHooks = async registration => {
+      if (registration.automatic && state.disabled) throw Object.assign(new Error('Nightshift hooks are disabled'), { code: 'nightshift-disabled' });
+      writes.push(registration.key);
+    };
+    state.disabled = true;
+    const request = { host, profile: value.profile, session: 'controller', project: value.project };
+
+    // Act
+    const prepared = await service.prepare({ ...request, entry: 'runtime', request: { action: 'handover', tasks: [] } });
+
+    // Assert
+    assert.equal(prepared.state, 'prepared');
+    assert.deepEqual(writes, []);
+    const saved = (await service.status()).registrations.find(entry => entry.key === prepared.registration);
+    assert.equal(saved.state, 'registered');
+    assert.equal(saved.pending, null);
+    await assert.rejects(service.prepare({ ...request, entry: 'ready' }), { code: 'nightshift-disabled', message: /disabled/ });
+  });
+}
+
 test('a Claude Code controller starts work after a handover without a continuation record', async t => {
   const value = fixture(t);
   const { service, state: native } = simulatedService(value, packageCopy(value.root, '3.3.10'), '3.3.10');
