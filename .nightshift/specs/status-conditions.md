@@ -1,6 +1,6 @@
 # Name every condition in status with its cause and way forward
 
-Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitment 16 of the cut lets a run keep the release that created it only while the run is unfinished, so a new run, `close`, `close-manifest`, every operation on a finished run, and the closing work and report confirmation of a run marked complete use the installed release, and a run no longer keeps its exact release for life. The rest of this spec stays as history.
+Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitment 16 of the cut lets a run keep the release that created it only while the run is unfinished, so a new run, `close`, `close-manifest`, every operation on a finished run, and the closing work and report confirmation of a run marked complete use the installed release, and a run no longer keeps its exact release for life. The cut kept `next[].review.next`, `resumeTargets` and `freshTargets` in status with their shapes, so the removal that the Boundaries below leave to the store cut of step 5 did not happen in that cut. The rest of this spec stays as history.
 
 ## Outcome and authority
 
