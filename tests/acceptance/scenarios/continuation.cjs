@@ -6,7 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const contract = require('../v4-contract.cjs');
-const { carriesRunState, handoverRequest, outcome, revision, runningDelivery } = require('./common.cjs');
+const { carriesRunState, handoverRequest, outcome, readStatus, revision, runningDelivery } = require('./common.cjs');
 
 const CHECK = { name: 'unit', executable: process.execPath, args: ['--version'], paths: ['src.js'] };
 const REVIEW = { requirements: 'The source exports the agreed value', rules: 'Do not change reviewed inputs.', candidates: [{ host: 'claude', model: 'claude-fable-5-1', effort: 'high' }] };
@@ -20,11 +20,12 @@ async function running(context) {
   return runningDelivery(context, 'owner');
 }
 
-// What one end of a turn did: whether the hook blocked the yield and, when the case gives the run's ID and its revision as read before
-// the Stop, whether the hook printed that run's state.
-async function turnEnds(context, label, run) {
+// What one end of a turn did: whether the hook blocked the yield and, when the case gives the run's status as read at the same revision
+// before the Stop, whether the hook printed that run's state. When a case gives null because its status read failed, the Stop counts
+// as printing no state.
+async function turnEnds(context, label, before) {
   const output = await context.api.hook('owner', 'Stop');
-  const ended = { blocked: output.decision === 'block', ...(run ? { printedState: carriesRunState(output.reason, run) } : {}) };
+  const ended = { blocked: output.decision === 'block', ...(before !== undefined ? { printedState: carriesRunState(output.reason, before) } : {}) };
   await context.step(label, async () => ({ ok: true, value: ended }), value => value);
 
   return ended;
@@ -34,20 +35,20 @@ const act = async (context, label, request) => context.step(label, async () => c
 
 // Three reminders without progress end continuation, and none of them writes a revision.
 async function reminderCap(context) {
-  const id = await running(context);
-  const before = await revision(context, 'owner');
+  await running(context);
+  const before = await readStatus(context, 'owner');
   const turns = [];
   const printed = [];
   for (let index = 0; index < 4; index++) {
-    // Reminders write no revision, so each one should carry the revision read before the first.
-    const ended = await turnEnds(context, `turn end ${index + 1}`, { id, revision: before });
+    // Reminders write no revision, so each one should carry the state that status reported before the first.
+    const ended = await turnEnds(context, `turn end ${index + 1}`, before);
     turns.push(ended.blocked);
     printed.push(ended.printedState);
   }
   context.fact('blocked', turns);
   // A reminder gives the controller the run's state to continue from.
   context.fact('printedState', printed);
-  context.fact('revisionUnchanged', (await revision(context, 'owner')) === before);
+  context.fact('revisionUnchanged', (await revision(context, 'owner')) === before.revision);
 }
 
 // Ends turns until the hook stops reminding, at most four times, and says whether the reminders ran out.
@@ -183,14 +184,14 @@ async function writeLock(context) {
 
 // A recorded wait shows in status and silences one end of a turn; the next one, without a new wait, draws a reminder.
 async function recordedWait(context) {
-  const id = await running(context);
+  await running(context);
   context.fact('recorded', outcome(await act(context, 'record a wait', { action: contract.RECORD_WAIT, reason: 'user', detail: 'Waiting for the user\'s answer' })));
   const status = await context.step('status', () => context.api.runtime('owner', { action: 'status' }));
   context.fact('wait', status.ok ? contract.statusWait(status.value) : null);
   // The two ends of a turn follow each other with no controller step between them, so the second shows whether the wait covered one
   // turn only. A status read between them records nothing; it shows that the Stop that used the wait up wrote no revision.
   const stamped = status.ok ? status.value.revision : null;
-  context.fact('waited', await turnEnds(context, 'turn end after the wait', { id, revision: stamped }));
+  context.fact('waited', await turnEnds(context, 'turn end after the wait', status.ok ? status.value : null));
   context.fact('revisions', { beforeStop: stamped, afterStop: await revision(context, 'owner') });
   context.fact('next', await turnEnds(context, 'next turn end'));
   // Only after both ends of the turn, a request stamped before the first of them is still admitted.

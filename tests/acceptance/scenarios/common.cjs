@@ -3,6 +3,7 @@
 // Steps that several scenarios share, each through the public operations.
 
 const { randomUUID } = require('node:crypto');
+const { isDeepStrictEqual } = require('node:util');
 
 // A handover carries the continuation outcome that the build's adapter says the build asks for, unless the case tests its absence.
 function handoverRequest(api, { tasks, mechanism = true, objective = 'Deliver the agreed work' } = {}) {
@@ -17,8 +18,12 @@ function handoverRequest(api, { tasks, mechanism = true, objective = 'Deliver th
 
 const LORE = [{ id: 'reflect', title: 'Reflect', kind: 'lore', agreement: { source: 'User', outcome: 'Reflect without instruction proposals' } }];
 
+async function readStatus(context, session, label = 'read status') {
+  return context.must(label, () => context.api.runtime(session, { action: 'status' }), undefined, { quiet: true });
+}
+
 async function revision(context, session) {
-  return (await context.must('read revision', () => context.api.runtime(session, { action: 'status' }), undefined, { quiet: true })).revision;
+  return (await readStatus(context, session, 'read revision')).revision;
 }
 
 // Hands over a delivery of one lore task and carries it to completion with its report delivered, as a settled record. A completed
@@ -69,18 +74,23 @@ async function closeRecord(context, session, id, report = 'waived') {
   return { manifest: { ok: true }, close: outcome(closed), closure: closed.ok ? closed.value.members?.[0]?.closure ?? null : null };
 }
 
-// Whether a Stop reminder carries the state of the given run: the reason's second line is the run's brief, as JSON, and the brief names
-// the run's ID and its current revision. A Stop without a reason, or a reason whose second line is not that JSON, carries no state.
-function carriesRunState(reason, run) {
-  if (typeof reason !== 'string') return false;
+// The parts of a brief that the controller continues from and that the running fixture determines: the run's identity, its status, and
+// the task and stage of each entry of the work ahead. Fields that the Stop itself changes, such as the hook evidence, are left out.
+const runState = brief => ({ id: brief?.id, revision: brief?.revision, status: brief?.status, next: Array.isArray(brief?.next) ? brief.next.map(entry => ({ id: entry?.id, stage: entry?.stage })) : null });
+
+// Whether a Stop reminder carries the state of a run as `status` reported it at the same revision before the Stop: the reason's second
+// line is the run's brief, as JSON, and that brief matches the status in every part that runState keeps. A Stop without a reason, a
+// reason whose second line is not that JSON, or a missing status carries no state.
+function carriesRunState(reason, status) {
+  if (typeof reason !== 'string' || !status) return false;
   try {
     const brief = JSON.parse(reason.split('\n')[1] ?? '');
 
-    return brief?.id === run.id && brief?.revision === run.revision;
+    return isDeepStrictEqual(runState(brief), runState(status));
   } catch {
     // A reason that does not hold the brief as JSON carries no state.
     return false;
   }
 }
 
-module.exports = { LORE, carriesRunState, closeRecord, handoverRequest, outcome, revision, runningDelivery, settledDelivery };
+module.exports = { LORE, carriesRunState, closeRecord, handoverRequest, outcome, readStatus, revision, runningDelivery, settledDelivery };
