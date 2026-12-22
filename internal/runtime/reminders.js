@@ -205,8 +205,10 @@ function recordWait(root, state, session, reason) {
   });
 }
 
+// The wait that the controller recorded last. The recording order decides, never the wall-clock time, which a clock correction can move
+// back: nothing deletes waits or vacuums the file, so the rowid grows with each recording. `recorded_at` is only the displayed time.
 function latestWaitRow(db, runId) {
-  return db?.prepare('SELECT * FROM waits WHERE run_id=? ORDER BY recorded_at DESC, rowid DESC LIMIT 1').get(runId) ?? null;
+  return db?.prepare('SELECT * FROM waits WHERE run_id=? ORDER BY rowid DESC LIMIT 1').get(runId) ?? null;
 }
 
 // The latest wait of a run for status: {reason, recordedAt, used}, or null when the run has none or the file cannot be read.

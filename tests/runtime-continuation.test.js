@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { DatabaseSync } = require('node:sqlite');
 const test = require('node:test');
 const { RunStore } = require('../internal/runtime/store');
 const { handleHook } = require('../internal/runtime/hook');
@@ -341,6 +342,26 @@ test('a wait recorded after a block on a user decision silences the next Stop be
   assert.deepEqual(silenced, {});
   assert.equal(used.used, true);
   assert.match(next.systemMessage, /paused on user decisions for work/);
+});
+
+test('a wait stamped earlier than the one before it after a clock correction still shows in status and silences the next Stop', async t => {
+  // Arrange
+  const f = fixture(t);
+  f.handover();
+  const first = await recordWait(f, 'Waiting before the clock moved back');
+  f.hook();
+  await recordWait(f, 'Waiting after the clock moved back');
+  const earlier = new Date(Date.parse(first.recordedWait.recordedAt) - 60000).toISOString();
+  const db = new DatabaseSync(path.join(f.root, '.nightshift', 'runs', 'continuation-v4.sqlite'));
+  try { db.prepare('UPDATE waits SET recorded_at=? WHERE reason=?').run(earlier, 'Waiting after the clock moved back'); } finally { db.close(); }
+
+  // Act
+  const status = await execute(f.root, { action: 'status', actor });
+  const silenced = f.hook();
+
+  // Assert
+  assert.deepEqual(status.wait, { reason: 'Waiting after the clock moved back', recordedAt: earlier, used: false });
+  assert.deepEqual(silenced, {});
 });
 
 test('an unreadable continuation file gives unavailable hook evidence and no wait without failing the operation', async t => {
