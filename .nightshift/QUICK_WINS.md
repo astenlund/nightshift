@@ -936,6 +936,12 @@ Tracked by the user's triage decision of 2026-12-22 to 23 in this repository's d
 
 Have `tools/release-manifest.js` read the `ENTRIES` table from `internal/releases/service.js` at the checked revision and fail when any path it names is missing from the payload inventory, leaving `validateManifest` unchanged, with a gate test that deletes `migration-cli.js` and regenerates the manifest. Repository tooling, so it needs no version increase; tracking does not authorize implementation.
 
+### Allow inline Exploring drafts
+
+Tracked by the user's triage decision of 2026-12-23 in this repository's delivery `04601ebb`, from its follow-up `exploring-inline-drafts-convention`, which its last fresh closing review raised. The Exploring paragraph of `.nightshift/FEATURES.md` says that a draft is an entry whose breakout file carries `status: exploring` in its frontmatter, but 22 drafts in this repository are inline `###` entries with no record, and Ready and the Exploring skill already list and render inline drafts. The same rule is stated in `skills/init-backlog/templates/features.md`, which other projects receive, and in `skills/exploring/SKILL.md`.
+
+Reword all three so that a draft may live inline as a `###` entry and a separate record carrying `status: exploring` is optional for a longer draft, and keep the graduation steps consistent with both forms. Run `node tools/retired-guidance.js --write` after the template change. Shipped skill and template text, so it ships with a version increase; tracking does not authorize implementation.
+
 ## History
 
 Implemented quick wins are archived in [`QUICK_WINS_HISTORY.md`](QUICK_WINS_HISTORY.md), consulted only on demand so the active backlog above stays scannable. When a quick win lands or is retired, append its entry there rather than to this file.
