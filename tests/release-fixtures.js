@@ -9,11 +9,17 @@ const { ReleaseService } = require('../internal/releases/service');
 
 const repository = path.resolve(__dirname, '..');
 
+// Windows refuses to delete a file that another process still has open, so the removal retries for a few seconds. A file that stays
+// open longer still fails the test.
+function removeCase(root) {
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}
+
 function fixture(t) {
   const parent = path.join(repository, '.tmp/release-tests');
   fs.mkdirSync(parent, { recursive: true });
   const root = fs.mkdtempSync(path.join(parent, 'case-'));
-  t.after(() => { assert.equal(path.dirname(root), parent); fs.rmSync(root, { recursive: true, force: true }); });
+  t.after(() => { assert.equal(path.dirname(root), parent); removeCase(root); });
   const profile = path.join(root, 'profile');
   const project = path.join(root, 'project');
   fs.mkdirSync(profile);
@@ -92,4 +98,4 @@ async function activate(service, registration, project, session) {
   await service.hook(registration, { cwd: project, session_id: session, hook_event_name: 'SessionStart', source: 'startup' });
 }
 
-module.exports = { activate, claudeInspection, fixture, packageCopy, refreshPackage, repository, settingsReader, simulatedService };
+module.exports = { activate, claudeInspection, fixture, packageCopy, refreshPackage, removeCase, repository, settingsReader, simulatedService };

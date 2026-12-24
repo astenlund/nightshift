@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const { spawn } = require('node:child_process');
-const { activate, fixture, packageCopy, refreshPackage, repository, simulatedService } = require('./release-fixtures');
+const { activate, fixture, packageCopy, refreshPackage, removeCase, repository, simulatedService } = require('./release-fixtures');
 const { ReleaseService, readRun } = require('../internal/releases/service');
 const { HOOK_LOCK_WAIT_MS, LOCK_WAIT_MS, Registry } = require('../internal/releases/registry');
 const { processAlive } = require('../internal/releases/io');
@@ -292,6 +292,19 @@ async function holdDatabase(file, milliseconds, mode = 'immediate') {
   });
   return { heldAt: started, exited, child };
 }
+
+test('the fixture cleanup waits for a database that another process holds briefly', async t => {
+  // Arrange
+  const value = fixture(t);
+  const held = await holdDatabase(path.join(value.project, 'held.sqlite'), 1000);
+
+  // Act
+  removeCase(value.root);
+
+  // Assert
+  assert.equal(fs.existsSync(value.root), false);
+  assert.equal(await held.exited, 0);
+});
 
 const sqlTrace = path.join(__dirname, 'fixtures/releases/trace-sqlite.cjs');
 
