@@ -167,7 +167,7 @@ function create(build, work, options = {}) {
     try { return JSON.parse(text); } catch { return null; }
   };
   // A refusal's JSON line is not always the last one: Node 22 prints its SQLite warning after it.
-  const refusalLine = stderr => stderr.split('\n').map(parse).findLast(value => typeof value?.error === 'string') ?? null;
+  const refusalLine = stderr => stderr.split('\n').map(parse).findLast(value => typeof (value?.error ?? value?.message) === 'string') ?? null;
   const envelope = (session, entry, extra) => ({ session, project, entry, ...extra });
   // A refusal of the release service itself, raised before any child ran, is returned like a runtime refusal.
   const settle = async promise => {
@@ -176,7 +176,7 @@ function create(build, work, options = {}) {
       if (exit.code === 0) return { ok: true, value: parse(exit.stdout) ?? exit.stdout };
       const error = refusalLine(exit.stderr) ?? { error: 'operation-failed', message: exit.stderr };
 
-      return { ok: false, code: error.error, message: error.message, conditions: error.conditions ?? null };
+      return { ok: false, code: error.error ?? 'operation-failed', message: error.message, conditions: error.conditions ?? null };
     } catch (error) {
       return { ok: false, code: error.code ?? 'operation-failed', message: error.message, conditions: null, launcher: true };
     }
