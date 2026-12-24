@@ -166,13 +166,15 @@ function create(build, work, options = {}) {
   const parse = text => {
     try { return JSON.parse(text); } catch { return null; }
   };
+  // A refusal's JSON line is not always the last one: Node 22 prints its SQLite warning after it.
+  const refusalLine = stderr => stderr.split('\n').map(parse).findLast(value => typeof value?.error === 'string') ?? null;
   const envelope = (session, entry, extra) => ({ session, project, entry, ...extra });
   // A refusal of the release service itself, raised before any child ran, is returned like a runtime refusal.
   const settle = async promise => {
     try {
       const exit = await promise;
       if (exit.code === 0) return { ok: true, value: parse(exit.stdout) ?? exit.stdout };
-      const error = parse(exit.stderr.trim().split('\n').at(-1)) ?? { error: 'operation-failed', message: exit.stderr };
+      const error = refusalLine(exit.stderr) ?? { error: 'operation-failed', message: exit.stderr };
 
       return { ok: false, code: error.error, message: error.message, conditions: error.conditions ?? null };
     } catch (error) {
@@ -242,7 +244,7 @@ function create(build, work, options = {}) {
       const observed = { ...process.env, ACCEPTANCE_HOST_PID: String(process.pid), ACCEPTANCE_PLUGIN_ROOT: native.source, ACCEPTANCE_PLUGIN_VERSION: native.version, ...env };
       const result = spawnSync(process.execPath, [...(preload ? ['--require', preload] : []), bootstrap, ...args], { cwd: project, input: input ?? '', env: observed, windowsHide: true, encoding: 'utf8', timeout: 120000 });
 
-      return { code: result.status, stdout: result.stdout, stderr: result.stderr, error: parse(result.stderr.trim().split('\n').at(-1)) ?? parse(result.stdout.trim()) };
+      return { code: result.status, stdout: result.stdout, stderr: result.stderr, error: refusalLine(result.stderr) ?? parse(result.stdout.trim()) };
     },
     // The fault that makes a registry file vanish while the launcher inspects it: the preload to run in the launcher and the environment
     // that names the file it faults, which in 3.3.x is the registry's rollback journal. An adapter whose launcher inspects no such file
