@@ -111,7 +111,7 @@ function handleHook(input) {
   const store = new RunStore(root);
   try {
     const state = store.read(undefined, { hydrate: false });
-    if (!state || state.controller.session !== input.session_id) return starting ? sessionStartContext([bindingText, ...clearedNotice(state, input)].join('\n')) : sessionBinding;
+    if (!state || state.controller.session !== input.session_id) return starting ? clearedStart(state, input, root, bindingText) : sessionBinding;
     // Nothing else is restored for a finished run; reportNotice owes no notice for a closed one, so SessionStart gives the binding only.
     if (['complete', 'stopped', 'closed'].includes(state.status)) return starting ? sessionStartContext(withReportNotice(bindingText, reportNotice(state, root))) : sessionBinding;
     const exhausted = exhaustedLimit(state);
@@ -126,18 +126,41 @@ function handleHook(input) {
   } finally { store.close(); }
 }
 
+// What the /clear notice says to the agent, and to the user, about a morning report that has no recorded reply yet.
+function clearedReport(report) {
+  if (!report || report.delivered) return { context: '', message: ' To continue it here, ask Claude to take it over.' };
+  if (!report.current) return { context: ` Its morning report at ${report.path} is missing or has changed, so a session that takes the run over records the report again before the user answers it.`, message: ` Its morning report at ${report.path} is missing or has changed; to have it recorded again and answer it here, ask Claude to take the run over.` };
+  const triage = report.followups.length > 0;
+
+  return {
+    context: ` Its morning report at ${report.path} still awaits the user's reply: a user who wants to answer it here takes the run over, and this session then presents the report${triage ? ', records the reply and triages the pending follow-ups' : ' and records the reply'}.`,
+    message: ` Its morning report at ${report.path} still awaits your reply; to answer it${triage ? ' and triage its follow-ups' : ''} here, ask Claude to take the run over.`,
+  };
+}
+
 // Given to the user before they choose a takeover or a close after `/clear`: a command the earlier session started outside the run's
 // workers may still be writing to the project.
 const CLEARED_WARNING = 'Before the user chooses, warn them that Nightshift checks only the workers the run recorded: a command the earlier session started in some other way may still be running and writing to the project.';
 
 // The SessionStart notice after `/clear` on Claude Code (commitment 12): the project's run is marked running and its owner is an earlier
 // session of the process that this hook observed, so this window's earlier session owns the run.
-function clearedNotice(state, input) {
-  if (!state || state.status !== 'running' || state.controller.host !== 'claude' || !input.ownerProcess) return [];
+function clearedNotice(state, input, root) {
+  if (!state || state.status !== 'running' || state.controller.host !== 'claude' || !input.ownerProcess) return null;
   const claimed = state.controllerClaim?.process;
-  if (!claimed || claimed.pid !== input.ownerProcess.pid || claimed.created !== input.ownerProcess.created) return [];
+  if (!claimed || claimed.pid !== input.ownerProcess.pid || claimed.created !== input.ownerProcess.created) return null;
+  const report = clearedReport(reportNotice(state, root));
+  const context = `Nightshift run ${state.id} is still running and is owned by this window's earlier session ${state.controller.session}. Return to that session with /resume, or take the run over in this session: ask the user, then adopt it with the previous controller ${JSON.stringify(state.controller)}, or close it through the administrative close.${report.context} ${CLEARED_WARNING}`;
+  const message = `Nightshift run ${state.id} is still running and belongs to this window's earlier session ${state.controller.session}.${report.message} To return to that session, use /resume.`;
 
-  return [`Nightshift run ${state.id} is still running and is owned by this window's earlier session ${state.controller.session}. Return to that session with /resume, or take the run over in this session: ask the user, then adopt it with the previous controller ${JSON.stringify(state.controller)}, or close it through the administrative close. ${CLEARED_WARNING}`];
+  return { context, message };
+}
+
+// The model reads the notice as context and may not mention it, so the user also gets a short message of their own.
+function clearedStart(state, input, root, bindingText) {
+  const notice = clearedNotice(state, input, root);
+  if (!notice) return sessionStartContext(bindingText);
+
+  return { ...sessionStartContext([bindingText, notice.context].join('\n')), systemMessage: notice.message };
 }
 
 async function main() {

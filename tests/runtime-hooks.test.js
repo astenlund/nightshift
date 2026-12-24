@@ -295,10 +295,11 @@ test('after /clear, SessionStart in the owner\'s process names the running run a
   const earlier = { host: 'claude', session: 'session-before-clear' };
   const ownerProcess = { pid: 5101, created: 'owner-incarnation', name: 'claude.exe' };
   const run = store.create({ mechanism: fixtureContinuation('claude'), objective: 'Deliver accepted work', authority: 'User handover', controller: earlier, controllerClaim: { controller: earlier, process: ownerProcess, reason: null, revision: 0, observedAt: new Date().toISOString() }, tasks: [{ id: 'work', title: 'Work', agreement: { source: 'User', outcome: 'Behavior' } }] });
-  const start = process => handleHook({ cwd: root, session_id: 'session-after-clear', hook_event_name: 'SessionStart', ownerProcess: process }).hookSpecificOutput.additionalContext;
+  const event = process => handleHook({ cwd: root, session_id: 'session-after-clear', hook_event_name: 'SessionStart', ownerProcess: process });
+  const start = process => event(process).hookSpecificOutput.additionalContext;
 
   // Act
-  const same = start({ pid: ownerProcess.pid, created: ownerProcess.created });
+  const { systemMessage: message, hookSpecificOutput: { additionalContext: same } } = event({ pid: ownerProcess.pid, created: ownerProcess.created });
   const other = start({ pid: 5102, created: 'other-incarnation' });
   const none = start(undefined);
 
@@ -307,4 +308,48 @@ test('after /clear, SessionStart in the owner\'s process names the running run a
   assert.ok(same.includes(`Nightshift run ${run.id} is still running and is owned by this window's earlier session ${earlier.session}.`), same);
   assert.match(same, /Return to that session with \/resume, or take the run over in this session: ask the user, then adopt it/);
   for (const context of [other, none]) assert.doesNotMatch(context, /is still running/);
+  assert.equal(message, `Nightshift run ${run.id} is still running and belongs to this window's earlier session ${earlier.session}. To continue it here, ask Claude to take it over. To return to that session, use /resume.`);
+  for (const process of [{ pid: 5102, created: 'other-incarnation' }, undefined]) assert.equal(event(process).systemMessage, undefined);
+});
+
+test('after /clear, the notice and the user\'s message name a morning report that awaits a reply, and stop naming it once it is delivered, and offer no reply to a changed report', t => {
+  // Arrange
+  const parent = path.resolve(__dirname, '../.tmp/hook-tests');
+  fs.mkdirSync(parent, { recursive: true });
+  const root = fs.mkdtempSync(path.join(parent, 'cleared-report-'));
+  const store = new RunStore(root, { create: true });
+  t.after(() => { store.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  const earlier = { host: 'claude', session: 'session-before-clear' };
+  const ownerProcess = { pid: 5101, created: 'owner-incarnation', name: 'claude.exe' };
+  let run = store.create({ mechanism: fixtureContinuation('claude'), objective: 'Deliver accepted work', authority: 'User handover', controller: earlier, controllerClaim: { controller: earlier, process: ownerProcess, reason: null, revision: 0, observedAt: new Date().toISOString() }, tasks: [{ id: 'work', title: 'Work', agreement: { source: 'User', outcome: 'Behavior' } }] });
+  const update = request => { run = store.update(earlier, run.revision, request.action, state => transition(state, request, { root })); };
+  update({ action: 'block', taskId: 'work', blocker: { kind: 'user-decision', reason: 'Awaiting the user', recoveryAttempted: 'None applies' } });
+  update({ action: 'retrospective', evidence: 'Reflected' });
+  update({ action: 'report', path: writeReport(root) });
+  const start = () => handleHook({ cwd: root, session_id: 'session-after-clear', hook_event_name: 'SessionStart', ownerProcess });
+
+  // Act
+  const awaiting = start();
+  const saved = fs.readFileSync(path.join(root, REPORT_PATH));
+  fs.appendFileSync(path.join(root, REPORT_PATH), 'An edit after the report was recorded.\n');
+  const changed = start();
+  fs.writeFileSync(path.join(root, REPORT_PATH), saved);
+  update({ action: 'followup', item: { id: 'cleanup', context: 'Optional cleanup', recommendation: 'Track' } });
+  const withFollowup = start();
+  update({ action: 'report-delivered', authority: 'User replied' });
+  const delivered = start();
+
+  // Assert
+  assert.equal(awaiting.systemMessage, `Nightshift run ${run.id} is still running and belongs to this window's earlier session ${earlier.session}. Its morning report at ${REPORT_PATH} still awaits your reply; to answer it here, ask Claude to take the run over. To return to that session, use /resume.`);
+  const context = awaiting.hookSpecificOutput.additionalContext;
+  assert.ok(context.includes(`Its morning report at ${REPORT_PATH} still awaits the user's reply`), context);
+  assert.ok(context.indexOf('still awaits') < context.indexOf('Before the user chooses, warn them'), context);
+  assert.doesNotMatch(JSON.stringify(awaiting), /triage/);
+  assert.doesNotMatch(JSON.stringify(changed), /still awaits/);
+  assert.ok(changed.systemMessage.includes(`Its morning report at ${REPORT_PATH} is missing or has changed`), changed.systemMessage);
+  assert.match(changed.hookSpecificOutput.additionalContext, /records the report again before the user answers it/);
+  assert.equal(withFollowup.systemMessage, `Nightshift run ${run.id} is still running and belongs to this window's earlier session ${earlier.session}. Its morning report at ${REPORT_PATH} still awaits your reply; to answer it and triage its follow-ups here, ask Claude to take the run over. To return to that session, use /resume.`);
+  assert.match(withFollowup.hookSpecificOutput.additionalContext, /records the reply and triages the pending follow-ups/);
+  assert.doesNotMatch(JSON.stringify(delivered), /still awaits/);
+  assert.match(delivered.systemMessage, /To continue it here, ask Claude to take it over/);
 });
