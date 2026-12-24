@@ -7,7 +7,7 @@ metadata:
 
 # Cut store v4 and reduce the release system
 
-Created on 2026-11-10 from a step of [the assessment worklist](../reports/assessment-worklist-20261018.md), at the user's decision, so that the cut has one owner. It covers the worklist's Remove 1, 2 and 4 and Add 12. [Cut the run store to version 4 and reduce the release system](../specs/store-v4-cut.md) is the governing spec, whose commitments the user agreed on 2026-12-16 and 17. The cut is implemented for release 4.0.0, which is not yet published.
+Created on 2026-11-10 from a step of [the assessment worklist](../reports/assessment-worklist-20261018.md), at the user's decision, so that the cut has one owner. It covers the worklist's Remove 1, 2 and 4 and Add 12. [Cut the run store to version 4 and reduce the release system](../specs/store-v4-cut.md) is the governing spec, whose commitments the user agreed on 2026-12-16 and 17. The cut is implemented for release 4.0.0.
 
 ## Scope
 
