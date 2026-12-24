@@ -45,8 +45,8 @@ const GOAL = { verified: true, kind: 'goal', evidence: 'Simulated fixture goal' 
 for (const operation of ['prepare', 'resolve']) {
   test(`resource-only ${operation} preserves delivery, review and default selection`, async t => {
     const value = fixture(t);
-    const source = packageCopy(value.root, '3.3.10');
-    const { service } = simulatedService(value, source, '3.3.10');
+    const source = packageCopy(value.root, '4.3.10');
+    const { service } = simulatedService(value, source, '4.3.10');
     const { registration } = await service.setup({ host: 'codex', profile: value.profile });
     const base = { host: 'codex', profile: value.profile, session: 'owner', project: value.project, entry: 'runtime' };
     const create = async request => {
@@ -78,7 +78,7 @@ for (const operation of ['prepare', 'resolve']) {
 
 test('retained acceptance replay cannot mutate an adopted delivery', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '3.3.10'), '3.3.10');
+  const { service } = simulatedService(value, packageCopy(value.root, '4.3.10'), '4.3.10');
   const { registration } = await service.setup({ host: 'codex', profile: value.profile });
   const call = caller(service, registration, value.project);
   const request = handoverRequest('Protect delivery duties', { mechanism: GOAL });
@@ -93,7 +93,7 @@ test('retained acceptance replay cannot mutate an adopted delivery', async t => 
 
 test('retained creation and envelope targets preserve delivery and review domains', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '3.3.10'), '3.3.10');
+  const { service } = simulatedService(value, packageCopy(value.root, '4.3.10'), '4.3.10');
   const { registration } = await service.setup({ host: 'codex', profile: value.profile });
   const invoke = request => service.run(registration, { session: 'owner', project: value.project, entry: 'runtime', ...request });
   const contextId = randomUUID();
@@ -115,7 +115,7 @@ test('retained creation and envelope targets preserve delivery and review domain
 for (const loss of ['database', 'row', 'corrupt', 'unsupported']) {
   test(`unavailable sibling review ${loss} preserves hold, stop and Ready admission`, async t => {
     const value = fixture(t);
-    const { service } = simulatedService(value, packageCopy(value.root, '3.3.10'), '3.3.10');
+    const { service } = simulatedService(value, packageCopy(value.root, '4.3.10'), '4.3.10');
     const setup = await service.setup({ host: 'codex', profile: value.profile });
     await activate(service, setup.registration, value.project, 'delivery');
     const call = caller(service, setup.registration, value.project);
@@ -154,7 +154,7 @@ for (const loss of ['database', 'row', 'corrupt', 'unsupported']) {
 for (const sibling of ['delivery', 'review']) {
   test(`selected review suspension ignores an unsupported sibling ${sibling}`, async t => {
     const value = fixture(t);
-    const { service } = simulatedService(value, packageCopy(value.root, '3.3.10'), '3.3.10');
+    const { service } = simulatedService(value, packageCopy(value.root, '4.3.10'), '4.3.10');
     const setup = await service.setup({ host: 'codex', profile: value.profile });
     const call = caller(service, setup.registration, value.project);
     const targetId = randomUUID();
@@ -179,7 +179,7 @@ for (const sibling of ['delivery', 'review']) {
 
 test('runtime admission tolerates unusable hooks while leaving plugin enablement authoritative', async t => {
   const value = fixture(t);
-  const { service, state } = simulatedService(value, packageCopy(value.root, '3.3.10'), '3.3.10');
+  const { service, state } = simulatedService(value, packageCopy(value.root, '4.3.10'), '4.3.10');
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   let inspections = 0;
   const inspect = service.dependencies.inspectHooks;
@@ -188,7 +188,7 @@ test('runtime admission tolerates unusable hooks while leaving plugin enablement
   state.trusted = false;
   const request = { session: 'controller', project: value.project, entry: 'runtime', request: { action: 'handover', tasks: [] } };
   const resolved = await service.resolve(setup.registration, request);
-  assert.match(resolved.bundle.identity, /^3\.3\.10-/);
+  assert.match(resolved.bundle.identity, /^4\.3\.10-/);
   assert.equal(inspections, 0, 'runtime admission does not ask the host about its hooks');
   const created = await caller(service, setup.registration, value.project)('controller', handoverRequest('Work with unusable hooks', { mechanism: GOAL }));
   assert.equal(created.status, 'running');
@@ -200,12 +200,12 @@ test('runtime admission tolerates unusable hooks while leaving plugin enablement
 for (const host of ['claude', 'codex']) {
   test(`${host} hooks that are disabled, unconfigured or untrusted never refuse runtime admission, and each keeps its own recovery`, async t => {
     const value = fixture(t);
-    const { service } = simulatedService(value, packageCopy(value.root, '3.3.10'), '3.3.10');
+    const { service } = simulatedService(value, packageCopy(value.root, '4.3.10'), '4.3.10');
     const setup = await service.setup({ host, profile: value.profile });
     for (const condition of CONDITIONS) {
       service.dependencies.inspectHooks = async () => ({ ...condition.native, entries: [] });
       const resolved = await service.resolve(setup.registration, { session: 'controller', project: value.project, entry: 'runtime', request: { action: 'handover', tasks: [] } });
-      assert.match(resolved.bundle.identity, /^3\.3\.10-/, condition.state);
+      assert.match(resolved.bundle.identity, /^4\.3\.10-/, condition.state);
       const mandatory = classifyHooks(condition.native);
       assert.equal(mandatory.state, condition.state);
       assert.match(mandatory.message, condition.recovery);
@@ -215,21 +215,21 @@ for (const host of ['claude', 'codex']) {
 
 test('a hook inspection failure does not deny new runtime work, while Ready reports it', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '3.3.10'), '3.3.10');
+  const { service } = simulatedService(value, packageCopy(value.root, '4.3.10'), '4.3.10');
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   service.dependencies.inspectHooks = async () => { throw new Error('Native hook inspection failed'); };
   const resolved = await service.resolve(setup.registration, { session: 'controller', project: value.project, entry: 'runtime', request: { action: 'handover', tasks: [] } });
-  assert.match(resolved.bundle.identity, /^3\.3\.10-/);
+  assert.match(resolved.bundle.identity, /^4\.3\.10-/);
   await assert.rejects(service.resolve(setup.registration, { session: 'controller', project: value.project, entry: 'ready' }), /Native hook inspection failed/);
 });
 
 test('a retained old runtime keeps its own action surface', async t => {
   const value = fixture(t);
-  const source = packageCopy(value.root, '3.3.9');
+  const source = packageCopy(value.root, '4.3.9');
   fs.writeFileSync(path.join(source, 'internal/runtime/cli.js'), "module.exports = {};\n");
   fs.writeFileSync(path.join(source, 'internal/runtime/actions.js'), "module.exports = { isRuntimeAction: action => ['create', 'status'].includes(action) };\n");
   refreshPackage(source);
-  const { service } = simulatedService(value, source, '3.3.9');
+  const { service } = simulatedService(value, source, '4.3.9');
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   const resolved = await service.resolve(setup.registration, { session: 'controller', project: value.project, entry: 'ready' });
   assert.equal(acceptsRuntimeAction(resolved.bundle, 'create'), true);
@@ -256,7 +256,7 @@ test('review references select separate state and cannot collide with a delivery
 
 test('a bound standalone review opens in the v4 review store and keeps its release', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '3.3.10'), '3.3.10');
+  const { service } = simulatedService(value, packageCopy(value.root, '4.3.10'), '4.3.10');
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   const contextId = randomUUID();
   const envelope = { session: 'review-owner', project: value.project, entry: 'runtime', request: { action: 'open-review', reviewContextId: contextId, kind: 'spec', authority: 'Explicit revise-spec', objective: 'Assess a subject', agreement: { source: 'user', outcome: 'Assess the subject' } } };
@@ -278,7 +278,7 @@ test('a bound standalone review opens in the v4 review store and keeps its relea
 
 test('runtime preparation preserves deliberately disabled hooks for new delivery', async t => {
   const value = fixture(t);
-  const { service, state } = simulatedService(value, packageCopy(value.root, '3.3.10'), '3.3.10');
+  const { service, state } = simulatedService(value, packageCopy(value.root, '4.3.10'), '4.3.10');
   await service.setup({ host: 'codex', profile: value.profile });
   state.disabled = true;
   const prepared = await service.prepare({ host: 'codex', profile: value.profile, session: 'controller', project: value.project, entry: 'runtime', request: { action: 'handover', tasks: [] } });
@@ -290,7 +290,7 @@ for (const host of ['claude', 'codex']) {
   test(`first runtime preparation on ${host} registers without writing hooks that are disabled`, async t => {
     // Arrange
     const value = fixture(t);
-    const { service, state } = simulatedService(value, packageCopy(value.root, '3.3.10'), '3.3.10');
+    const { service, state } = simulatedService(value, packageCopy(value.root, '4.3.10'), '4.3.10');
     const writes = [];
     // Models the opt-out guard of the retained applyHooks, which refuses an automatic setup before it writes anything.
     service.overrides.applyHooks = async registration => {
@@ -315,7 +315,7 @@ for (const host of ['claude', 'codex']) {
 
 test('a Claude Code controller starts work after a handover without a continuation record', async t => {
   const value = fixture(t);
-  const { service, state: native } = simulatedService(value, packageCopy(value.root, '3.3.10'), '3.3.10');
+  const { service, state: native } = simulatedService(value, packageCopy(value.root, '4.3.10'), '4.3.10');
   const setup = await service.setup({ host: 'claude', profile: value.profile });
   await activate(service, setup.registration, value.project, 'owner');
   const call = caller(service, setup.registration, value.project);
@@ -334,7 +334,7 @@ test('a Claude Code controller starts work after a handover without a continuati
 
 test('a Codex controller keeps its goal record and one follow-up for a repeated continuation failure', async t => {
   const value = fixture(t);
-  const { service, state: native } = simulatedService(value, packageCopy(value.root, '3.3.10'), '3.3.10');
+  const { service, state: native } = simulatedService(value, packageCopy(value.root, '4.3.10'), '4.3.10');
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await activate(service, setup.registration, value.project, 'owner');
   const call = caller(service, setup.registration, value.project);
@@ -358,7 +358,7 @@ test('a Codex controller keeps its goal record and one follow-up for a repeated 
 for (const host of ['claude', 'codex']) {
   test(`${host} status reports the hook evidence that the registered hooks recorded`, async t => {
     const value = fixture(t);
-    const { service } = simulatedService(value, packageCopy(value.root, '3.3.10'), '3.3.10');
+    const { service } = simulatedService(value, packageCopy(value.root, '4.3.10'), '4.3.10');
     const setup = await service.setup({ host, profile: value.profile });
     const call = caller(service, setup.registration, value.project);
     const accepted = await call('owner', handoverRequest('Observe the hooks', host === 'codex' ? { mechanism: GOAL } : {}));
@@ -376,7 +376,7 @@ for (const host of ['claude', 'codex']) {
 for (const kind of ['review', 'delivery']) {
   test(`a ${kind} store of an unsupported version refuses reads and keeps its bytes`, async t => {
     const value = fixture(t);
-    const { service } = simulatedService(value, packageCopy(value.root, '3.3.10'), '3.3.10');
+    const { service } = simulatedService(value, packageCopy(value.root, '4.3.10'), '4.3.10');
     const setup = await service.setup({ host: 'codex', profile: value.profile });
     const session = 'format-owner';
     const call = caller(service, setup.registration, value.project);
@@ -403,12 +403,12 @@ for (const kind of ['review', 'delivery']) {
   });
 }
 
-// A record made on 3.3.10, then an installed 3.3.11: only an unfinished run keeps a session on 3.3.10.
-// Leaves a record of the given kind on 3.3.10 and installs 3.3.11. Unless `refresh` is false, setup then runs again, as the next skill
+// A record made on 4.3.10, then an installed 4.3.11: only an unfinished run keeps a session on 4.3.10.
+// Leaves a record of the given kind on 4.3.10 and installs 4.3.11. Unless `refresh` is false, setup then runs again, as the next skill
 // preparation would.
 async function upgradedAfterRecord(t, record, refresh = true) {
   const value = fixture(t);
-  const { service, state: native } = simulatedService(value, packageCopy(value.root, '3.3.10'), '3.3.10');
+  const { service, state: native } = simulatedService(value, packageCopy(value.root, '4.3.10'), '4.3.10');
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   const call = caller(service, setup.registration, value.project);
   const agreement = { source: 'Fixture user', outcome: 'Reflect without instruction proposals' };
@@ -427,8 +427,8 @@ async function upgradedAfterRecord(t, record, refresh = true) {
     current = await call('owner', handover);
     current = await call('owner', { action: 'hold', revision: current.revision, authority: 'Fixture user hold', reason: 'Pause before the upgrade' });
   }
-  native.source = packageCopy(value.root, '3.3.11');
-  native.version = '3.3.11';
+  native.source = packageCopy(value.root, '4.3.11');
+  native.version = '4.3.11';
   if (refresh) await service.setup({ host: 'codex', profile: value.profile });
   const prepare = (session, request, selector = {}) => service.prepare({ host: 'codex', profile: value.profile, session, project: value.project, entry: 'runtime', ...selector, ...(request ? { request } : {}) });
   return { value, service, setup, call, current, prepare, native, requests: { handover, opening } };
@@ -437,7 +437,7 @@ async function upgradedAfterRecord(t, record, refresh = true) {
 // A controller that did not receive the result of its opening or handover repeats the identical request; after an update that request
 // still continues the record it created, so it returns that record rather than a conflict. An unfinished record keeps its own release,
 // and a finished one, like every operation on it, uses the installed release (commitment 16).
-for (const [record, title, version] of [['open review', 'an unfinished review context', '3.3.10'], ['review', 'a completed review context', '3.3.11'], ['delivery', 'a completed delivery', '3.3.11']]) {
+for (const [record, title, version] of [['open review', 'an unfinished review context', '4.3.10'], ['review', 'a completed review context', '4.3.11'], ['delivery', 'a completed delivery', '4.3.11']]) {
   test(`after an update, an identical retry of the creation of ${title} returns the saved record on ${version}`, async t => {
     // Arrange
     const { call, current, requests, service } = await upgradedAfterRecord(t, record);
@@ -461,10 +461,10 @@ for (const record of ['delivery', 'review']) {
     const named = { runId: record === 'review' ? referenceId(current) : current.id };
     for (const [session, request, selector] of [['fresh-default', undefined, {}], ['fresh-named', undefined, named], ['fresh-review', { action: 'open-review' }, {}], ['fresh-handover', { action: 'handover', tasks: [] }, {}]]) {
       const prepared = await prepare(session, request, selector);
-      assert.equal(prepared.version, '3.3.11', session);
+      assert.equal(prepared.version, '4.3.11', session);
       assert.equal(Object.hasOwn(prepared, 'warning'), false, session);
       // Once bound to the current release, the session meets the completed record again without a conflict.
-      for (const again of [{}, named]) assert.equal((await prepare(session, undefined, again)).version, '3.3.11', session);
+      for (const again of [{}, named]) assert.equal((await prepare(session, undefined, again)).version, '4.3.11', session);
     }
   });
 }
@@ -473,21 +473,21 @@ test('a stopped unfinished delivery keeps every session on its release and the w
   const { current, prepare } = await upgradedAfterRecord(t, 'stopped');
   assert.equal(current.status, 'stopped');
   const prepared = await prepare('fresh');
-  assert.equal(prepared.version, '3.3.10');
-  assert.deepEqual(prepared.warning, { code: 'older-release-bound', boundVersion: '3.3.10', currentVersion: '3.3.11', cause: { kind: 'run', runId: current.id }, message: `This work uses Nightshift 3.3.10, older than the current 3.3.11, because unfinished run ${current.id} uses that release` });
+  assert.equal(prepared.version, '4.3.10');
+  assert.deepEqual(prepared.warning, { code: 'older-release-bound', boundVersion: '4.3.10', currentVersion: '4.3.11', cause: { kind: 'run', runId: current.id }, message: `This work uses Nightshift 4.3.10, older than the current 4.3.11, because unfinished run ${current.id} uses that release` });
   for (const session of ['fresh', 'another-fresh', 'owner']) {
     assert.deepEqual((await prepare(session)).warning, prepared.warning, session);
   }
   // A new handover is new work, so it uses the installed release without a warning.
   const handover = await prepare('owner', { action: 'handover', handoverId: randomUUID(), tasks: [] });
-  assert.equal(handover.version, '3.3.11');
+  assert.equal(handover.version, '4.3.11');
   assert.equal(Object.hasOwn(handover, 'warning'), false);
 });
 
 test('the owner\'s closing work on its completed delivery uses the installed release', async t => {
   const { value, service, call, current, prepare } = await upgradedAfterRecord(t, 'delivery');
   const prepared = await prepare('owner');
-  assert.equal(prepared.version, '3.3.11');
+  assert.equal(prepared.version, '4.3.11');
   assert.equal(Object.hasOwn(prepared, 'warning'), false);
   const report = '.nightshift/runs/reports/fixture-' + current.id + '.md';
   fs.appendFileSync(path.join(value.project, report), 'Corrected after completion.\r\n');
@@ -497,11 +497,11 @@ test('the owner\'s closing work on its completed delivery uses the installed rel
   const delivered = await call('owner', { action: 'report-delivered', revision: recorded.revision, authority: 'Fixture recipient acknowledged the corrected report' });
   assert.equal(delivered.status, 'complete');
   assert.deepEqual([delivered.report.delivered, delivered.report.current], [true, true]);
-  assert.match((await service.status()).sessions.find(binding => binding.session === 'owner').identity, /^3\.3\.11-/);
+  assert.match((await service.status()).sessions.find(binding => binding.session === 'owner').identity, /^4\.3\.11-/);
 });
 
 test('another session records the old-work decision on the installed release beside a stopped run of an earlier release', async t => {
-  // Arrange: the active delivery is stopped on 3.3.10, and the update installed 3.3.11.
+  // Arrange: the active delivery is stopped on 4.3.10, and the update installed 4.3.11.
   const { setup, service, value } = await upgradedAfterRecord(t, 'stopped', false);
 
   // Act
@@ -509,7 +509,7 @@ test('another session records the old-work decision on the installed release bes
 
   // Assert: the decision continues no run, so it takes the installed release, not the stopped run's.
   assert.equal(refusal(exit), 'no-old-work');
-  assert.equal((await service.status()).sessions.find(binding => binding.session === 'fresh').identity.split('-')[0], '3.3.11');
+  assert.equal((await service.status()).sessions.find(binding => binding.session === 'fresh').identity.split('-')[0], '4.3.11');
 });
 
 test('status on a completed delivery falls back to the saved release while the plugin is disabled', async t => {
@@ -524,7 +524,7 @@ test('status on a completed delivery falls back to the saved release while the p
   assert.equal(exit.code, 0, exit.stderr);
 });
 
-for (const [record, version] of [['delivery', '3.3.11'], ['stopped', '3.3.10']]) {
+for (const [record, version] of [['delivery', '4.3.11'], ['stopped', '4.3.10']]) {
   test(`after an update, status on a ${record === 'delivery' ? 'completed' : 'stopped'} delivery uses ${record === 'delivery' ? 'the installed release' : 'the run\'s own release'} before any new setup`, async t => {
     // Arrange
     const { setup, service, value } = await upgradedAfterRecord(t, record, false);

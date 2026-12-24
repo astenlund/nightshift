@@ -115,6 +115,8 @@ function describe(store, state, current, context, dependencies, outcome = null) 
     return record;
   }
   record.close = closeOffer(record, state, dependencies);
+  // Tells Ready to warn about commands that the run did not record before the user takes over or closes the record.
+  if (require('./ownership').clearedRecord(state, dependencies.requester)) record.clearedOwner = true;
 
   return record;
 }
@@ -207,6 +209,8 @@ function readStore(root, definition, context, dependencies, result) {
 // shortfall is a notice.
 function overview(root, { context = null, dependencies = {} } = {}) {
   const result = { records: [], unavailable: [], notices: [], oldStore: null };
+  // The release service observed the requester's process when the takeover rule after /clear can matter.
+  if (context?.requesterProcess) dependencies = { requester: { host: context.host, session: context.session, process: context.requesterProcess }, ...dependencies };
   for (const definition of DEFINITIONS) readStore(root, definition, context, dependencies, result);
   try { result.oldStore = require('./old-store-gate').readyList(root); } catch (error) {
     result.unavailable.push({ store: 'old', code: 'old-store-unavailable', message: error?.message ?? String(error) });

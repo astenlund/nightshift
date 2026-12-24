@@ -19,7 +19,7 @@ const FIXTURE_PROCESS = { pid: process.pid, created: 'fixture-process', name: 'c
 // fixture's process observations, so a test can see what the launcher admits without starting a native host.
 async function setupCase(t, { host = 'codex', originalHost = 'codex', status = 'stopped' } = {}) {
   const value = fixture(t);
-  const source = packageCopy(value.root, '1.0.0');
+  const source = packageCopy(value.root, '4.0.0');
   const { service, state } = simulatedService(value, source);
   const original = await service.setup({ host: originalHost, profile: value.profile });
   await activate(service, original.registration, value.project, 'original');
@@ -112,13 +112,13 @@ for (const host of ['codex', 'claude']) test(`another ${host} session confirms a
 
 test('the confirmation of a completed delivery\'s report uses the installed release after an update', async t => {
   const value = await completedReportCase(t);
-  value.state.source = packageCopy(value.root, '1.0.1');
-  value.state.version = '1.0.1';
+  value.state.source = packageCopy(value.root, '4.0.1');
+  value.state.version = '4.0.1';
   assert.equal((await value.confirm()).code, 0);
   assert.equal(readRun(value.project).closing.reportDelivery.sha256, value.sha256);
   const used = binding(value, value.target.registration, 'target');
   assert.notEqual(used.identity, value.selected.bundle.identity);
-  assert.match(used.identity, /^1\.0\.1-/);
+  assert.match(used.identity, /^4\.0\.1-/);
   assert.deepEqual(readRun(value.project).executionResources, value.completed.executionResources);
   assert.ok(fs.existsSync(value.selected.bundle.root), 'the release that the run used stays retained');
 });
@@ -190,8 +190,8 @@ test('adoption refuses a different retained store without changing ownership or 
 
 test('a target session that used a newer release takes over with the run\'s release', async t => {
   const value = await setupCase(t);
-  value.state.source = packageCopy(value.root, '1.0.1');
-  value.state.version = '1.0.1';
+  value.state.source = packageCopy(value.root, '4.0.1');
+  value.state.version = '4.0.1';
   const newer = await value.service.resolve(value.target.registration, { session: 'target', project: value.project, entry: 'ready' });
   assert.notEqual(newer.bundle.identity, value.selected.bundle.identity);
   assert.equal(binding(value, value.target.registration, 'target').identity, newer.bundle.identity);

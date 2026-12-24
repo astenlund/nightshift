@@ -46,7 +46,7 @@ function refreshPackage(root) {
   fs.writeFileSync(path.join(root, MANIFEST_PATH), encodeManifest(manifest));
 }
 
-function simulatedService(value, source, version = '1.0.0') {
+function simulatedService(value, source, version = '4.0.0') {
   const state = { source, version, enabled: true, trusted: true, configured: true, disabled: false, discoveries: 0 };
   const service = new ReleaseService(value.store, {
     discover: async () => { state.discoveries++; if (!state.enabled) throw Object.assign(new Error('disabled fixture plugin'), { code: 'installation-unavailable' }); return { root: state.source, version: state.version }; },

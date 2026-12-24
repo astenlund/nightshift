@@ -9,7 +9,7 @@ const bundles = require('./bundles');
 const native = require('./native-host');
 const configuration = require('./host-config');
 const processes = require('./processes');
-const { CHANGED_CONCURRENTLY, REMOVED_MESSAGE, ownerFree, pluginIdentity, publishBootstrap, supportsPreparation } = require('./administration');
+const { CHANGED_CONCURRENTLY, OLDER_RELEASE_CODE, REMOVED_MESSAGE, isSupportedRelease, ownerFree, pluginIdentity, publishBootstrap, requireSupportedRelease } = require('./administration');
 const { CONTEXT_ENV, MODE_ENV, executionResources } = require('./entry');
 const { isCreationRequest, requiresOwnershipInventory, isReadOnlyAction, isRuntimeAction, unknownActionMessage } = require('../runtime/actions');
 const { isMigrationAction, isReadOnlyMigrationAction, unknownMigrationMessage } = require('../runtime/migration-actions');
@@ -17,7 +17,7 @@ const { workerIsActive } = require('../runtime/workers');
 const { RUN_STORE_WAIT_MS } = require('../runtime/store');
 const reminders = require('../runtime/reminders');
 const { parseRunState, runDatabase } = require('../runtime/run-overview');
-const { referenceId, reviewId, requestedReferenceId, readReviewStore, readReviewReference } = require('../runtime/review-inventory');
+const { referenceId, reviewDatabase, reviewId, requestedReferenceId, readReviewStore, readReviewReference } = require('../runtime/review-inventory');
 const { acceptsRuntimeAction, admitReady } = require('./admission');
 const { digest, directory, hostProfile, normalizeRuntimeTarget, parseJson, processAlive, projectRoot, readBytes, replaceFile, requireConsistentRunId, requireValue, text, writeNew } = require('./io');
 const { defaultStore } = require('./store-location');
@@ -57,6 +57,9 @@ function readRunStore(root) {
     return records;
   } finally { database.close(); }
 }
+
+// A running record that a Claude Code session other than the given one owns. SQLite picks it out, so no record is loaded.
+const OTHER_CLAUDE_OWNER = "SELECT 1 FROM runs WHERE json_extract(state, '$.status')='running' AND json_extract(state, '$.controller.host')='claude' AND json_extract(state, '$.controller.session')<>? LIMIT 1";
 
 function activeWorkers(run) { return (run?.workers ?? []).some(workerIsActive); }
 
@@ -134,6 +137,15 @@ function configurationFields(value) {
   return Object.fromEntries(['schema', 'key', 'host', 'profile', 'pluginId', 'bootstrap', 'baseBundle', 'definitions'].map(key => [key, value[key]]));
 }
 
+// The fields that a finished pending operation leaves on its registration. 4.0.0 could begin one with a 3.3.x copy after a downgrade; such
+// a copy never replaces the saved v4 copy, which maintenance of finished records may still need.
+function pendingFields(registry, registration) {
+  const fields = configurationFields({ ...registration, ...(registration.pending ?? {}) });
+  const supported = isSupportedRelease(registry.get('bundle', fields.baseBundle)?.version);
+
+  return supported || !registration.baseBundle ? fields : { ...fields, baseBundle: registration.baseBundle };
+}
+
 function locatorState(profile) {
   const file = path.join(profile, 'nightshift-resources.json');
   if (!fs.existsSync(file)) return { file, bytes: null, value: null };
@@ -153,7 +165,7 @@ class ReleaseService {
   constructor(store = defaultStore(), dependencies = {}, context = {}) {
     this.store = fs.existsSync(store) ? fs.realpathSync.native(store) : path.resolve(store);
     this.overrides = dependencies;
-    this.dependencies = { discover: native.discover, isEnabled: dependencies.discover ? async (...args) => { await dependencies.discover(...args); return true; } : native.isEnabled, inspectHooks: configuration.inspectHooks, applyHooks: configuration.applyHooks, recoverClaude: configuration.recoverClaude, reconcileCodexJournal: configuration.reconcileCodexJournal, discardJournal: configuration.discardJournal, nativeOwner: processes.nativeOwner, ownerAlive: processes.ownerAlive, runContained: processes.runContained, readRun, readRunStore, ...dependencies };
+    this.dependencies = { discover: native.discover, isEnabled: dependencies.discover ? async (...args) => { await dependencies.discover(...args); return true; } : native.isEnabled, inspectHooks: configuration.inspectHooks, applyHooks: configuration.applyHooks, reconcileCodexJournal: configuration.reconcileCodexJournal, discardJournal: configuration.discardJournal, nativeOwner: processes.nativeOwner, ownerAlive: processes.ownerAlive, runContained: processes.runContained, readRun, readReviewStore, ...dependencies };
     this.context = context;
     // One operation asks the host the same Claude settings question several times; the answer cannot change within it.
     this.settingsCache = new Map();
@@ -194,6 +206,7 @@ class ReleaseService {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const source = await this.dependencies.discover(registration.host, registration.profile, registration.pluginId, cwd ?? registration.profile, { profileScoped: cwd === undefined, project: options.project ?? cwd });
+        requireSupportedRelease(source.version);
         return this.registry(registry => { const bundle = bundles.capture(registry, source.root, { identity, version: source.version }); return consume ? consume(registry, bundle) : bundle; });
       } catch (error) {
         failure = error;
@@ -201,6 +214,34 @@ class ReleaseService {
       }
     }
     throw failure;
+  }
+
+  // What became of an interrupted hook write: `written`, `not-written`, or `unknown` when the configuration matches neither saved state or
+  // cannot be read. Setup then plans again from the current configuration, which keeps every edit; an unfinished removal refuses instead.
+  async reconcileJournal(registration, project) {
+    const { journal, remove } = registration.pending;
+    try {
+      if (journal.type === 'claude') return configuration.reconcileClaudeJournal(journal);
+      requireValue(journal.type === 'codex', 'invalid-settings-journal', 'Unknown host configuration recovery format');
+
+      return await (this.overrides.reconcileCodexJournal ?? configuration.reconcileCodexJournal)(registration, registration.profile, { project, cache: this.settingsCache, readSnapshot: (profile, context) => configuration.codexSnapshot(profile, context, { project }) });
+    } catch (error) {
+      if (remove || error.code === 'invalid-settings-journal') throw error;
+
+      return 'unknown';
+    }
+  }
+
+  // Deletes the staged copies of the Claude Code settings. The operation's result is saved elsewhere, so a file that stays harms nothing.
+  discardStagedFiles(journal) {
+    try { this.dependencies.discardJournal(journal); } catch { /* Another process can hold the file open, and changed bytes are kept. */ }
+  }
+
+  // Does the same after a failed write, but keeps the copies when the settings match neither saved state.
+  discardSettledFiles(journal) {
+    if (journal?.type !== 'claude') return;
+    try { configuration.reconcileClaudeJournal(journal); } catch { return; }
+    this.discardStagedFiles(journal);
   }
 
   async recoverPending(key, project) {
@@ -219,22 +260,28 @@ class ReleaseService {
     const journal = registration.pending.journal;
     try {
       const bundle = this.registry(registry => bundles.verifiedRecord(registry, registration.pending.baseBundle));
-      const helper = require(path.join(bundle.root, 'internal/releases/host-config.js'));
+      // 4.0.0 could begin a setup with a 3.3.x copy after a downgrade. v4 runs no code of such a copy and never commits it: the
+      // registration stays unfinished until setup captures the installed v4 release.
+      const older = !isSupportedRelease(bundle.version);
       let outcome;
-      if (!journal) {
+      if (!journal && older) outcome = 'not-written';
+      else if (!journal) {
         const pending = registration.pending;
-        requireValue(isDeepStrictEqual(pending.definitions, helper.definitions(registration.host, pending.bootstrap, key)), 'invalid-settings-journal', 'Pending Nightshift hook definitions are incomplete or changed');
-        const nativeState = await this.dependencies.inspectHooks({ ...registration, ...configurationFields(pending) }, registration.profile, { project, cache: this.settingsCache });
-        outcome = nativeState.configured === true ? 'written' : 'not-written';
-      } else if (journal.type === 'claude') { (this.overrides.recoverClaude ?? helper.recoverClaude)(journal, registration.profile); outcome = 'written'; }
-      else { requireValue(journal.type === 'codex', 'invalid-settings-journal', 'Unknown host configuration recovery format'); outcome = await (this.overrides.reconcileCodexJournal ?? helper.reconcileCodexJournal)(registration, registration.profile, { project, cache: this.settingsCache, readSnapshot: (profile, context) => configuration.codexSnapshot(profile, context, { project }) }); }
+        requireValue(isDeepStrictEqual(pending.definitions, require(path.join(bundle.root, 'internal/releases/host-config.js')).definitions(registration.host, pending.bootstrap, key)), 'invalid-settings-journal', 'Pending Nightshift hook definitions are incomplete or changed');
+        // Hooks that cannot be read now are read again by the setup that finishes this one, which lets runtime work continue without them.
+        const nativeState = await this.dependencies.inspectHooks({ ...registration, ...configurationFields(pending) }, registration.profile, { project, cache: this.settingsCache }).catch(() => null);
+        outcome = nativeState?.configured === true ? 'written' : 'not-written';
+      } else outcome = await this.reconcileJournal(registration, project);
+      // The files of a write that never happened go first: an interruption here finds the same outcome again.
+      if (outcome === 'not-written') this.discardStagedFiles(journal);
       this.registry(registry => {
         const value = registry.get('registration', key);
         requireValue(value.pending?.ownerToken === token, 'release-setup-conflict', 'Configuration recovery ownership changed');
-        if (outcome === 'written') registry.put('registration', key, { ...value, ...configurationFields(value.pending), state: value.pending.remove ? 'removed' : 'registered', pending: null });
-        else { value.pending.ownerPid = null; registry.put('registration', key, value); }
+        if (outcome === 'written' && older && !value.pending.remove) registry.put('registration', key, { ...value, pending: { ...value.pending, ownerPid: null, journal: null } });
+        else if (outcome === 'written') registry.put('registration', key, { ...value, ...pendingFields(registry, value), state: value.pending.remove ? 'removed' : 'registered', pending: null });
+        else registry.put('registration', key, { ...value, pending: { ...value.pending, ownerPid: null, journal: outcome === 'not-written' && journal?.type === 'codex' ? journal : null } });
       });
-      if (outcome === 'written') (this.overrides.discardJournal ?? helper.discardJournal)(journal);
+      if (outcome === 'written') this.discardStagedFiles(journal);
     } catch (error) {
       this.registry(registry => { const value = registry.get('registration', key); if (value.pending?.ownerToken === token) { value.pending.ownerPid = null; value.pending.error = error.code ?? 'configuration-recovery-failed'; registry.put('registration', key, value); } });
       throw error;
@@ -266,10 +313,11 @@ class ReleaseService {
       registry.put('operation', reservation, { schema: 1, kind: 'capture', state: 'running', pid: process.pid, registration: key, bundle: captured.key });
       return captured;
     }, undefined, { project });
-    if (automatic) requireValue(supportsPreparation(bundle.root), 'preparation-unavailable', 'The enabled Nightshift release does not support automatic preparation; use its matching installed skill');
+    // The installed release supplies the hook definitions; this release plans and writes them, so an older v4 release's planner cannot
+    // overwrite an edit or restore a hook that the user removed.
     const retainedConfiguration = require(path.join(bundle.root, 'internal/releases/host-config.js'));
-    const applyHooks = this.overrides.applyHooks ?? retainedConfiguration.applyHooks;
-    const inspectHooks = this.overrides.inspectHooks ?? retainedConfiguration.inspectHooks;
+    const applyHooks = this.overrides.applyHooks ?? configuration.applyHooks;
+    const inspectHooks = this.overrides.inspectHooks ?? configuration.inspectHooks;
     const nonce = randomUUID();
     const pending = this.registry(registry => {
       const previous = registry.get('registration', key);
@@ -282,7 +330,7 @@ class ReleaseService {
       registry.remove('operation', reservation);
       // The hooks a 3.3.x installation registered for this profile are replaced (commitment 17): host-config recognizes them by the
       // registration key and hook flag they carry.
-      return { ...value, automatic, replacesEarlier: true, previousDefinitions: [previous?.definitions, previous?.pending?.definitions].filter(Boolean) };
+      return { ...value, automatic, restoreMissing: request.restoreMissing !== false, replacesEarlier: true, previousDefinitions: [previous?.definitions, previous?.pending?.definitions].filter(Boolean) };
     });
     let journal;
     const commit = () => this.registry(registry => {
@@ -290,18 +338,25 @@ class ReleaseService {
       requireValue(value.pending?.ownerToken === nonce, 'release-setup-conflict', 'Host configuration ownership changed');
       registry.put('registration', key, { ...value, ...value.pending, state: 'registered', pending: null, ownerPid: undefined, ownerToken: undefined, journal: undefined, remove: undefined });
     });
+    let hookRepair = null;
     try {
       await applyHooks(pending, profile, false, value => {
         journal = value;
         this.registry(registry => { const saved = registry.get('registration', key); requireValue(saved.pending?.ownerToken === nonce, 'release-setup-conflict', 'Host configuration ownership changed'); saved.pending.journal = journal; registry.put('registration', key, saved); });
       }, { project, cache: this.settingsCache });
       commit();
-      this.dependencies.discardJournal(journal);
+      this.discardStagedFiles(journal);
     } catch (error) {
-      // Runtime work runs without hooks (commitment 11). The opt-out guard refuses before anything is written, so preparation for
-      // runtime work registers the resources and leaves the hooks as they are; an explicit setup reconciles them later.
-      if (automatic && request.runtimeWork === true && !journal && error.code === 'nightshift-disabled') commit();
-      else {
+      const committed = current?.state === 'registered';
+      if (automatic && (committed || request.runtimeWork === true)) {
+        // Runtime work runs without hooks (commitment 11), so a failed hook write never blocks it: a committed registration returns to its
+        // committed state, and a first preparation registers the resources. The next preparation reads the configuration again.
+        this.discardSettledFiles(journal);
+        if (committed) this.registry(registry => { requireValue(registry.get('registration', key)?.pending?.ownerToken === nonce, 'release-setup-conflict', 'Host configuration ownership changed'); registry.put('registration', key, { ...current, pending: null }); });
+        else commit();
+        if (request.runtimeWork !== true) throw error;
+        if (error.code !== 'nightshift-disabled') hookRepair = { code: error.code ?? 'configuration-failed', message: error.message };
+      } else {
         this.registry(registry => { const value = registry.get('registration', key); if (value?.pending?.ownerToken === nonce) { value.pending.ownerPid = null; value.pending.error = error.code ?? 'configuration-failed'; registry.put('registration', key, value); } });
         throw error;
       }
@@ -311,7 +366,7 @@ class ReleaseService {
     try { nativeState = await inspectHooks(registration, profile, { project, cache: this.settingsCache }); }
     catch (error) { nativeState = { configured: false, disabled: false, usable: false, cause: error.message, entries: [] }; }
     const locatorFile = this.publishLocator(registration);
-    return { registration: key, bootstrap: registration.bootstrap, locator: locatorFile, native: nativeState, next: configuration.classifyHooks(nativeState).guidance };
+    return { registration: key, bootstrap: registration.bootstrap, locator: locatorFile, native: nativeState, next: configuration.classifyHooks(nativeState).guidance, ...(hookRepair ? { hookRepair } : {}) };
   }
 
   async status(key, session, project) {
@@ -329,23 +384,33 @@ class ReleaseService {
     return { state: 'configured', store: this.store, ...saved };
   }
 
+  // The registration's saved copy of the installed release. 4.0.0 could save a 3.3.x copy there after a downgrade, which v4 never runs;
+  // preparing the installed v4 release again replaces it.
+  savedBase(registry, registration) {
+    const bundle = bundles.verifiedRecord(registry, registration.baseBundle);
+    requireSupportedRelease(bundle.version);
+
+    return bundle;
+  }
+
   // The installed release, captured from the enabled installation; it becomes the registration's base, which the bootstrap starts.
   // A maintenance operation that bears on no saved record reuses that base without capturing it again.
   // `reuseBase` serves the saved base without discovering the installed release; `baseOnFailure` falls back to it only when discovery
-  // fails, so maintenance of a finished record keeps working while the plugin is disabled or removed.
+  // fails or finds a release older than v4, so maintenance of a finished record keeps working while the plugin is disabled, removed or
+  // returned to 3.3.x.
   async installed(registration, project, reuseBase, baseOnFailure = false) {
-    const base = () => this.registry(registry => bundles.verifiedRecord(registry, registration.baseBundle));
+    const base = () => this.registry(registry => this.savedBase(registry, registration));
     if (reuseBase && registration.baseBundle) return base();
     if (baseOnFailure && registration.baseBundle) {
       try { return await this.installed(registration, project, false); } catch (error) {
-        if (error?.code !== 'installation-unavailable') throw error;
+        if (!['installation-unavailable', OLDER_RELEASE_CODE].includes(error?.code)) throw error;
         return base();
       }
     }
 
     return this.captureCurrent(registration, undefined, (registry, bundle) => {
       const current = registry.get('registration', registration.key);
-      if (current?.state === 'registered' && !current.pending && current.baseBundle !== bundle.key && supportsPreparation(bundle.root)) {
+      if (current?.state === 'registered' && !current.pending && current.baseBundle !== bundle.key) {
         const { bootstrap } = publishBootstrap(registry, bundle);
         registry.put('registration', registration.key, { ...current, bootstrap, baseBundle: bundle.key });
       }
@@ -418,6 +483,36 @@ class ReleaseService {
     }
   }
 
+  // The requesting session's native process, which the administrative close and Ready compare with a former controller's claim for the
+  // takeover rule after /clear (commitment 12). An observation that fails leaves the rule unmet, which keeps the ordinary liveness check.
+  requesterProcess(registration) {
+    try {
+      const owner = this.dependencies.nativeOwner(registration.host, registration.profile, this.inspection(() => {}));
+
+      return owner && Number.isSafeInteger(owner.pid) && typeof owner.created === 'string' ? { pid: owner.pid, created: owner.created, name: owner.name ?? null } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Whether another Claude Code session owns a running record, the only case in which Ready needs the requester's process, so that every
+  // other Ready starts no process inspection. Each store is judged on its own, because Ready still describes the records of a readable
+  // store when it reports the other one as unavailable.
+  ownedByOtherClaudeSession({ registration, project }, session) {
+    if (registration.host !== 'claude') return false;
+
+    return [runDatabase, reviewDatabase].some(open => {
+      let database;
+      try {
+        database = open(project, RUN_STORE_WAIT_MS);
+
+        return database?.prepare(OTHER_CLAUDE_OWNER).get(session) !== undefined;
+      } catch {
+        return false;
+      } finally { database?.close(); }
+    });
+  }
+
   async run(key, request) {
     request = normalizeRuntimeTarget(request, true);
     requireValue(Object.hasOwn(ENTRIES, request.entry), 'unknown-release-entry', ENTRY_CHOICE);
@@ -432,17 +527,7 @@ class ReleaseService {
     const canonical = request.entry === 'runtime' ? requiresOwnershipInventory(request.request) : request.entry === 'migration' ? !readOnly : request.entry === 'unwrap' && request.write === true || request.entry === 'setup';
     const resolved = await this.resolve(key, request, maintenance);
     if (request.entry === 'runtime') requireValue(acceptsRuntimeAction(resolved.bundle, request.request.action), 'invalid-runtime-request', unknownActionMessage(request.request.action));
-    // The requesting session's native process, which the administrative close compares with a former controller's claim for the takeover
-    // rule after /clear (commitment 12). An observation that fails leaves the rule unmet, which keeps the ordinary liveness check.
-    let requesterProcess = null;
-    if (request.entry === 'migration') {
-      try {
-        const owner = this.dependencies.nativeOwner(resolved.registration.host, resolved.registration.profile, this.inspection(() => {}));
-        if (owner && Number.isSafeInteger(owner.pid) && typeof owner.created === 'string') requesterProcess = { pid: owner.pid, created: owner.created, name: owner.name ?? null };
-      } catch {
-        // No observation, no takeover: the close keeps its ordinary liveness check.
-      }
-    }
+    const requesterProcess = request.entry === 'migration' || request.entry === 'ready' && this.ownedByOtherClaudeSession(resolved, request.session) ? this.requesterProcess(resolved.registration) : null;
     const operation = randomUUID();
     const context = this.registry(registry => {
       const run = request.entry === 'runtime' ? this.dependencies.readRun(resolved.project, requestedReferenceId(request.request)) : null;
@@ -543,7 +628,7 @@ class ReleaseService {
       } catch (error) { readError = error; }
       const owned = ownerRun?.controller?.host === registration.host && ownerRun.controller.session === input.session_id;
       const runResources = owned && unfinished(ownerRun) ? executionResources(ownerRun) : null;
-      const bundle = this.registry(registry => (runResources ? bundles.availableIdentity(registry, runResources.identity) : bundles.verifiedRecord(registry, registration.baseBundle)), { read: true });
+      const bundle = this.registry(registry => (runResources ? bundles.availableIdentity(registry, runResources.identity) : this.savedBase(registry, registration)), { read: true });
       requireValue(bundle, 'release-unavailable', 'The release of the owned run is no longer retained in this store');
       // After /clear on Claude Code a new session starts in the same process: the notice names the run when its owner's saved claim
       // is this process (commitment 12).
@@ -580,7 +665,7 @@ class ReleaseService {
       this.registry(registry => {
         const current = registry.get('registration', key);
         requireValue(ownerFree(current), 'release-setup-busy', 'Host configuration ownership changed');
-        registry.put('registration', key, { ...current, ...configurationFields({ ...current, ...(current.pending ?? {}) }), state: 'removed', pending: null });
+        registry.put('registration', key, { ...current, ...pendingFields(registry, current), state: 'removed', pending: null });
       });
       return { removed: true, profileAbsent: true };
     }
@@ -589,7 +674,7 @@ class ReleaseService {
     const pending = this.registry(registry => {
       const current = registry.get('registration', key);
       requireValue(ownerFree(current), 'release-setup-busy', 'Host configuration ownership changed');
-      const value = { ...configurationFields({ ...current, ...(current.pending ?? {}) }), remove: true, ownerPid: process.pid, ownerToken: nonce, journal: null };
+      const value = { ...pendingFields(registry, current), remove: true, ownerPid: process.pid, ownerToken: nonce, journal: null };
       registry.put('registration', key, { ...current, pending: value });
       return { ...value, previousDefinitions: [current.definitions, current.pending?.definitions].filter(Boolean) };
     });
@@ -604,7 +689,7 @@ class ReleaseService {
         requireValue(value.pending?.ownerToken === nonce, 'release-setup-conflict', 'Host removal ownership changed');
         registry.put('registration', key, { ...value, ...configurationFields(value.pending), state: 'removed', pending: null });
       });
-      this.dependencies.discardJournal(journal);
+      this.discardStagedFiles(journal);
       this.publishLocator(this.registration(key));
       return { removed: true, storePreserved: true };
     } catch (error) {

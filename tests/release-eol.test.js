@@ -11,7 +11,7 @@ const { checkTree, workingManifest } = require('../tools/release-manifest');
 
 test('autocrlf checkout preserves every manifest byte and unlocked policies fail', t => {
   const value = fixture(t);
-  const source = packageCopy(value.root, '1.0.0');
+  const source = packageCopy(value.root, '4.0.0');
   fs.copyFileSync(path.join(repository, '.gitattributes'), path.join(source, '.gitattributes'));
   const git = args => {
     const result = spawnSync('git', args, { cwd: source, windowsHide: true, encoding: 'utf8' });

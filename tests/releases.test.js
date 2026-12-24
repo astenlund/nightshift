@@ -14,6 +14,7 @@ const { inspectionContext } = require('../internal/releases/host-config');
 const { CONTEXT_ENV } = require('../internal/releases/entry');
 const { HOOK_INSPECTION_BUDGET_MS, INSPECTION_BUDGET_MS, MAX_OPERATION_TIMEOUT_MS } = require('../internal/releases/processes');
 const { ReleaseService } = require('../internal/releases/service');
+const { STORES } = require('../internal/runtime/store-files');
 const { spawn, spawnSync } = require('node:child_process');
 const hostConfiguration = require('../internal/releases/host-config');
 
@@ -24,7 +25,7 @@ function handover(session, project, host = 'codex') {
 
 test('Codex pending recovery uses the current snapshot reader while retaining the owner comparison', async t => {
   const value = fixture(t);
-  const source = packageCopy(value.root, '1.0.0');
+  const source = packageCopy(value.root, '4.0.0');
   const { service } = simulatedService(value, source);
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   const registration = service.registration(setup.registration);
@@ -46,7 +47,7 @@ test('Codex pending recovery uses the current snapshot reader while retaining th
 
 test('profile-scoped release capture carries the requested project exclusion into discovery', async t => {
   const value = fixture(t);
-  const source = packageCopy(value.root, '1.0.0');
+  const source = packageCopy(value.root, '4.0.0');
   const { service } = simulatedService(value, source);
   const discover = service.dependencies.discover;
   const calls = [];
@@ -61,7 +62,7 @@ test('profile-scoped release capture carries the requested project exclusion int
 
 test('manifest validation rejects omissions, alias paths and stale bytes', t => {
   const value = fixture(t);
-  const source = packageCopy(value.root, '1.0.0');
+  const source = packageCopy(value.root, '4.0.0');
   const { manifest } = loadManifest(source);
   const omitted = structuredClone(manifest);
   omitted.files = omitted.files.filter(file => file.path !== 'skills/ready/ready.js');
@@ -86,7 +87,7 @@ test('manifest validation rejects omissions, alias paths and stale bytes', t => 
 
 test('deletion during copying never publishes a partial bundle', t => {
   const value = fixture(t);
-  const source = packageCopy(value.root, '1.0.0');
+  const source = packageCopy(value.root, '4.0.0');
   const registry = new Registry(value.store, { create: true });
   try {
     assert.throws(() => registry.transaction(() => capture(registry, source, { afterCopy: file => { if (file === '.claude-plugin/plugin.json') fs.unlinkSync(path.join(source, '.codex-plugin/plugin.json')); } })), /Cannot read complete/);
@@ -98,19 +99,19 @@ test('deletion during copying never publishes a partial bundle', t => {
 test('an unfinished run keeps its release after an update while other work uses the installed release', async t => {
   // Arrange
   const value = fixture(t);
-  const first = packageCopy(value.root, '1.0.0');
-  const second = packageCopy(value.root, '1.0.1');
+  const first = packageCopy(value.root, '4.0.0');
+  const second = packageCopy(value.root, '4.0.1');
   const { service, state } = simulatedService(value, first);
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   const created = await service.run(setup.registration, handover('owner', value.project));
   assert.equal(created.code, 0, created.stderr);
   const status = session => ({ session, project: value.project, entry: 'runtime', request: { action: 'status' } });
   const original = await service.resolve(setup.registration, status('owner'));
-  assert.equal(original.bundle.version, '1.0.0');
+  assert.equal(original.bundle.version, '4.0.0');
 
   // Act
   fs.rmSync(first, { recursive: true });
-  state.source = second; state.version = '1.0.1';
+  state.source = second; state.version = '4.0.1';
   const owner = await service.resolve(setup.registration, status('owner'));
   const other = await service.resolve(setup.registration, status('other'));
   const ready = await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
@@ -120,9 +121,9 @@ test('an unfinished run keeps its release after an update while other work uses 
   assert.equal(owner.bundle.identity, original.bundle.identity);
   assert.deepEqual(owner.boundBy, { kind: 'run', runId: JSON.parse(created.stdout).id });
   assert.equal(other.bundle.identity, original.bundle.identity, 'work on the run uses its release whichever session performs it');
-  assert.equal(ready.bundle.version, '1.0.1');
+  assert.equal(ready.bundle.version, '4.0.1');
   assert.equal(ready.boundBy, null);
-  assert.equal(creation.bundle.version, '1.0.1', 'a new run uses the installed release');
+  assert.equal(creation.bundle.version, '4.0.1', 'a new run uses the installed release');
   assert.equal(service.registry(registry => registry.get('session', sessionKey(setup.registration, 'owner'))).identity, creation.bundle.identity, 'the session lookup keeps the identity it last used');
   assert.ok(fs.existsSync(original.bundle.root), 'the copy that the run uses stays retained');
 });
@@ -130,7 +131,7 @@ test('an unfinished run keeps its release after an update while other work uses 
 test('Ready runs on untrusted hooks, runtime work needs no SessionStart and a disabled plugin refuses both', async t => {
   // Arrange
   const value = fixture(t);
-  const source = packageCopy(value.root, '1.0.0');
+  const source = packageCopy(value.root, '4.0.0');
   const { service, state } = simulatedService(value, source);
   const setup = await service.setup({ host: 'codex', profile: value.profile });
 
@@ -142,10 +143,10 @@ test('Ready runs on untrusted hooks, runtime work needs no SessionStart and a di
   const untrustedHandover = await service.run(setup.registration, handover('owner', value.project));
 
   // Assert
-  assert.equal(resolved.bundle.version, '1.0.0');
+  assert.equal(resolved.bundle.version, '4.0.0');
   assert.equal(exit.code, 0, exit.stderr);
   assert.deepEqual(JSON.parse(exit.stdout).structuralErrors, []);
-  assert.deepEqual(JSON.parse(exit.stdout).release, { mode: 'bound', version: '1.0.0' });
+  assert.deepEqual(JSON.parse(exit.stdout).release, { mode: 'bound', version: '4.0.0' });
   assert.equal(untrustedReady.code, 0, untrustedReady.stderr);
   assert.equal(untrustedHandover.code, 0, untrustedHandover.stderr);
   state.trusted = true; state.enabled = false;
@@ -155,7 +156,7 @@ test('Ready runs on untrusted hooks, runtime work needs no SessionStart and a di
 
 test('first-use preparation admits the real Ready parser and records only the session lookup', async t => {
   const value = fixture(t);
-  const { service, state } = simulatedService(value, packageCopy(value.root, '3.1.1'), '3.1.1');
+  const { service, state } = simulatedService(value, packageCopy(value.root, '4.1.1'), '4.1.1');
   state.trusted = false;
   let writes = 0;
   service.overrides.applyHooks = async () => { writes++; };
@@ -176,7 +177,7 @@ test('first-use preparation admits the real Ready parser and records only the se
 
 test('preparation repairs a missing locator without rewriting registered hooks', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   fs.unlinkSync(setup.locator);
   service.overrides.applyHooks = async () => { throw new Error('unexpected configuration write'); };
@@ -188,12 +189,12 @@ test('preparation repairs a missing locator without rewriting registered hooks',
 test('preparation after an update keeps the hook text and moves a session without an unfinished run to the installed release', async t => {
   // Arrange
   const value = fixture(t);
-  const { service, state } = simulatedService(value, packageCopy(value.root, '3.1.0'), '3.1.0');
+  const { service, state } = simulatedService(value, packageCopy(value.root, '4.1.0'), '4.1.0');
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   const original = service.registration(setup.registration);
   await service.resolve(setup.registration, { session: 'old', project: value.project, entry: 'ready' });
-  state.source = packageCopy(value.root, '3.1.1');
-  state.version = '3.1.1';
+  state.source = packageCopy(value.root, '4.1.1');
+  state.version = '4.1.1';
   service.overrides.applyHooks = async () => { throw new Error('upgrade must preserve hooks'); };
   const request = { host: 'codex', profile: value.profile, project: value.project, session: 'new', entry: 'ready' };
 
@@ -204,8 +205,8 @@ test('preparation after an update keeps the hook text and moves a session withou
   // Assert
   assert.equal(prepared.bootstrap, setup.bootstrap);
   assert.equal(path.relative(service.store, prepared.bootstrap).split(path.sep).join('/'), BOOTSTRAP);
-  assert.equal(prepared.version, '3.1.1');
-  assert.equal(old.bundle.version, '3.1.1');
+  assert.equal(prepared.version, '4.1.1');
+  assert.equal(old.bundle.version, '4.1.1');
   const registration = service.registration(setup.registration);
   assert.deepEqual(registration.definitions, original.definitions, 'the hook text does not change between releases');
   assert.equal(registration.baseBundle, old.bundle.key);
@@ -214,7 +215,7 @@ test('preparation after an update keeps the hook text and moves a session withou
 
 test('automatic preparation respects removal even if the locator was lost', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await service.remove(setup.registration);
   const request = { host: 'codex', profile: value.profile, project: value.project, session: 'new', entry: 'ready' };
@@ -226,7 +227,7 @@ test('automatic preparation respects removal even if the locator was lost', asyn
 
 test('a disabled plugin, disabled hooks or an unknown entry never trigger automatic setup, while a failed hook inspection does not refuse it', async t => {
   const value = fixture(t);
-  const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service, state } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const request = { host: 'codex', profile: value.profile, project: value.project, session: 'new', entry: 'ready' };
   state.enabled = false;
   await assert.rejects(service.prepare(request), /disabled fixture plugin/);
@@ -245,7 +246,7 @@ test('a disabled plugin, disabled hooks or an unknown entry never trigger automa
 
 test('Ready refuses explicitly disabled or missing registered hooks', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   // A removed registration and a deliberate opt-out are refused for different reasons and
   // recovered differently, so the read-only view names them separately too.
@@ -263,7 +264,7 @@ test('Ready refuses explicitly disabled or missing registered hooks', async t =>
 test('automatic preparation does not reinstall hooks that a user removed from a committed registration', async t => {
   // Arrange
   const value = fixture(t);
-  const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service, state } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   const applied = [];
   service.overrides.applyHooks = async pending => { applied.push(pending); };
@@ -283,7 +284,7 @@ test('automatic preparation does not reinstall hooks that a user removed from a 
 
 test('a concurrent removal prevents automatic registration from reviving Nightshift', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   const discover = service.dependencies.discover;
   service.dependencies.discover = async (...args) => {
@@ -296,7 +297,7 @@ test('a concurrent removal prevents automatic registration from reviving Nightsh
 
 test('automatic preparation resumes a first registration with real Claude hook inspection', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   service.overrides.applyHooks = async () => { throw new Error('interrupted before hooks'); };
   await assert.rejects(service.setup({ host: 'claude', profile: value.profile }), /interrupted before hooks/);
   const registration = (await service.status()).registrations[0];
@@ -314,9 +315,9 @@ test('automatic preparation resumes a first registration with real Claude hook i
 
 for (const interruption of ['applied-write', 'no-op']) test(`automatic recovery preserves native configuration after ${interruption}`, async t => {
   const value = fixture(t);
-  const first = packageCopy(value.root, '3.1.0');
-  const second = packageCopy(value.root, '3.1.1');
-  const { service, state } = simulatedService(value, first, '3.1.0');
+  const first = packageCopy(value.root, '4.1.0');
+  const second = packageCopy(value.root, '4.1.1');
+  const { service, state } = simulatedService(value, first, '4.1.0');
   const configuration = require('../internal/releases/host-config');
   const read = settingsReader();
   service.dependencies.inspectHooks = claudeInspection(configuration, read);
@@ -334,7 +335,7 @@ for (const interruption of ['applied-write', 'no-op']) test(`automatic recovery 
   const pending = structuredClone(service.registration(key).pending);
   assert.equal(!!pending.journal, interruption === 'applied-write');
   const appliedBytes = fs.readFileSync(settings);
-  state.source = second; state.version = '3.1.1';
+  state.source = second; state.version = '4.1.1';
   service.overrides.applyHooks = async () => { throw new Error('Recovery must not rewrite applied native hooks'); };
   const prepared = await service.prepare({ host: 'claude', profile: value.profile, project: value.project, session: 'recovery', entry: 'ready' });
   const recovered = service.registration(key);
@@ -347,7 +348,7 @@ for (const interruption of ['applied-write', 'no-op']) test(`automatic recovery 
 
 test('bound runtime state carries identity and blocks development mutations', async t => {
   const value = fixture(t);
-  const source = packageCopy(value.root, '1.0.0');
+  const source = packageCopy(value.root, '4.0.0');
   const { service } = simulatedService(value, source);
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await activate(service, setup.registration, value.project, 'owner');
@@ -363,7 +364,7 @@ test('bound runtime state carries identity and blocks development mutations', as
 
 test('the launcher refuses an unknown runtime action before launch and passes its operation deadline', async t => {
   const value = fixture(t);
-  const source = packageCopy(value.root, '1.0.0');
+  const source = packageCopy(value.root, '4.0.0');
   const { service } = simulatedService(value, source);
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await activate(service, setup.registration, value.project, 'owner');
@@ -396,24 +397,24 @@ test('the launcher refuses an unknown runtime action before launch and passes it
 
 test('initial capture may select a newer complete release after a missing-file failure', async t => {
   const value = fixture(t);
-  const first = packageCopy(value.root, '1.0.0');
-  const broken = packageCopy(value.root, '1.0.1');
-  const current = packageCopy(value.root, '1.0.2');
+  const first = packageCopy(value.root, '4.0.0');
+  const broken = packageCopy(value.root, '4.0.1');
+  const current = packageCopy(value.root, '4.0.2');
   const { service } = simulatedService(value, first);
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await activate(service, setup.registration, value.project, 'owner');
   fs.unlinkSync(path.join(broken, 'skills/ready/ready.js'));
   let attempts = 0;
-  service.dependencies.discover = async () => ++attempts === 1 ? { root: broken, version: '1.0.1' } : { root: current, version: '1.0.2' };
+  service.dependencies.discover = async () => ++attempts === 1 ? { root: broken, version: '4.0.1' } : { root: current, version: '4.0.2' };
   const result = await service.resolve(setup.registration, { session: 'owner', project: value.project });
   assert.equal(attempts, 2);
-  assert.equal(result.bundle.version, '1.0.2');
+  assert.equal(result.bundle.version, '4.0.2');
   assert.ok(fs.existsSync(path.join(result.bundle.root, MANIFEST_PATH)));
 });
 
 test('removed registration preserves existing resources and prevents new admission', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await activate(service, setup.registration, value.project, 'owner');
   const original = await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
@@ -430,7 +431,7 @@ test('a conflicting host locator is preserved before setup writes anything', asy
   const file = path.join(value.profile, 'nightshift-resources.json');
   const original = JSON.stringify({ schema: 1, store: path.join(value.root, 'other-store'), registration: 'another-registration', state: 'registered' });
   fs.writeFileSync(file, original);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   await assert.rejects(service.setup({ host: 'codex', profile: value.profile }), /already attached to another/);
   assert.equal(fs.readFileSync(file, 'utf8'), original);
   assert.equal(fs.existsSync(value.store), false);
@@ -439,7 +440,7 @@ test('a conflicting host locator is preserved before setup writes anything', asy
 test('Ready inspects host settings for its own project and runtime admission does not consult the hooks', async t => {
   // Arrange
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'claude', profile: value.profile });
   // Record the directory the shared resolver actually chooses, rather than restating its
   // rule here: a copy of the rule cannot fail when the rule itself regresses.
@@ -463,7 +464,7 @@ test('Ready inspects host settings for its own project and runtime admission doe
 test('runtime admission is not refused for the state of the hooks, while Ready refuses only disabled or removed hooks', async t => {
   // Arrange
   const value = fixture(t);
-  const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service, state } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   const runtime = { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'handover' } };
   const ready = { session: 'owner', project: value.project, entry: 'ready' };
@@ -479,16 +480,16 @@ test('runtime admission is not refused for the state of the hooks, while Ready r
     const resolved = await service.resolve(setup.registration, runtime);
 
     // Assert
-    assert.equal(resolved.bundle.version, '1.0.0', JSON.stringify(hooks));
+    assert.equal(resolved.bundle.version, '4.0.0', JSON.stringify(hooks));
     if (refusal) await assert.rejects(service.resolve(setup.registration, ready), refusal);
-    else assert.equal((await service.resolve(setup.registration, ready)).bundle.version, '1.0.0');
+    else assert.equal((await service.resolve(setup.registration, ready)).bundle.version, '4.0.0');
   }
 });
 
 test('the SessionStart owner lookup after /clear uses the full inspection budget and other hooks inspect no process', async t => {
   // Arrange
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'claude', profile: value.profile });
   const created = await service.run(setup.registration, handover('former', value.project, 'claude'));
   assert.equal(created.code, 0, created.stderr);
@@ -514,14 +515,53 @@ test('the SessionStart owner lookup after /clear uses the full inspection budget
   assert.ok(HOOK_INSPECTION_BUDGET_MS < INSPECTION_BUDGET_MS);
 });
 
+test('Ready looks up the asking process only beside another Claude Code session\'s running run, and then offers this window\'s run after /clear', async t => {
+  // Arrange
+  const value = fixture(t);
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
+  const setup = await service.setup({ host: 'claude', profile: value.profile });
+  let lookups = 0;
+  let owner = { pid: process.pid, created: 'fixture-native-controller', name: 'claude.exe' };
+  service.dependencies.nativeOwner = () => { lookups++; if (!owner) throw new Error('inspection failed'); return owner; };
+  const ready = async session => {
+    const exit = await service.run(setup.registration, { session, project: value.project, entry: 'ready' });
+    assert.equal(exit.code, 0, exit.stderr);
+
+    return { record: JSON.parse(exit.stdout).runState.records[0], lookups: [lookups, lookups = 0][0] };
+  };
+
+  // Act
+  const empty = await ready('former');
+  const created = await service.run(setup.registration, handover('former', value.project, 'claude'));
+  assert.equal(created.code, 0, created.stderr);
+  lookups = 0;
+  const own = await ready('former');
+  const cleared = await ready('cleared');
+  owner = { ...owner, created: 'another-window' };
+  const other = await ready('cleared');
+  owner = null;
+  const unknown = await ready('cleared');
+  owner = { pid: process.pid, created: 'fixture-native-controller', name: 'claude.exe' };
+  fs.writeFileSync(path.join(value.project, '.nightshift/runs', STORES.review), 'not a database');
+  const besideUnreadable = await ready('cleared');
+
+  // Assert
+  assert.deepEqual([besideUnreadable.record.pickup, besideUnreadable.record.clearedOwner, besideUnreadable.lookups], [{ offer: 'adopt' }, true, 1], 'an unreadable review store hides no running delivery');
+  assert.deepEqual([empty.record, empty.lookups], [undefined, 0]);
+  assert.deepEqual([own.record.pickup.reason, own.record.clearedOwner, own.lookups], ['owned-by-this-session', undefined, 0]);
+  assert.deepEqual([cleared.record.pickup, cleared.record.close, cleared.record.clearedOwner, cleared.lookups], [{ offer: 'adopt' }, { offer: 'close' }, true, 1]);
+  // The fixture's claim names no live process, so the ordinary liveness check, which run-overview.test.js covers, still offers the run.
+  for (const result of [other, unknown]) assert.deepEqual([result.record.clearedOwner, result.lookups], [undefined, 1]);
+});
+
 test('SessionStart names the release that serves the session: its unfinished run\'s release, otherwise the installed one', async t => {
   // Arrange
   const value = fixture(t);
-  const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service, state } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   const created = await service.run(setup.registration, handover('owner', value.project));
   assert.equal(created.code, 0, created.stderr);
-  state.source = packageCopy(value.root, '1.0.1'); state.version = '1.0.1';
+  state.source = packageCopy(value.root, '4.0.1'); state.version = '4.0.1';
   await service.resolve(setup.registration, { session: 'other', project: value.project, entry: 'ready' });
   const hook = new ReleaseService(value.store, service.overrides, { nativeHook: true });
   const start = session => hook.hook(setup.registration, { cwd: value.project, session_id: session, hook_event_name: 'SessionStart', source: 'startup' });
@@ -532,19 +572,19 @@ test('SessionStart names the release that serves the session: its unfinished run
 
   // Assert
   const named = (session, version) => new RegExp(`Nightshift native session: ${session}\\. Release: ${version.replaceAll('.', '[.]')}\\. Retained launcher: .+\\. Registration: ${setup.registration}\\.`);
-  assert.match(owner.hookSpecificOutput.additionalContext, named('owner', '1.0.0'));
-  assert.match(other.hookSpecificOutput.additionalContext, named('other', '1.0.1'));
+  assert.match(owner.hookSpecificOutput.additionalContext, named('owner', '4.0.0'));
+  assert.match(other.hookSpecificOutput.additionalContext, named('other', '4.0.1'));
   assert.ok(owner.hookSpecificOutput.additionalContext.includes(setup.bootstrap));
 });
 
 test('a hook whose working directory reaches the project through a junction routes by the canonical project root', async t => {
   // Arrange
   const value = fixture(t);
-  const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service, state } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'claude', profile: value.profile });
   const created = await service.run(setup.registration, handover('former', value.project, 'claude'));
   assert.equal(created.code, 0, created.stderr);
-  state.source = packageCopy(value.root, '1.0.1'); state.version = '1.0.1';
+  state.source = packageCopy(value.root, '4.0.1'); state.version = '4.0.1';
   await service.resolve(setup.registration, { session: 'other', project: value.project, entry: 'ready' });
   const linked = path.join(value.root, 'project-junction');
   fs.symlinkSync(value.project, linked, 'junction');
@@ -558,7 +598,7 @@ test('a hook whose working directory reaches the project through a junction rout
   await start('cleared');
 
   // Assert
-  assert.match(owner.hookSpecificOutput.additionalContext, /Nightshift native session: former\. Release: 1[.]0[.]0\./, 'the owner keeps the run\'s release');
+  assert.match(owner.hookSpecificOutput.additionalContext, /Nightshift native session: former\. Release: 4[.]0[.]0\./, 'the owner keeps the run\'s release');
   assert.deepEqual(ownerLookups, []);
   assert.deepEqual(lookups, ['claude'], 'a cleared session beside the running run looks up its process');
 });
@@ -566,7 +606,7 @@ test('a hook whose working directory reaches the project through a junction rout
 test('the hooks of a disabled plugin do nothing', async t => {
   // Arrange
   const value = fixture(t);
-  const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service, state } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   const created = await service.run(setup.registration, handover('owner', value.project));
   assert.equal(created.code, 0, created.stderr);
@@ -605,14 +645,14 @@ test('the launcher admits only cache-independent actions without a registration 
 test('the bootstrap at its one path starts the installed release\'s launcher after an update, for requests and hooks', async t => {
   // Arrange
   const value = fixture(t);
-  const first = packageCopy(value.root, '3.1.0');
-  const second = packageCopy(value.root, '3.1.1');
+  const first = packageCopy(value.root, '4.1.0');
+  const second = packageCopy(value.root, '4.1.1');
   // Each release's launcher only reports its version, so the output shows which release the bootstrap started.
-  for (const [source, version] of [[first, '3.1.0'], [second, '3.1.1']]) {
+  for (const [source, version] of [[first, '4.1.0'], [second, '4.1.1']]) {
     fs.writeFileSync(path.join(source, 'internal/releases/launcher.js'), `module.exports.route = async () => process.stdout.write(JSON.stringify({ routedVersion: '${version}' }));\n`);
     refreshPackage(source);
   }
-  const { service, state } = simulatedService(value, first, '3.1.0');
+  const { service, state } = simulatedService(value, first, '4.1.0');
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   const request = path.join(value.project, 'request.json');
   const route = (payload, input) => {
@@ -625,16 +665,16 @@ test('the bootstrap at its one path starts the installed release\'s launcher aft
   const before = route({ action: 'resolve', session: 'old', project: value.project, entry: 'ready' }).routedVersion;
 
   // Act
-  state.source = second; state.version = '3.1.1';
+  state.source = second; state.version = '4.1.1';
   await service.prepare({ host: 'codex', profile: value.profile, project: value.project, session: 'new', entry: 'ready' });
 
   // Assert
-  assert.equal(before, '3.1.0');
+  assert.equal(before, '4.1.0');
   assert.equal(service.registration(setup.registration).bootstrap, setup.bootstrap);
   assert.equal(path.relative(service.store, setup.bootstrap).split(path.sep).join('/'), BOOTSTRAP);
-  assert.equal(route({ action: 'resolve', session: 'old', project: value.project, entry: 'ready' }).routedVersion, '3.1.1');
-  assert.equal(route({ action: 'resolve', session: 'old', project: value.project, entry: 'runtime' }).routedVersion, '3.1.1');
-  assert.equal(route({}, JSON.stringify({ session_id: 'old', cwd: value.project, hook_event_name: 'SessionStart' })).routedVersion, '3.1.1');
+  assert.equal(route({ action: 'resolve', session: 'old', project: value.project, entry: 'ready' }).routedVersion, '4.1.1');
+  assert.equal(route({ action: 'resolve', session: 'old', project: value.project, entry: 'runtime' }).routedVersion, '4.1.1');
+  assert.equal(route({}, JSON.stringify({ session_id: 'old', cwd: value.project, hook_event_name: 'SessionStart' })).routedVersion, '4.1.1');
 });
 
 // Commitment 18: the bootstrap names a missing or unreadable request file without waiting for the caller to close a standard input it
@@ -642,7 +682,7 @@ test('the bootstrap at its one path starts the installed release\'s launcher aft
 test('the bootstrap refuses a missing or unreadable request file while the caller keeps standard input open', async t => {
   // Arrange
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   const refuse = bootstrapRefusal(t, setup.bootstrap, value.project);
   const piped = JSON.stringify({ action: 'run', entry: 'runtime', session: 'owner', project: value.project, request: { action: 'status' } });
@@ -668,7 +708,7 @@ test('the bootstrap refuses a missing or unreadable request file while the calle
 test('the bootstrap reports a request on standard input when the registration key is missing or malformed, outside hook mode', async t => {
   // Arrange
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   const refuse = bootstrapRefusal(t, setup.bootstrap, value.project);
   const piped = JSON.stringify({ action: 'run', entry: 'runtime', session: 'owner', project: value.project, request: { action: 'status' } });
@@ -709,7 +749,7 @@ function bootstrapRefusal(t, bootstrap, cwd) {
 test('status names the copy that each registration starts from', async t => {
   // Arrange
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   service.overrides.applyHooks = async () => { throw new Error('interrupted before hooks'); };
   await assert.rejects(service.setup({ host: 'claude', profile: value.profile }), /interrupted before hooks/);
@@ -728,7 +768,7 @@ test('status names the copy that each registration starts from', async t => {
 
 test('preparation reports a bounded busy condition while a live owner holds the registration', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   service.registry(registry => {
     const registration = registry.get('registration', setup.registration);
@@ -741,7 +781,7 @@ test('preparation reports a bounded busy condition while a live owner holds the 
 
 test('preparation refuses malformed and conflicting configuration before writing anything', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const key = registrationKey('codex', fs.realpathSync.native(value.profile));
   const locatorFile = path.join(value.profile, 'nightshift-resources.json');
   const request = { host: 'codex', profile: value.profile, project: value.project, session: 'new', entry: 'ready' };
@@ -798,7 +838,7 @@ for (const registryExists of [false, true]) {
     // Arrange
     const value = fixture(t);
     const { earlier, bootstrap, locatorFile } = earlierInstallation(value);
-    const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+    const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
     const applied = [];
     service.overrides.applyHooks = async pending => { applied.push(pending); };
     if (registryExists) {
@@ -835,21 +875,6 @@ test('the launcher prepares under the v4 store when the profile\'s locator names
 
   // Assert
   assert.deepEqual(stores, { earlier: defaultStore(), v4: value.store, none: defaultStore(), named: value.store });
-});
-
-test('preparation refuses a discovered release without administrative support before registering hooks', async t => {
-  const value = fixture(t);
-  const legacy = packageCopy(value.root, '3.1.0');
-  fs.unlinkSync(path.join(legacy, 'internal/releases/administration.js'));
-  const { payloadFiles, makeManifest, encodeManifest, MANIFEST_PATH } = require('../internal/releases/manifest');
-  const files = payloadFiles(legacy).filter(file => file !== 'internal/releases/administration.js');
-  fs.writeFileSync(path.join(legacy, MANIFEST_PATH), encodeManifest(makeManifest(files, file => fs.readFileSync(path.join(legacy, file)))));
-  const { service } = simulatedService(value, legacy, '3.1.0');
-  let writes = 0;
-  service.overrides.applyHooks = async () => { writes++; };
-  await assert.rejects(service.prepare({ host: 'codex', profile: value.profile, project: value.project, session: 'new', entry: 'ready' }), error => error.code === 'preparation-unavailable');
-  assert.equal(writes, 0, 'an unsupported release is refused before any hook registration');
-  assert.equal(fs.existsSync(path.join(value.profile, 'nightshift-resources.json')), false);
 });
 
 // A first setup that stops between creating registry.sqlite and committing its schema leaves version 0 with no tables. Any open
@@ -906,7 +931,7 @@ for (const owner of ['this profile', 'another profile', 'a captured bundle', 'an
     }
     db.close();
     const bytes = fs.readFileSync(registryFile);
-    const { service } = simulatedService({ ...value, store: earlier }, packageCopy(value.root, '1.0.0'));
+    const { service } = simulatedService({ ...value, store: earlier }, packageCopy(value.root, '4.0.0'));
     let writes = 0;
     service.overrides.applyHooks = async () => { writes++; };
 

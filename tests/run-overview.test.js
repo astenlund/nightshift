@@ -93,6 +93,23 @@ test('a running current delivery is reported and offered for adoption only once 
   assert.deepEqual(only(overview(f.root, { dependencies: f.dependencies }), 'delivery')[0].pickup, { offer: 'none', reason: 'controller-activity-unknown', message: 'The running source has no usable controller claim; stop it through its owner or preserve the blocked run' });
 });
 
+test('a requester in the former controller\'s own Claude Code process is offered the running run, and one in another process is not', async t => {
+  // Arrange
+  const f = await delivery(t);
+  const former = { host: 'claude', session: 'before-clear' };
+  replaceState(f.root, f.id, state => { state.controller = former; state.resourceMode = 'bound'; state.controllerClaim = { ...state.controllerClaim, controller: former }; });
+  const asked = context => only(overview(f.root, { context, dependencies: { ownerAlive: () => true } }), 'delivery')[0];
+  const cleared = { host: 'claude', session: 'after-clear' };
+
+  // Act
+  const same = asked({ ...cleared, requesterProcess: ownerProcess });
+  const refused = [asked(cleared), asked({ ...cleared, requesterProcess: { ...ownerProcess, created: '101' } }), asked({ ...cleared, host: 'codex', requesterProcess: ownerProcess })];
+
+  // Assert
+  assert.deepEqual([same.pickup, same.close, same.clearedOwner], [{ offer: 'adopt' }, { offer: 'close' }, true]);
+  for (const record of refused) assert.deepEqual([record.pickup.reason, record.close.reason, Object.hasOwn(record, 'clearedOwner')], ['controller-not-inactive', 'controller-not-inactive', false]);
+});
+
 test('a worker with active or uncertain work blocks the offer until saved termination evidence accounts for it', async t => {
   const f = await delivery(t);
   await f.call({ action: 'stop', kind: 'user-stop', reason: 'User paused the fixture' });

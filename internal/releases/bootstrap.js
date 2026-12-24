@@ -17,6 +17,9 @@ const HOOK_LOCK_WAIT_MS = 5000;
 // The one long wait of a Stop event, for the run store in the ownership read. It takes a third of the host's 60-second hook budget and
 // leaves the rest to the later connections of the Stop path, which each keep the five-second hook bound.
 const STOP_OWNER_WAIT_MS = 20000;
+// The oldest major version that v4 runs, and its refusal code, repeated from internal/releases/administration.js for the same reason.
+const OLDEST_MAJOR = 4;
+const OLDER_RELEASE_CODE = 'older-release-unsupported';
 const USAGE = `Call ${path.basename(__filename)} with the registration key and then the request file, or with the registration key and --hook for hook input on standard input`;
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -202,6 +205,8 @@ async function main() {
     requireValue(plan && path.resolve(plan.bootstrap) === fs.realpathSync.native(__filename), 'Nightshift bootstrap registration changed');
     const selectedRecord = readRecord(database, 'bundle', plan.baseBundle);
     const selected = verify(root, selectedRecord);
+    // 4.0.0 could save a 3.3.x copy here after a downgrade. Verification has tied the record's identity to the copy's manifest version.
+    requireValue(Number.parseInt(selectedRecord.identity, 10) >= OLDEST_MAJOR, `Nightshift ${selectedRecord.version} is older than version ${OLDEST_MAJOR}, whose launcher and records it cannot serve; install ${OLDEST_MAJOR}.0.0 or later, then use any Nightshift skill`, OLDER_RELEASE_CODE);
     const session = hook ? input.session_id : input.session;
     const leaseKey = randomUUID();
     const insertLease = () => database.prepare('INSERT INTO records(kind,key,value) VALUES(?,?,?)').run('operation', leaseKey, JSON.stringify({ schema: 1, kind: 'bootstrap', state: 'running', pid: process.pid, registration: registrationKey, session: session ?? null, bundle: selectedRecord.key }));

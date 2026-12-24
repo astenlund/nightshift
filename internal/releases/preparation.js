@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { registrationKey } = require('./registry');
 const { normalizeRuntimeTarget, projectRoot, requireConsistentRunId, requireValue, text } = require('./io');
-const { CHANGED_CONCURRENTLY, REMOVED_MESSAGE, ownerFree, pluginIdentity, publishBootstrap, supportsPreparation } = require('./administration');
+const { CHANGED_CONCURRENTLY, REMOVED_MESSAGE, ownerFree, pluginIdentity, publishBootstrap } = require('./administration');
 const { classifyHooks } = require('./host-config');
 const { earlierLocator } = require('./service');
 
@@ -37,11 +37,13 @@ async function prepare(service, request, locatorState) {
   await service.dependencies.isEnabled(request.host, profile, pluginId, project);
   // Only a deliberate opt-out of the hooks refuses preparation, and never for runtime work, which runs without them (commitment 11);
   // missing trust or registration is what setup repairs.
+  let hooksNeedSetup = false;
   const inspect = async registration => {
     const inspection = registration ? { ...registration, definitions: registration.definitions ?? registration.pending?.definitions ?? {} } : { host: request.host, profile, definitions: {} };
     try {
       const hooks = await service.dependencies.inspectHooks(inspection, project, { cache: service.settingsCache });
       const verdict = classifyHooks(hooks);
+      hooksNeedSetup = hooks.earlier === true || hooks.edited === true;
       if (verdict.state === 'disabled' && request.entry !== 'runtime') requireValue(false, verdict.code, verdict.message);
       return verdict;
     } catch (error) {
@@ -54,15 +56,22 @@ async function prepare(service, request, locatorState) {
     current = await service.recoverPending(key, project);
     verdict = await inspect(current);
   }
-  // Setup runs only for a registration that is missing or unfinished, which covers a first setup and the replacement of 3.3.x
-  // hooks, because a 3.3.x installation has no v4 registration for this key. Hooks that a user removed or edited in a committed
-  // registration are left for an explicit setup to reconcile: runtime work runs without them, and Ready refuses them.
-  if (!current || current.pending || current.state === 'preparing') {
-    await service.setup({ host: request.host, profile, pluginId, automatic: true, runtimeWork: request.entry === 'runtime', project });
+  // A registration that is missing or unfinished gets a complete setup. A committed one is repaired only as far as the request allows:
+  // any skill replaces the hooks that 3.3.x registered, which a restored host configuration can bring back, while only an explicit
+  // setup also restores hooks that a user may have removed. An edited hook is never overwritten: setup reports it as a conflict before
+  // it writes anything.
+  const explicit = request.entry === 'setup';
+  const unfinished = !current || current.pending || current.state === 'preparing';
+  let hookRepair = null;
+  if (unfinished || verdict.state !== 'disabled' && (hooksNeedSetup || explicit && verdict.state === 'unconfigured')) {
+    const restoreMissing = explicit || current?.state !== 'registered';
+    ({ hookRepair = null } = await service.setup({ host: request.host, profile, pluginId, automatic: true, restoreMissing, runtimeWork: request.entry === 'runtime', project }));
     current = service.registration(key);
+  } else if (explicit && verdict.state === 'unavailable') {
+    // An explicit setup restores missing hooks, so it says when it could not find out whether any are missing.
+    hookRepair = { code: verdict.code, message: verdict.message };
   }
   await service.captureCurrent(current, undefined, (registry, bundle) => {
-    requireValue(supportsPreparation(bundle.root), 'preparation-unavailable', 'The enabled Nightshift release does not support automatic preparation; use its matching installed skill');
     const saved = registry.get('registration', key);
     requireValue(saved?.state === 'registered' && !saved.pending, 'release-registration-changed', CHANGED_CONCURRENTLY);
     // The bootstrap keeps its one path, so the registered hooks need no renewed trust.
@@ -77,7 +86,7 @@ async function prepare(service, request, locatorState) {
   service.publishLocator(registration);
   const base = service.registry(registry => require('./bundles').verifiedRecord(registry, registration.baseBundle));
   const warning = olderReleaseWarning(resolved, base);
-  return { state: 'prepared', registration: key, bootstrap: registration.bootstrap, root: resolved.bundle.root, identity: resolved.bundle.identity, version: resolved.bundle.version, ...(warning ? { warning } : {}) };
+  return { state: 'prepared', registration: key, bootstrap: registration.bootstrap, root: resolved.bundle.root, identity: resolved.bundle.identity, version: resolved.bundle.version, ...(warning ? { warning } : {}), ...(hookRepair ? { hookRepair } : {}) };
 }
 
 function olderVersion(version, than) {

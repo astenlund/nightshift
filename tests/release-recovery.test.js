@@ -45,7 +45,7 @@ function deliveryStore(project) {
 
 for (const host of ['codex', 'claude']) test('the bundled notice warns the owner of a running run only when the host setup is missing, for ' + host, async t => {
   const value = fixture(t);
-  const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service, state } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host, profile: value.profile });
   await activate(service, setup.registration, value.project, 'owner');
   const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: HANDOVER });
@@ -65,7 +65,7 @@ for (const host of ['codex', 'claude']) test('the bundled notice warns the owner
 
 test('an operation whose processes were not reclaimed keeps its lease until they end', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await activate(service, setup.registration, value.project, 'owner');
   const execute = service.dependencies.runContained;
@@ -95,7 +95,7 @@ test('an operation whose processes were not reclaimed keeps its lease until they
 
 test('development verification is explicit and genuine bound helpers still inherit context', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await activate(service, setup.registration, value.project, 'owner');
   const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: HANDOVER });
@@ -162,7 +162,7 @@ test('private probes isolate controller bindings and preserve the parent environ
 
 test('configuration written before registration commit can be reconciled on setup retry', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   service.overrides.applyHooks = async (plan, profile, remove, record) => {
     record({ type: 'codex', marker: 'written-before-commit' });
     throw new Error('after configuration write');
@@ -183,7 +183,7 @@ test('configuration written before registration commit can be reconciled on setu
 
 test('a failed locator publication preserves registration and is repaired by setup retry', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const publish = service.publishLocator;
   service.publishLocator = () => { throw new Error('locator unavailable'); };
   await assert.rejects(service.setup({ host: 'codex', profile: value.profile }), /locator unavailable/);
@@ -196,7 +196,7 @@ test('a failed locator publication preserves registration and is repaired by set
 
 for (const retry of ['remove', 'setup']) test('an interrupted removal is completed when recovered through ' + retry, async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await activate(service, setup.registration, value.project, 'owner');
   const apply = service.dependencies.applyHooks;
@@ -224,7 +224,7 @@ for (const retry of ['remove', 'setup']) test('an interrupted removal is complet
 
 test('removing an absent profile marks the registration removed and its hooks inert', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await activate(service, setup.registration, value.project, 'owner');
   assert.equal(path.dirname(fs.realpathSync.native(value.profile)), value.root);
@@ -238,13 +238,13 @@ test('removing an absent profile marks the registration removed and its hooks in
 
 test('new-session creation selects the installed release after a completed run', async t => {
   const value = fixture(t);
-  const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service, state } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await activate(service, setup.registration, value.project, 'previous');
   const original = await service.resolve(setup.registration, { session: 'previous', project: value.project, entry: 'ready' });
   service.dependencies.readRun = () => ({ id: 'completed-run', controller: { session: 'previous' }, status: 'complete', workers: [], resources: { identity: original.binding.identity } });
-  state.source = packageCopy(value.root, '1.0.1');
-  state.version = '1.0.1';
+  state.source = packageCopy(value.root, '4.0.1');
+  state.version = '4.0.1';
   await activate(service, setup.registration, value.project, 'next');
   const next = await service.resolve(setup.registration, { session: 'next', project: value.project, entry: 'ready' });
   assert.notEqual(next.binding.identity, original.binding.identity);
@@ -255,7 +255,7 @@ test('new-session creation selects the installed release after a completed run',
 
 test('bound runtime observations remain admitted while a dispatch holds its lease', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await activate(service, setup.registration, value.project, 'owner');
   await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
@@ -343,7 +343,7 @@ function throughBootstrap(value, setup, name, request) {
 
 test('read-only runtime calls wait out a registry write lock held past the earlier five-second bound', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await activate(service, setup.registration, value.project, 'owner');
   await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
@@ -383,7 +383,7 @@ test('read-only runtime calls wait out a registry write lock held past the earli
 // session.
 for (const caller of ['release hook', 'bundled notice']) test(`the ${caller} of an unrelated session ${caller === 'bundled notice' ? 'does not wait for' : 'does nothing during'} a run store commit`, async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await activate(service, setup.registration, value.project, 'owner');
   await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
@@ -406,7 +406,7 @@ for (const caller of ['release hook', 'bundled notice']) test(`the ${caller} of 
 
 test('the hook bootstrap waits out a busy registry for a running run\'s owner, while other hooks do not wait', async t => {
   const value = fixture(t);
-  const source = packageCopy(value.root, '1.0.0');
+  const source = packageCopy(value.root, '4.0.0');
   fs.copyFileSync(path.join(__dirname, 'fixtures/releases/hook-launcher.cjs'), path.join(source, 'internal/releases/launcher.js'));
   refreshPackage(source);
   const { service } = simulatedService(value, source);
@@ -458,7 +458,7 @@ test('the hook bootstrap waits out a busy registry for a running run\'s owner, w
 for (const holdMs of [3000, 8000]) test(`the hook bootstrap waits out a run store commit of ${holdMs / 1000} seconds for the owner's Stop, so a busy registry still gets its wait and the turn its reminder`, async t => {
   // Arrange
   const value = fixture(t);
-  const source = packageCopy(value.root, '1.0.0');
+  const source = packageCopy(value.root, '4.0.0');
   fs.copyFileSync(path.join(__dirname, 'fixtures/releases/hook-launcher.cjs'), path.join(source, 'internal/releases/launcher.js'));
   refreshPackage(source);
   const { service } = simulatedService(value, source);
@@ -490,7 +490,7 @@ for (const holdMs of [3000, 8000]) test(`the hook bootstrap waits out a run stor
 test('the release hook gives a Stop\'s ownership read the run store wait and other hooks none', async t => {
   // Arrange
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   const waits = {};
   let event;
@@ -508,7 +508,7 @@ test('the release hook gives a Stop\'s ownership read the run store wait and oth
 test('the release hook reports a failure to a Stop whose ownership read failed and stays quiet for a known non-owner', async t => {
   // Arrange
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   const base = service.registry(registry => registry.get('bundle', registry.get('registration', setup.registration).baseBundle));
   fs.appendFileSync(path.join(base.root, 'internal/runtime/hook.js'), '\n');
@@ -532,7 +532,7 @@ test('the release hook reports a failure to a Stop whose ownership read failed a
 test('the release hook continues a known owner\'s Stop that contention kept from its saved state only once enablement is checked', async t => {
   // Arrange
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   const stop = { cwd: value.project, session_id: 'owner', hook_event_name: 'Stop' };
   const locked = () => { throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 }); };
@@ -564,7 +564,7 @@ test('the release hook continues a known owner\'s Stop that contention kept from
 // A package copy whose launcher routes a native hook into its real release service as tests/fixtures/releases/hook-launcher.cjs does,
 // with the plugin enabled or, when `enabled` is false, disabled, so that the service's enablement check refuses the hook.
 function hookLauncherCopy(value, enabled = true) {
-  const source = packageCopy(value.root, '1.0.0');
+  const source = packageCopy(value.root, '4.0.0');
   const launcher = fs.readFileSync(path.join(__dirname, 'fixtures/releases/hook-launcher.cjs'), 'utf8');
   const enablement = 'discover: async () => ({}),';
   assert.ok(launcher.includes(enablement), 'the hook launcher fixture stubs discovery, which the enablement check uses');
@@ -626,7 +626,7 @@ test('the hook bootstrap leaves a disabled plugin\'s Stop inert while the regist
 test('the release hook counts a contended Stop as a reminder and ends the turn once the reminders are spent', async t => {
   // Arrange
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
   const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: HANDOVER });
@@ -667,7 +667,7 @@ test('the release hook counts a contended Stop as a reminder and ends the turn o
 test('a contended Stop uses up the owner\'s recorded wait, so the next Stop is reminded', async t => {
   // Arrange
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
   const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: HANDOVER });
@@ -701,7 +701,7 @@ test('a contended Stop uses up the owner\'s recorded wait, so the next Stop is r
 test('the release hook counts contended Stops against the token it reads from a store that contention left readable', async t => {
   // Arrange
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
   const created = await service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: HANDOVER });
@@ -728,7 +728,7 @@ test('the release hook counts contended Stops against the token it reads from a 
 
 test('an operation reads only its own project\'s runs, however many bindings name other projects', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   // Every binding names a second project too, which the operation cannot change.
   const other = path.join(value.root, 'other');
@@ -743,7 +743,7 @@ test('an operation reads only its own project\'s runs, however many bindings nam
   assert.equal(created.code, 0, created.stderr);
 
   const reads = [];
-  for (const method of ['readRunStore', 'readRun']) {
+  for (const method of ['readReviewStore', 'readRun']) {
     const read = service.dependencies[method];
     service.dependencies[method] = (root, ...rest) => { reads.push(`${method} ${path.basename(root)}`); return read(root, ...rest); };
   }
@@ -757,7 +757,7 @@ test('an operation reads only its own project\'s runs, however many bindings nam
 
 test('blocking registry connections wait the longer bound while hook connections keep theirs', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   await service.setup({ host: 'codex', profile: value.profile });
   const timeout = (target, options) => target.registry(registry => registry.db.prepare('PRAGMA busy_timeout').get().timeout, options);
   const hookService = new ReleaseService(value.store, service.overrides, { nativeHook: true });
@@ -786,14 +786,14 @@ test('an operation that continues an unfinished run uses its release, and every 
   ]) {
     await t.test(scenario.name, async t => {
       const value = fixture(t);
-      const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+      const { service, state } = simulatedService(value, packageCopy(value.root, '4.0.0'));
       const setup = await service.setup({ host: 'codex', profile: value.profile });
       await activate(service, setup.registration, value.project, 'previous');
       const original = await service.resolve(setup.registration, { session: 'previous', project: value.project, entry: 'ready' });
       const selections = [];
       service.dependencies.readRun = (root, id) => { selections.push(id); return { id: previousId, controller: { session: 'previous' }, status: scenario.status, acceptance: { handoverId: 'accepted' }, tasks: [{ status: 'complete' }], workers: scenario.workers ?? [], resources: { identity: original.binding.identity } }; };
-      state.source = packageCopy(value.root, '1.0.1');
-      state.version = '1.0.1';
+      state.source = packageCopy(value.root, '4.0.1');
+      state.version = '4.0.1';
       const session = scenario.session ?? 'next';
       const selected = await service.resolve(setup.registration, { session, project: value.project, entry: 'runtime', ...(scenario.runId !== undefined ? { runId: scenario.runId } : {}), request: scenario.request });
       assert.equal(selected.bundle.identity === original.binding.identity, scenario.pinned);
@@ -806,7 +806,7 @@ test('an operation that continues an unfinished run uses its release, and every 
 
 test('a waiting observer does not prevent a later writer and both retain leases', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await activate(service, setup.registration, value.project, 'owner');
   await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
@@ -826,7 +826,7 @@ test('a waiting observer does not prevent a later writer and both retain leases'
 
 test('bound creation after admitted completion saves the new release, keeps history and leaves the old copy in place', async t => {
   const value = fixture(t);
-  const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'));
+  const { service, state } = simulatedService(value, packageCopy(value.root, '4.0.0'));
   const setup = await service.setup({ host: 'codex', profile: value.profile });
   await activate(service, setup.registration, value.project, 'previous');
   const create = { action: 'handover', mechanism: fixtureContinuation(), objective: 'fixture', authority: 'test', tasks: [{ id: 'reflection', title: 'Reflection', kind: 'lore', agreement: { source: 'test', outcome: 'Reflect without instruction proposals' } }] };
@@ -839,8 +839,8 @@ test('bound creation after admitted completion saves the new release, keeps hist
   });
   const original = readRun(value.project);
   const originalCopy = (await service.status()).bundles.find(bundle => bundle.identity === original.resources.identity);
-  state.source = packageCopy(value.root, '1.0.1');
-  state.version = '1.0.1';
+  state.source = packageCopy(value.root, '4.0.1');
+  state.version = '4.0.1';
   await activate(service, setup.registration, value.project, 'next');
   const next = await service.resolve(setup.registration, { session: 'next', project: value.project, entry: 'ready' });
   const second = await service.run(setup.registration, { session: 'next', project: value.project, entry: 'runtime', request: create });

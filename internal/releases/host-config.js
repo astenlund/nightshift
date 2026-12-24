@@ -30,37 +30,67 @@ function groups(value, event) {
   return result;
 }
 
+// `bare` says that the hook's group has no field of its own, such as a matcher. Codex can report an unset field as null.
 function flatten(hooks, event) {
-  return groups(hooks, event).flatMap((group, groupIndex) => group.hooks.map((definition, index) => ({ definition, groupIndex, index })));
+  return groups(hooks, event).flatMap((group, groupIndex) => {
+    const bare = Object.entries(group).every(([field, value]) => field === 'hooks' || value === null || value === undefined);
+
+    return group.hooks.map((definition, index) => ({ definition, groupIndex, index, bare }));
+  });
 }
 
+// The launcher path that 3.3.x registered: a folder that carries a content hash and, when that folder's file had been changed, a random
+// suffix. The v4 path is recognized because it equals the expected definition, and a path of any other form is the user's own.
+const EARLIER_LAUNCHER = /[\\/]launchers[\\/][a-f0-9]{64}(?:-[a-f0-9-]{36})?[\\/]bootstrap\.js$/i;
+
 // A hook an earlier release registered for the same registration: it is the definition this release writes, except that it names
-// another bootstrap.js. Setup replaces it (.nightshift/specs/store-v4-cut.md, commitment 17). A definition that differs in any other
+// a launcher of 3.3.x. Setup replaces it (.nightshift/specs/store-v4-cut.md, commitment 17). A definition that differs in any other
 // field, such as a timeout the user changed, is an edited hook, which setup reports as a conflict to reconcile.
 function earlierOwned(definition, expected) {
   if (definition?.type !== 'command' || expected?.type !== 'command') return false;
   if (Array.isArray(expected.args)) {
     const bootstrap = Array.isArray(definition.args) ? definition.args[0] : undefined;
 
-    return /bootstrap\.js$/i.test(String(bootstrap)) && bootstrap !== expected.args[0] && isDeepStrictEqual({ ...definition, args: [expected.args[0], ...definition.args.slice(1)] }, expected);
+    return EARLIER_LAUNCHER.test(String(bootstrap)) && isDeepStrictEqual({ ...definition, args: [expected.args[0], ...definition.args.slice(1)] }, expected);
   }
   const key = expected.command.split(' ').at(-2);
-  const pattern = /^node "[^"]+bootstrap\.js" ([a-f0-9]{64}) --hook$/i;
+  const pattern = /^node "([^"]+)" ([a-f0-9]{64}) --hook$/i;
   const match = pattern.exec(definition.command ?? '');
 
-  return Boolean(match) && match[1] === key && definition.command !== expected.command && isDeepStrictEqual({ ...definition, command: expected.command }, expected);
+  return Boolean(match) && EARLIER_LAUNCHER.test(match[1]) && match[2] === key && isDeepStrictEqual({ ...definition, command: expected.command }, expected);
+}
+
+function hasEarlierHook(hooks, definitions) {
+  return Object.entries(definitions).some(([event, expected]) => flatten(hooks, event).some(item => earlierOwned(item.definition, expected)));
 }
 
 function owned(definition, expected, previous) {
   return isDeepStrictEqual(definition, expected) || earlierOwned(definition, expected) || (Array.isArray(previous) ? previous.some(item => isDeepStrictEqual(definition, item)) : previous && isDeepStrictEqual(definition, previous));
 }
 
-function planHooks(currentHooks, desired, previous, remove, sourcePath, nativeHooks = []) {
+// Whether the user edited an event's Nightshift hook: its definition carries the registration key but differs from every definition that
+// Nightshift writes, or its group has a field such as a matcher, which Nightshift never writes. Removal takes the whole hook away, so it
+// ignores the group.
+function editedHook(hooks, event, expected, previous, remove = false) {
+  const marker = expected.args?.[1] ?? expected.command.split(' ').at(-2);
+
+  return flatten(hooks, event).some(item => (owned(item.definition, expected, previous) ? !remove && !item.bare : JSON.stringify(item.definition).includes(marker)));
+}
+
+function hasEditedHook(hooks, definitions) {
+  return Object.entries(definitions).some(([event, expected]) => editedHook(hooks, event, expected));
+}
+
+// Without `restoreMissing`, the plan replaces the hooks an earlier release registered and leaves an event that has no Nightshift hook
+// without one, because the user may have removed it.
+function planHooks(currentHooks, desired, previous, remove, sourcePath, nativeHooks = [], restoreMissing = true) {
   const hooks = structuredClone(currentHooks ?? {});
   const states = structuredClone(hooks.state ?? {});
   const survivors = [];
   // Every definition the plan treats as Nightshift's own, which the write keeps or replaces.
   const ownedDefinitions = [];
+  // The events whose hook the planned configuration holds.
+  const registered = [];
   for (const event of Object.keys(EVENTS)) {
     const before = flatten(hooks, event);
     const expected = desired[event];
@@ -68,9 +98,9 @@ function planHooks(currentHooks, desired, previous, remove, sourcePath, nativeHo
     const matches = before.filter(item => owned(item.definition, expected, oldExpected));
     ownedDefinitions.push(...matches.map(item => item.definition));
     requireValue(matches.filter(item => isDeepStrictEqual(item.definition, expected)).length <= 1, 'hook-configuration-conflict', `Multiple owned ${event} hook entries require reconciliation`);
-    const marker = expected.args?.[1] ?? expected.command.split(' ').at(-2);
-    requireValue(!before.some(item => JSON.stringify(item.definition).includes(marker) && !owned(item.definition, expected, oldExpected)), 'hook-configuration-conflict', `An owned ${event} hook was edited`);
-    if (remove && matches.length === 0) continue;
+    requireValue(!editedHook(hooks, event, expected, oldExpected, remove), 'hook-configuration-conflict', `An owned ${event} hook was edited`);
+    if ((remove || !restoreMissing) && matches.length === 0) continue;
+    if (!remove) registered.push(event);
     const maps = [];
     const afterGroups = [];
     for (const [groupIndex, group] of groups(hooks, event).entries()) {
@@ -112,7 +142,7 @@ function planHooks(currentHooks, desired, previous, remove, sourcePath, nativeHo
     }
   }
   if (sourcePath && (!remove || Object.hasOwn(currentHooks ?? {}, 'state') || Object.keys(states).length > 0)) hooks.state = states;
-  return { hooks, survivors, owned: ownedDefinitions };
+  return { hooks, survivors, owned: ownedDefinitions, registered };
 }
 
 function codexOperationOptions(profile, cwd, options = {}) {
@@ -130,6 +160,10 @@ async function codexSnapshot(profile, cwd, options = {}) {
     requireValue(Array.isArray(listing.data) && listing.data.every(entry => Array.isArray(entry.hooks) && entry.errors?.length === 0), 'hook-trust-unverified', 'Native Codex hook listing is incomplete');
     return { file: layer.name.file, version: layer.version, hooks: layer.config.hooks ?? {}, native: listing.data.flatMap(entry => entry.hooks).filter(hook => hook.source === 'user' && path.relative(layer.name.file, hook.sourcePath) === '') };
   }, codexOperationOptions(profile, cwd, options));
+}
+
+function writeCodexHooks(profile, context, snapshot, hooks, options) {
+  return withCodex(profile, context, request => request('config/batchWrite', { filePath: snapshot.file, expectedVersion: snapshot.version, reloadUserConfig: true, edits: [{ keyPath: 'hooks', value: hooks, mergeStrategy: 'replace' }] }), codexOperationOptions(profile, context, options));
 }
 
 function claudeSnapshot(profile) {
@@ -187,14 +221,26 @@ function classifyHooks(nativeState) {
 async function inspectHooks(registration, cwd, options = {}) {
   const context = inspectionContext(cwd, options);
   if (registration.host === 'codex') {
-    const snapshot = await codexSnapshot(registration.profile, context, options);
+    const snapshot = await (options.readSnapshot ?? codexSnapshot)(registration.profile, context, options);
     const entries = Object.entries(registration.definitions).map(([event, definition]) => snapshot.native.filter(item => item.eventName === EVENTS[event] && item.command === definition.command));
-    return { configured: entries.every(items => items.length === 1), disabled: entries.some(items => items.some(item => item.enabled === false)), usable: entries.every(items => items.length === 1 && items[0].enabled && items[0].trustStatus === 'trusted'), entries: entries.flat().map(item => ({ key: item.key, currentHash: item.currentHash, trustStatus: item.trustStatus, enabled: item.enabled })) };
+    return { configured: entries.every(items => items.length === 1), earlier: hasEarlierHook(snapshot.hooks, registration.definitions), edited: hasEditedHook(snapshot.hooks, registration.definitions), disabled: entries.some(items => items.some(item => item.enabled === false)), usable: entries.every(items => items.length === 1 && items[0].enabled && items[0].trustStatus === 'trusted'), entries: entries.flat().map(item => ({ key: item.key, currentHash: item.currentHash, trustStatus: item.trustStatus, enabled: item.enabled })) };
   }
   const snapshot = claudeSnapshot(registration.profile);
   const configured = Object.entries(registration.definitions).every(([event, definition]) => flatten(snapshot.hooks, event).filter(item => isDeepStrictEqual(item.definition, definition)).length === 1);
   const disabled = await claudeHooksDisabled(registration.profile, context, options);
-  return { configured, disabled, usable: !disabled && configured, entries: [] };
+  return { configured, earlier: hasEarlierHook(snapshot.hooks, registration.definitions), edited: hasEditedHook(snapshot.hooks, registration.definitions), disabled, usable: !disabled && configured, entries: [] };
+}
+
+// Whether an interrupted write reached settings.json. A write that never did is planned again rather than replayed, as on Codex, because
+// the release that staged it may have missed an edit that this release reports as a conflict.
+function reconcileClaudeJournal(journal) {
+  requireClaudeJournal(journal);
+  const { bytes } = claudeSnapshot(journal.profile);
+  const current = bytes ? digest(bytes) : null;
+  if (current === journal.nextHash) return 'written';
+  requireValue(current === journal.expectedHash, 'configuration-conflict', 'Claude settings differ from both saved states; retained recovery files preserve the original and planned bytes');
+
+  return 'not-written';
 }
 
 async function reconcileCodexJournal(registration, cwd, options = {}) {
@@ -210,9 +256,12 @@ async function reconcileCodexJournal(registration, cwd, options = {}) {
   const readSnapshot = options.readSnapshot ?? codexSnapshot;
   const snapshot = await readSnapshot(registration.profile, recorded && fs.existsSync(recorded) ? recorded : inspectionContext(cwd, options), options);
   if (snapshot.version === pending.journal.expectedVersion) return 'not-written';
+  // A journal without `registered` was written by 4.0.0, whose setup always registered every hook.
+  const registered = pending.remove ? [] : pending.journal.registered ?? Object.keys(pending.definitions);
   const matches = Object.entries(pending.definitions).every(([event, definition]) => {
     const count = flatten(snapshot.hooks, event).filter(item => isDeepStrictEqual(item.definition, definition)).length;
-    return pending.remove ? count === 0 : count === 1;
+
+    return count === (registered.includes(event) ? 1 : 0);
   });
   requireValue(matches, 'configuration-conflict', 'Interrupted Codex configuration does not match its prepared result');
   for (const survivor of pending.journal.survivors) {
@@ -225,18 +274,19 @@ async function reconcileCodexJournal(registration, cwd, options = {}) {
 async function applyHooks(registration, cwd, remove = false, beforeWrite = () => {}, options = {}) {
   const context = inspectionContext(cwd, options);
   if (registration.host === 'codex') {
-    const snapshot = await (options.readSnapshot ?? codexSnapshot)(registration.profile, context, options);
-    const plan = planHooks(snapshot.hooks, registration.definitions, registration.previousDefinitions, remove, snapshot.file, snapshot.native);
+    const readSnapshot = options.readSnapshot ?? codexSnapshot;
+    const snapshot = await readSnapshot(registration.profile, context, options);
+    const plan = planHooks(snapshot.hooks, registration.definitions, registration.previousDefinitions, remove, snapshot.file, snapshot.native, registration.restoreMissing);
     if (registration.automatic) {
       // The opt-out guard sees every definition the write treats as Nightshift's own, a 3.3.x hook that it replaces included (commitment 13).
       const commands = [...[registration.definitions, ...(registration.previousDefinitions ?? [])].flatMap(definitions => Object.values(definitions)), ...plan.owned].map(definition => definition.command);
       requireValue(!snapshot.native.some(item => commands.includes(item.command) && item.enabled === false), 'nightshift-disabled', DISABLED_MESSAGE);
     }
     if (isDeepStrictEqual(snapshot.hooks, plan.hooks)) return;
-    beforeWrite({ type: 'codex', expectedVersion: snapshot.version, survivors: plan.survivors, context });
-    await withCodex(registration.profile, context, request => request('config/batchWrite', { filePath: snapshot.file, expectedVersion: snapshot.version, reloadUserConfig: true, edits: [{ keyPath: 'hooks', value: plan.hooks, mergeStrategy: 'replace' }] }), codexOperationOptions(registration.profile, context, options));
+    beforeWrite({ type: 'codex', expectedVersion: snapshot.version, survivors: plan.survivors, registered: plan.registered, context });
+    await (options.writeHooks ?? writeCodexHooks)(registration.profile, context, snapshot, plan.hooks, options);
     // The survivor comparison is only meaningful against the same listing scope.
-    const after = await codexSnapshot(registration.profile, context, options);
+    const after = await readSnapshot(registration.profile, context, options);
     for (const survivor of plan.survivors) {
       const current = after.native.find(item => item.key === survivor.key);
       requireValue(current && current.currentHash === survivor.currentHash && current.trustStatus === survivor.trustStatus && current.enabled === survivor.enabled, 'hook-trust-conflict', 'A surviving user hook changed identity or trust during configuration');
@@ -245,7 +295,7 @@ async function applyHooks(registration, cwd, remove = false, beforeWrite = () =>
   }
   const snapshot = claudeSnapshot(registration.profile);
   if (registration.automatic) requireValue(await claudeHooksDisabled(registration.profile, context, options) === false, 'nightshift-disabled', DISABLED_MESSAGE);
-  const plan = planHooks(snapshot.hooks, registration.definitions, registration.previousDefinitions, remove, null);
+  const plan = planHooks(snapshot.hooks, registration.definitions, registration.previousDefinitions, remove, null, [], registration.restoreMissing);
   if (isDeepStrictEqual(snapshot.hooks, plan.hooks)) return;
   const bytes = Buffer.from(JSON.stringify({ ...snapshot.value, hooks: plan.hooks }, null, 2) + '\r\n');
   const nonce = randomUUID();
@@ -259,15 +309,19 @@ async function applyHooks(registration, cwd, remove = false, beforeWrite = () =>
   recoverClaude(journal, cwd);
 }
 
-function recoverClaude(journal, cwd) {
+function requireClaudeJournal(journal) {
   requireValue(journal.type === 'claude' && path.dirname(journal.target) === journal.profile && path.basename(journal.target) === 'settings.json', 'invalid-settings-journal', 'Invalid Claude settings recovery journal');
   for (const file of [journal.next, journal.backup].filter(Boolean)) requireValue(path.dirname(file) === journal.profile && /^\.nightshift-[a-f0-9-]{36}\.(?:next|backup)$/.test(path.basename(file)), 'invalid-settings-journal', 'Recovery file escaped its profile');
+}
+
+function recoverClaude(journal, cwd) {
+  requireClaudeJournal(journal);
   const request = path.join(journal.profile, `.nightshift-${randomUUID()}.request.json`);
   writeNew(request, JSON.stringify(journal) + '\r\n');
   try {
     const pwsh = resolveTrustedExecutable({ root: cwd, basename: 'pwsh.exe' });
     const result = spawnSync(pwsh, ['-NoProfile', '-File', path.join(__dirname, 'settings-write.ps1'), '-RequestFile', request], { windowsHide: true, timeout: 15000, maxBuffer: 1024 * 1024 });
-    requireValue(!result.error && result.status === 0, 'configuration-conflict', 'Claude settings could not be safely written; retained recovery files preserve the original and planned bytes');
+    requireValue(!result.error && result.status === 0, 'configuration-conflict', 'Claude settings could not be safely written');
   } finally { fs.unlinkSync(request); }
 }
 
@@ -281,4 +335,4 @@ function discardJournal(journal) {
   }
 }
 
-module.exports = { EVENTS, applyHooks, classifyHooks, claudeHooksDisabled, claudeSnapshot, codexSnapshot, definitions, discardJournal, flatten, inspectHooks, inspectionContext, planHooks, reconcileCodexJournal, recoverClaude };
+module.exports = { EVENTS, applyHooks, classifyHooks, claudeHooksDisabled, claudeSnapshot, codexSnapshot, definitions, discardJournal, flatten, inspectHooks, inspectionContext, planHooks, reconcileClaudeJournal, reconcileCodexJournal, recoverClaude };

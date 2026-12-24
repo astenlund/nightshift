@@ -125,19 +125,31 @@ function workerTermination(root, worker, state, dependencies = {}, nativePath) {
   return null;
 }
 
-// Read-only: Ready runs it with an empty request to decide whether to offer adoption, so it never changes the state.
-// Request validation by nativeEvidenceRequests still throws; only inactivity that cannot be proven is an ineligible verdict.
 // Whether a live former controller process is the requesting session's own process on Claude Code: after /clear a new session starts in
 // the same process, and the host describes each session as its own process, so the earlier session can no longer act (commitment 12).
 function clearedOwner(state, claim, requester) {
-  return state.controller.host === 'claude' && requester?.host === 'claude' && requester.session !== state.controller.session && processIdentity(requester.process) && requester.process.pid === claim.process.pid && requester.process.created === claim.process.created;
+  return Boolean(claim) && state.controller.host === 'claude' && requester?.host === 'claude' && requester.session !== state.controller.session && processIdentity(requester.process) && requester.process.pid === claim.process.pid && requester.process.created === claim.process.created;
 }
 
+// The former controller's saved claim, when it names the record's controller and a usable process.
+function usableClaim(state) {
+  const claim = isReviewContext(state) ? state.ownerObservation : state.controllerClaim;
+
+  return isDeepStrictEqual(claim?.controller, state.controller) && processIdentity(claim?.process) ? claim : null;
+}
+
+// Whether a running record belongs to an earlier session of the requester's own window, which `/clear` ended.
+function clearedRecord(state, requester) {
+  return state.status === 'running' && clearedOwner(state, usableClaim(state), requester);
+}
+
+// Read-only: Ready runs it with an empty request to decide whether to offer adoption, so it never changes the state.
+// Request validation by nativeEvidenceRequests still throws; only inactivity that cannot be proven is an ineligible verdict.
 function adoptionEligibility(state, request, dependencies = {}) {
   let controller = null;
   if (state.status === 'running') {
-    const claim = isReviewContext(state) ? state.ownerObservation : state.controllerClaim;
-    if (!isDeepStrictEqual(claim?.controller, state.controller) || !processIdentity(claim?.process)) return { eligible: false, code: 'controller-activity-unknown', message: 'The running source has no usable controller claim; stop it through its owner or preserve the blocked run' };
+    const claim = usableClaim(state);
+    if (!claim) return { eligible: false, code: 'controller-activity-unknown', message: 'The running source has no usable controller claim; stop it through its owner or preserve the blocked run' };
     const requester = dependencies.requester ?? null;
     if (!clearedOwner(state, claim, requester) && (dependencies.ownerAlive ?? processes.ownerAlive)(claim.process, state.root) !== false) return { eligible: false, code: 'controller-not-inactive', message: 'The exact former controller process is live or its inactivity is unknown' };
     controller = structuredClone(claim);
@@ -191,4 +203,4 @@ function adoptState(state, request, resources, dependencies = {}) {
   state.stop ??= { kind: 'adopted', reason: 'Ownership adopted; reconcile saved termination evidence and explicitly resume before engineering' };
 }
 
-module.exports = { ADOPTION_PROTOCOL, adoptState, adoptionEligibility, assertControllerClaim, controllerClaim, forbiddenReviewSessions, identity, observeController, processIdentity, workerTermination };
+module.exports = { ADOPTION_PROTOCOL, adoptState, adoptionEligibility, assertControllerClaim, clearedRecord, controllerClaim, forbiddenReviewSessions, identity, observeController, processIdentity, workerTermination };

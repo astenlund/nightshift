@@ -43,11 +43,11 @@ async function administrative(service, registration, session, project, request) 
 test('close-manifest and close use the installed release while the run they close keeps its own', async t => {
   // Arrange
   const value = fixture(t);
-  const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'), '1.0.0');
+  const { service, state } = simulatedService(value, packageCopy(value.root, '4.0.0'), '4.0.0');
   const { registration } = await service.setup({ host: 'codex', profile: value.profile });
   const old = await service.resolve(registration, { session: 'owner', project: value.project, entry: 'runtime' });
   const run = boundDelivery(value, service, registration, 'owner', old.bundle.identity);
-  update(value, state, '1.0.1');
+  update(value, state, '4.0.1');
   const continuing = await service.resolve(registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'resume', runId: run.id, revision: run.revision } });
   assert.equal(continuing.bundle.identity, old.bundle.identity);
   const members = [{ store: 'delivery', id: run.id }];
@@ -60,7 +60,7 @@ test('close-manifest and close use the installed release while the run they clos
 
   // Assert
   assert.deepEqual(manifest.ineligible, []);
-  assert.match(installed, /^1\.0\.1-/);
+  assert.match(installed, /^4\.0\.1-/);
   assert.equal(closed.state, 'closed');
   const saved = readRun(value.project, run.id);
   assert.equal(saved.status, 'closed');
@@ -72,16 +72,16 @@ test('close-manifest and close use the installed release while the run they clos
 
 test('a handover continues an unfinished run on its release and starts new work on the installed one', async t => {
   const value = fixture(t);
-  const { service, state } = simulatedService(value, packageCopy(value.root, '1.0.0'), '1.0.0');
+  const { service, state } = simulatedService(value, packageCopy(value.root, '4.0.0'), '4.0.0');
   const { registration } = await service.setup({ host: 'codex', profile: value.profile });
   const old = await service.resolve(registration, { session: 'owner', project: value.project, entry: 'runtime' });
   const replayId = randomUUID();
   const run = boundDelivery(value, service, registration, 'owner', old.bundle.identity, { handoverId: replayId });
-  update(value, state, '1.0.1');
+  update(value, state, '4.0.1');
   const handover = selection => service.resolve(registration, { session: 'owner', project: value.project, entry: 'runtime', ...selection });
 
   const fresh = await handover({ request: { action: 'handover', handoverId: randomUUID(), tasks: [] } });
-  assert.match(fresh.bundle.identity, /^1\.0\.1-/);
+  assert.match(fresh.bundle.identity, /^4\.0\.1-/);
   assert.equal(fresh.boundBy, null);
   assert.equal((await handover({ request: { action: 'handover', runId: run.id, handoverId: randomUUID(), tasks: [] } })).bundle.identity, fresh.bundle.identity);
   const replay = await handover({ request: { action: 'handover', runId: run.id, handoverId: replayId, tasks: [] } });
@@ -101,7 +101,7 @@ test('a handover continues an unfinished run on its release and starts new work 
 
 test('the administrative entry refuses an action it no longer has and names the accepted ones', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'), '1.0.0');
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'), '4.0.0');
   const { registration } = await service.setup({ host: 'codex', profile: value.profile });
   for (const action of ['inventory', 'manifest', 'retire', 'compact-history', undefined]) {
     await assert.rejects(service.run(registration, { session: 'owner', project: value.project, entry: 'migration', request: { action } }), error => error.code === 'invalid-migration-request' && /accepted actions: close-manifest, close$/.test(error.message));
@@ -111,7 +111,7 @@ test('the administrative entry refuses an action it no longer has and names the 
 
 test('migration admission gives a new session a usable retained bundle binding', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'), '1.0.0');
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'), '4.0.0');
   const { registration } = await service.setup({ host: 'codex', profile: value.profile });
   const prepared = await service.prepare({ host: 'codex', profile: value.profile, session: 'new-session', project: value.project, entry: 'migration' });
   const binding = (await service.status()).sessions.find(item => item.session === 'new-session');
@@ -127,7 +127,7 @@ test('migration admission gives a new session a usable retained bundle binding',
 test('a migration operation context cannot admit an ordinary runtime request', async t => {
   // Arrange
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'), '1.0.0');
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'), '4.0.0');
   const { registration } = await service.setup({ host: 'codex', profile: value.profile });
   await service.prepare({ host: 'codex', profile: value.profile, session: 'owner', project: value.project, entry: 'migration' });
   const original = service.dependencies.runContained;
@@ -148,7 +148,7 @@ test('a migration operation context cannot admit an ordinary runtime request', a
 
 test('a changed migration request cannot turn a read-only close-manifest into a close', async t => {
   const value = fixture(t);
-  const { service } = simulatedService(value, packageCopy(value.root, '1.0.0'), '1.0.0');
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'), '4.0.0');
   const { registration } = await service.setup({ host: 'codex', profile: value.profile });
   const resolved = await service.resolve(registration, { session: 'owner', project: value.project, entry: 'runtime' });
   const run = boundDelivery(value, service, registration, 'owner', resolved.bundle.identity);

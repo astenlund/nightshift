@@ -9,11 +9,13 @@ const { ReleaseError } = require('../internal/releases/io');
 const { fixture, settingsReader } = require('./release-fixtures');
 
 const key = 'a'.repeat(64);
+// A launcher path of the form that 3.3.x registered.
+const EARLIER_BOOTSTRAP = `C:/store/launchers/${'c'.repeat(64)}/bootstrap.js`;
 const source = 'C:\\fixture\\config.toml';
 const stateKey = (group, index = 0) => `${source}:session_start:${group}:${index}`;
 
 test('Codex setup appends owned hooks and does not inherit stale trust', () => {
-  const desired = definitions('codex', 'C:/store/launchers/hash/bootstrap.js', key);
+  const desired = definitions('codex', EARLIER_BOOTSTRAP, key);
   const user = { type: 'command', command: 'echo user' };
   const hooks = { SessionStart: [{ hooks: [user] }, { hooks: [] }], state: { [stateKey(0)]: { trusted_hash: 'user-hash' }, [stateKey(2)]: { trusted_hash: 'stale-hash' } } };
   const native = [{ key: stateKey(0), source: 'user', currentHash: 'user-hash', trustStatus: 'trusted', enabled: true }];
@@ -25,7 +27,7 @@ test('Codex setup appends owned hooks and does not inherit stale trust', () => {
 });
 
 for (const trustedTail of [true, false]) test(`Codex removal preserves shifted surviving trust with trustedTail=${trustedTail}`, () => {
-  const desired = definitions('codex', 'C:/store/launchers/hash/bootstrap.js', key);
+  const desired = definitions('codex', EARLIER_BOOTSTRAP, key);
   const first = { type: 'command', command: 'echo first' };
   const tail = { type: 'command', command: 'echo tail' };
   const hooks = { SessionStart: [{ hooks: [first] }, { hooks: [] }, { hooks: [desired.SessionStart] }, { hooks: [tail] }], state: { [stateKey(0)]: { trusted_hash: 'first-hash' }, [stateKey(2)]: { trusted_hash: 'owned-hash' }, ...(trustedTail ? { [stateKey(3)]: { trusted_hash: 'tail-hash' } } : {}) } };
@@ -38,7 +40,7 @@ for (const trustedTail of [true, false]) test(`Codex removal preserves shifted s
 });
 
 test('edited owned hooks conflict and absent removal is a no-op', () => {
-  const desired = definitions('codex', 'C:/store/launchers/hash/bootstrap.js', key);
+  const desired = definitions('codex', EARLIER_BOOTSTRAP, key);
   assert.throws(() => planHooks({ SessionStart: [{ hooks: [{ ...desired.SessionStart, timeout: 1 }] }] }, desired, undefined, true, source), /owned SessionStart hook was edited/);
   assert.deepEqual(planHooks({}, desired, undefined, true, source).hooks, {});
 });
@@ -46,7 +48,7 @@ test('edited owned hooks conflict and absent removal is a no-op', () => {
 for (const host of ['claude', 'codex']) test(`${host} setup replaces an unedited earlier-release hook and refuses an edited one as a conflict`, () => {
   // Arrange
   const desired = definitions(host, 'C:/store/v4/bootstrap.js', key);
-  const earlier = definitions(host, 'C:/store/launchers/hash/bootstrap.js', key);
+  const earlier = definitions(host, EARLIER_BOOTSTRAP, key);
   const edited = { ...earlier.SessionStart, timeout: 300 };
 
   // Act
@@ -65,7 +67,7 @@ test('automatic Codex registration refuses to replace a disabled 3.3.x hook and 
   // Arrange
   const value = fixture(t);
   const desired = definitions('codex', 'C:/store/launchers/v4/bootstrap.js', key);
-  const earlier = definitions('codex', 'C:/store/launchers/hash/bootstrap.js', key);
+  const earlier = definitions('codex', EARLIER_BOOTSTRAP, key);
   const hooks = { SessionStart: [{ hooks: [earlier.SessionStart] }], state: { [stateKey(0)]: { enabled: false } } };
   const native = [{ key: stateKey(0), source: 'user', eventName: 'sessionStart', command: earlier.SessionStart.command, currentHash: 'earlier-hash', trustStatus: 'trusted', enabled: false }];
   const readSnapshot = async () => ({ file: source, version: 'v1', hooks, native });
@@ -85,7 +87,7 @@ test('Claude configuration preserves unrelated values and has replayable recover
   const target = path.join(value.profile, 'settings.json');
   const userHook = { type: 'command', command: 'echo user' };
   fs.writeFileSync(target, JSON.stringify({ theme: 'dark', permissions: { deny: ['Bash(private)'] }, hooks: { SessionStart: [{ hooks: [userHook] }] } }));
-  const registration = { host: 'claude', profile: value.profile, definitions: definitions('claude', 'C:/store/launchers/hash/bootstrap.js', key) };
+  const registration = { host: 'claude', profile: value.profile, definitions: definitions('claude', EARLIER_BOOTSTRAP, key) };
   let journal;
   await applyHooks(registration, value.project, false, value => { journal = value; });
   const current = JSON.parse(fs.readFileSync(target, 'utf8'));
@@ -107,7 +109,7 @@ test('Claude concurrent edits are preserved and recovery files remain inspectabl
   const original = Buffer.from('{"theme":"original"}');
   const changed = Buffer.from('{"theme":"user changed"}');
   fs.writeFileSync(target, original);
-  const registration = { host: 'claude', profile: value.profile, definitions: definitions('claude', 'C:/store/launchers/hash/bootstrap.js', key) };
+  const registration = { host: 'claude', profile: value.profile, definitions: definitions('claude', EARLIER_BOOTSTRAP, key) };
   let journal;
   await assert.rejects(applyHooks(registration, value.project, false, value => { journal = value; fs.writeFileSync(target, changed); }), /could not be safely written/);
   assert.deepEqual(fs.readFileSync(target), changed);
@@ -120,7 +122,7 @@ test('Claude concurrent edits are preserved and recovery files remain inspectabl
 test('Claude first setup creates a complete file and rejects linked settings', async t => {
   const value = fixture(t);
   const target = path.join(value.profile, 'settings.json');
-  const registration = { host: 'claude', profile: value.profile, definitions: definitions('claude', 'C:/store/launchers/hash/bootstrap.js', key) };
+  const registration = { host: 'claude', profile: value.profile, definitions: definitions('claude', EARLIER_BOOTSTRAP, key) };
   let journal;
   await applyHooks(registration, value.project, false, value => { journal = value; });
   assert.equal(JSON.parse(fs.readFileSync(target)).hooks.Stop.length, 1);
@@ -132,7 +134,7 @@ test('Claude first setup creates a complete file and rejects linked settings', a
 test('Claude admission follows the host effective settings rather than the user profile file', async t => {
   const value = fixture(t);
   const target = path.join(value.profile, 'settings.json');
-  const registration = { host: 'claude', profile: value.profile, definitions: definitions('claude', 'C:/store/launchers/hash/bootstrap.js', key) };
+  const registration = { host: 'claude', profile: value.profile, definitions: definitions('claude', EARLIER_BOOTSTRAP, key) };
   const hooks = Object.fromEntries(Object.entries(registration.definitions).map(([event, definition]) => [event, [{ hooks: [definition] }]]));
 
   // A project or local opt-out never appears in the user profile, which is the only
@@ -156,7 +158,7 @@ test('Claude admission follows the host effective settings rather than the user 
 test('Claude settings resolve against the project even when inspection runs from the profile', async t => {
   const value = fixture(t);
   fs.writeFileSync(path.join(value.profile, 'settings.json'), JSON.stringify({}));
-  const registration = { host: 'claude', profile: value.profile, definitions: definitions('claude', 'C:/store/launchers/hash/bootstrap.js', key) };
+  const registration = { host: 'claude', profile: value.profile, definitions: definitions('claude', EARLIER_BOOTSTRAP, key) };
   const read = settingsReader();
   await inspectHooks(registration, value.profile, { project: value.project, readSettings: read });
   assert.deepEqual(read.calls, [{ profile: value.profile, cwd: value.project }]);
@@ -165,7 +167,7 @@ test('Claude settings resolve against the project even when inspection runs from
 test('unavailable Claude settings inspection is distinct from an enabled result', async t => {
   const value = fixture(t);
   fs.writeFileSync(path.join(value.profile, 'settings.json'), JSON.stringify({}));
-  const registration = { host: 'claude', profile: value.profile, definitions: definitions('claude', 'C:/store/launchers/hash/bootstrap.js', key) };
+  const registration = { host: 'claude', profile: value.profile, definitions: definitions('claude', EARLIER_BOOTSTRAP, key) };
   await assert.rejects(inspectHooks(registration, value.project, { readSettings: async () => ({ sources: [] }) }), error => error.code === 'host-configuration-unavailable');
   await assert.rejects(inspectHooks(registration, value.project, { readSettings: async () => { throw new ReleaseError('native-host-timeout', 'inspection timed out'); } }), error => error.code === 'native-host-timeout');
 });
@@ -175,7 +177,7 @@ test('automatic Claude registration stops at a deliberate opt-out without touchi
   const target = path.join(value.profile, 'settings.json');
   const original = Buffer.from(JSON.stringify({ theme: 'preserve' }));
   fs.writeFileSync(target, original);
-  const registration = { host: 'claude', profile: value.profile, automatic: true, definitions: definitions('claude', 'C:/store/launchers/hash/bootstrap.js', key) };
+  const registration = { host: 'claude', profile: value.profile, automatic: true, definitions: definitions('claude', EARLIER_BOOTSTRAP, key) };
   let journal;
   await assert.rejects(applyHooks(registration, value.profile, false, value => { journal = value; }, { project: value.project, readSettings: settingsReader({ disableAllHooks: true }) }), /hooks are disabled/);
   assert.equal(journal, undefined);
@@ -213,7 +215,7 @@ test('an operation resolves each settings context once and keeps distinct contex
 
 test('Codex journal recovery prefers the recorded directory and survives its deletion', async t => {
   const value = fixture(t);
-  const desired = definitions('codex', 'C:/store/launchers/hash/bootstrap.js', key);
+  const desired = definitions('codex', EARLIER_BOOTSTRAP, key);
   const survivor = { key: stateKey(0), currentHash: 'user-hash', trustStatus: 'trusted', enabled: true };
   const recorded = path.join(value.root, 'checkout-that-will-be-deleted');
   const registration = { host: 'codex', profile: value.profile, definitions: desired, pending: { definitions: desired, remove: false, journal: { type: 'codex', expectedVersion: 'before-write', survivors: [survivor], context: recorded } } };
