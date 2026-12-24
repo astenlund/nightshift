@@ -630,27 +630,11 @@ Fix them in `ReleaseService.hook` and the bootstrap. Pass the registration that 
 
 **Requires:** none.
 
-### A v4 session can publish a 3.3.x bootstrap as the v4 launcher after a downgrade
-
-Tracked by the user's triage decision of 2026-12-22 to 23 in this repository's delivery `04601ebb` for release 4.0.0, from its follow-up `v4-launcher-downgrade-guard`, which the eighth fresh code assessment raised. Its skeptic confirmed it and lowered it to minor, since commitment 17 of [the store v4 cut spec](specs/store-v4-cut.md) leaves old sessions unsupported. In 4.0.0 the release service publishes any installed release that ships `administration.js` as the base of the fixed v4 launcher. So a host returned to 3.3.58 while a v4 session stays open can replace `launchers/v4/bootstrap.js` with the 3.3.58 bootstrap, and later calls through that launcher are refused. Saved run state is never touched, and reinstalling 4.0.0 and preparing Nightshift through any skill repairs the launcher.
-
-Have `publishBootstrap`, the one function that every publisher goes through, accept only a bundle whose manifest version has major 4 or later and refuse an earlier release with its own code, and have `installed()` refuse an installed release that is not v4, with a case built from a captured 3.3.58 bundle. Runtime code, so it ships with a version increase; tracking does not authorize implementation.
-
-**Requires:** none.
-
 ### Hooks find no project from a junction into a checkout's subdirectory
 
 Tracked by the user's triage decision of 2026-12-22 to 23 in this repository's delivery `04601ebb` for release 4.0.0, from its follow-up `hook-junction-subdirectory`, which the fourteenth fresh code assessment raised and its skeptic confirmed and lowered to minor. The hook looks for the project root by walking up from the working directory by name. So a host session started in a junction outside the checkout that points into one of the checkout's subdirectories finds no project: an owner's Stop ends the turn silently, and a SessionStart after `/clear` shows no notice. The handover still reports its hook evidence as unconfirmed with `no-session-start`, so the user is warned, and 3.3.58 behaves the same way. Release 4.0.0 already resolves a junction to the checkout itself to the canonical path in `projectRoot`.
 
 When the walk by name finds no marker, walk again from the real path of the working directory, in both `projectRoot` in `internal/runtime/hook.js` and the ownership read in `internal/releases/bootstrap.js`, and ignore a failure to resolve the real path. Add a releases test that uses a junction to a subdirectory. Runtime code, so it ships with a version increase; tracking does not authorize implementation.
-
-**Requires:** none.
-
-### 4.0.0 never re-registers its hooks once its store holds a registration
-
-Found on 2026-12-24 in the 4.0.0 installed-host checks, after the user published 4.0.0, and tracked at the user's decision to fix it in 4.0.1. The v4 store under `%LOCALAPPDATA%/Nightshift/v4` kept the `registered` registration that a candidate's setup had recorded. The host configuration was then given the 3.3.x hook commands again, by a restore from a backup in this case. After 4.0.0 was installed from GitHub, the registered hooks on both hosts still named the 3.3.x launcher, so the 3.3.x launcher served every hook event: no Stop reminder or `/clear` notice of a v4 run ran. In `internal/releases/preparation.js`, preparation runs `service.setup` only when the registration is missing, pending or still preparing, and otherwise publishes the bootstrap without comparing the configured hooks with the registration's definitions. An explicit `/nightshift:init-backlog` behaved the same way. A probe on 2026-12-24 ran the release services of 3.3.58 and 4.0.0 against a throwaway Claude Code profile, with the host's plugin discovery and effective settings simulated. After the probe restored the settings and the locator that 3.3.58 had written, preparation for runtime work and for setup succeeded and left the 3.3.58 hooks in place. Preparation for Ready refused with `nightshift-disabled` and said that the hooks were removed or changed. Only the launcher's own `setup` action, which no skill calls, replaced the hooks. An ordinary downgrade does not lead to this state: once 4.0.0 had set up the profile, 3.3.58 refused both preparation and setup and left the v4 hooks in place. The state needs a host configuration that something outside Nightshift put back, such as a restored backup. The probe did not cover Codex.
-
-Have preparation compare the configured hooks with the registration's definitions and replace hooks that an earlier release registered, as setup does on a first registration. Have an explicit setup through `/nightshift:init-backlog` also restore missing hooks and report `hook-configuration-conflict` for an edited hook. Hooks that the user disabled stay disabled, and runtime work still runs without hooks. Add a regression test that registers the v4 hooks, puts back the 3.3.x commands as 3.3.58's setup writes them, and then prepares 4.0.0 again on each host. Runtime code, so it ships with a version increase; tracking does not authorize implementation.
 
 **Requires:** none.
 
