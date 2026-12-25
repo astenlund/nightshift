@@ -33,7 +33,7 @@ flowchart LR
 
 Simplified. Work that cannot be finished within what you agreed stays open and appears in the report. It is never counted as done.
 
-Two reviewer roles are kept apart on purpose: the reviewer that raised a serious finding confirms its repair, but only a fresh reviewer can pass the review gate.
+Two reviewer roles are kept apart on purpose: a reviewer that raised a finding can confirm its repair, but only a fresh reviewer can pass the review gate.
 
 ## Getting started
 
@@ -79,7 +79,7 @@ No single agent's word is enough to call work complete: not the implementer's, n
 | --- | --- |
 | An agent says it is finished | Completion is a recorded state, not a message. The runtime refuses to complete a code task without current checks and a current independent assessment. |
 | A reviewer reports a defect that is not there | Every finding goes to a fresh skeptic that tests it against concrete evidence before any repair. Whether a finding is true, whether fixing it is authorized and whether it is worth fixing are three separate decisions. |
-| A reviewer that followed the repair misses the rest | The reviewer that raised a serious finding, or a replacement given its record, confirms the repair. Only a reviewer working in a fresh context can pass the gate. |
+| A reviewer that followed the repair misses the rest | After every repair, a new reviewer assesses the whole change in a fresh context, and only that reviewer can pass the gate. At the same time, each reviewer that still owes a check of a repair of its own finding, or a replacement given its record, gives that check. A reviewer is normally asked for such checks only once. |
 | A review outlives the code it covered | A review is recorded with the inputs it read. Before it can count toward completion, the runtime checks those inputs against the current files. |
 | A long session loses track | Commitments, findings, evidence and follow-ups are saved in a local SQLite database, outside the conversation. After the context is compacted, hooks bring back the open obligations and the agent reconciles them with the actual files. |
 
@@ -94,7 +94,8 @@ A handed-over run owes you a report, and the runtime does not let the run comple
 3. Commits made, and whether anything was published.
 4. What the retrospective found.
 5. Whether continuation protected the run, recovery, holds and limits.
-6. Every unresolved item: what it is, where it is, what failed, its impact and the choice in front of you.
+6. Each task or closing record that took six or more complete fresh reviews of one kind, with their number. When closing work follows after you have the report, the final message names each of them with its current number.
+7. Every unresolved item: what it is, where it is, what failed, its impact and the choice in front of you.
 
 Follow-up decisions then come to you one at a time, each with a recommendation.
 

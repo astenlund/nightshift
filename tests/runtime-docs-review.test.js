@@ -1081,6 +1081,28 @@ test('a finished closing docs dispatch is offered for import while its record is
   assert.equal(afterReplacement, false);
 });
 
+test('completion waits for a finished closing review whose findings are not recorded, although a later clean one is', async t => {
+  // Arrange: the first closing reviewer finished with a finding, and a later one recorded a clean assessment.
+  const f = fixture(t);
+  completeTask(f);
+  close(f);
+  f.write(BACKLOG, '# Bugs\n\nTracked follow-up.\n');
+  const dispatch = findings => executeWithFixtureController(f.root, { action: 'dispatch', actor, revision: f.store.read().revision, taskId: CLOSING_TARGET, review: { kind: 'docs', baseSha: f.baseSha, requirements: 'Tracking edits', rules: 'Do not edit reviewed inputs.', candidates: [{ host: 'claude', model: 'claude-fable-5-1', effort: 'high' }] } }, { runAgent: agent([], DIMENSIONS.docs, findings) });
+  const receiptOf = result => path.relative(f.root, result.receiptFile).split(path.sep).join('/');
+  const earlier = await dispatch([{ ...finding('stale-claim'), surfaces: [{ path: BACKLOG, location: 'Follow-up', evidence: 'The entry' }], basis: [] }]);
+  const later = await dispatch([]);
+  await executeWithFixtureController(f.root, { action: 'review', actor, revision: f.store.read().revision, taskId: CLOSING_TARGET, receipt: receiptOf(later) });
+
+  // Act
+  const refused = refusal(() => f.act({ action: 'complete' }));
+  const ways = obligationBrief(f.store.read()).conditions.find(entry => entry.code === 'closing-review-unresolved').ways;
+
+  // Assert
+  assert.equal(refused.code, 'closing-review-unresolved');
+  assert.match(refused.message, new RegExp(`waits for the recorded reports of ${earlier.receipt.requestId}`));
+  assert.deepEqual({ operation: ways[0].operation, receipt: ways[0].fields.receipt }, { operation: 'review', receipt: receiptOf(earlier) });
+});
+
 test('wait keeps observing a closing-record worker on a complete run and still ends for other workers', async t => {
   const f = fixture(t);
   completeTask(f);

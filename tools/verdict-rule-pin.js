@@ -17,9 +17,11 @@ const PIN = 'tools/verdict-rule-pin.json';
 const IDENTITY_SOURCE = 'internal/runtime/settled-verdicts.js';
 const CHANGELOG = 'CHANGELOG.md';
 // The modules whose judgments a verdict stands in for: record identity and shape, state and latest-row agreement and the closing
-// outcome, together with the refusal helpers every one of them uses, which decide whether a condition refuses and which refusals keep a
+// outcome, with the admission of a saved receipt that no record holds, together with the refusal helpers every one of them uses, which decide whether a condition refuses and which refusals keep a
 // pass's writes.
 const SOURCES = Object.freeze([
+  'internal/review-model-publication.js',
+  'internal/review-model.js',
   'internal/runtime/applicability.js',
   'internal/runtime/artifact-hydration.js',
   'internal/runtime/closing-hold.js',
@@ -32,17 +34,22 @@ const SOURCES = Object.freeze([
   'internal/runtime/finding-scope.js',
   'internal/runtime/history-store.js',
   'internal/runtime/lifecycle.js',
+  'internal/runtime/limits.js',
+  'internal/runtime/models.js',
   'internal/runtime/progress.js',
   'internal/runtime/records.js',
   'internal/runtime/relevance.js',
   'internal/runtime/report-delivery.js',
   'internal/runtime/review-context.js',
   'internal/runtime/review-inputs.js',
+  'internal/runtime/review-model.js',
+  'internal/runtime/review-receipt.js',
   'internal/runtime/safe-directory.js',
   'internal/runtime/settled-verdicts.js',
   'internal/runtime/spec-readiness.js',
   'internal/runtime/statuses.js',
   'internal/runtime/store-files.js',
+  'internal/runtime/vibe-report.js',
   'internal/runtime/workers.js',
 ]);
 // Modules a pinned source requires that cannot change what a vouched check accepts or refuses, each with the reason. A pinned source
@@ -50,18 +57,18 @@ const SOURCES = Object.freeze([
 const EXCLUDED = Object.freeze({
   'internal/releases/entry.js': 'resolves the executing release binding for operations, not a judgment of a saved record',
   'internal/runtime/wait.js': 'reached only through lifecycle workerWays, which chooses a status way forward for a worker; no check a verdict vouches for reads it',
-  'internal/runtime/review.js': 'reached from lifecycle only through admitReviewReceipt and the import selection, which admit a receipt for review import and choose a status way forward; no check a verdict vouches for reads them',
-  'internal/runtime/probes.js': 'reached only through review.js and the probe command, which prepare, run and attach requested probes; no check a verdict vouches for reads them',
+  'internal/filesystem-primitives.js': 'finds a trusted executable for the publication of review guidance, which no judgment of a saved record performs',
+  'internal/unwrap-lock.js': 'locks the publication of review guidance, which no judgment of a saved record performs',
+  'internal/releases/processes.js': 'supplies limits.js with the longest time that an operation may run, which bounds a launch and no saved record',
+  'internal/runtime/hosts.js': 'supplies review-receipt.js with the shortened text of a refusal message, which decides nothing',
+  'internal/runtime/probes.js': 'prepares, runs and attaches requested probes, and tells status which of them can still run; no check a verdict vouches for reads it',
   'internal/releases/service.js': 'admits release operations for running work, not a judgment of a saved record',
   'internal/runtime/close.js': 'supplies the close verdict a refusal message names beside the routes of a blocking record, not a judgment of whether a record is discharged',
   'internal/runtime/actions.js': 'admits runtime operations, not a judgment of a saved record',
   'internal/runtime/delivery-acceptance.js': 'compares a creation request with the record it replays, for handover acceptance and review openings; no check a verdict vouches for reads it',
-  'internal/runtime/continuation.js': 'observes host continuation for running work',
+  'internal/runtime/continuation.js': 'decides how a dispatch continues a reviewer, and which continuation status offers; no check a verdict vouches for reads it',
   'internal/runtime/continuation-health.js': 'observes host continuation for running work',
-  'internal/runtime/limits.js': 'validates requested run limits at acceptance',
-  'internal/runtime/ownership.js': 'judges adoption eligibility of unfinished work',
   'internal/runtime/project-ownership.js': 'guards canonical writes of running work',
-  'internal/runtime/review-model.js': 'captures or compares live project review guidance; historical discharge and certificate checks use recorded evidence',
   'internal/runtime/scratch.js': 'reports scratch tracking for status',
   'internal/runtime/reminders.js': 'reached only through lifecycle obligationBrief, which shows hook evidence and the latest wait in status; no check a verdict vouches for reads them',
 });

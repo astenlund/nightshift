@@ -15,7 +15,8 @@ const { DIMENSIONS, causeText, docsCause, reviewGateCause, staleCause } = requir
 const { specReadiness } = require('../internal/runtime/spec-readiness');
 const { inventorySnapshot, snapshot, hash } = require('../internal/runtime/evidence');
 const { RunStore } = require('../internal/runtime/store');
-const { dispatchReview, validateReport } = require('../internal/runtime/review');
+const { dispatchReview } = require('../internal/runtime/review');
+const { validateReport } = require('../internal/runtime/review-receipt');
 const suite = require('../tools/seeded-defects');
 
 function project(t, files = { 'a.txt': 'alpha\n', 'b.txt': 'beta\n', 'spec.md': 'requirements\n' }) {
@@ -805,7 +806,9 @@ test('a resume answering an unscoped finding carries the raising review\'s expli
   const [finding] = f.store.read().tasks[0].findings;
   fs.writeFileSync(path.join(f.root, 'ignored.txt'), 'edited before validation\n');
   await assert.rejects(f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [finding] }), { code: 'raised-inputs-changed', message: /ignored\.txt/ });
-  const answered = await f.dispatch('code', () => ({ findings: [], closures: [{ id: finding.id, closed: false, evidence: 'Still holds' }] }), 'lead', { resume: reviewed.receipt.requestId, candidates: undefined });
+  const answer = () => ({ findings: [], closures: [{ id: finding.id, closed: false, evidence: 'Still holds' }] });
+  await assert.rejects(f.dispatch('code', answer, 'lead', { resume: reviewed.receipt.requestId, candidates: undefined }), { code: 'unconfirmed-review-input', message: /ignored\.txt/ });
+  const answered = await f.dispatch('code', answer, 'lead', { resume: reviewed.receipt.requestId, candidates: undefined, artifactPaths: ['ignored.txt'] });
   assert.ok(contextPaths(answered).includes('ignored.txt'), JSON.stringify(contextPaths(answered)));
   await f.act({ action: 'review', receipt: f.receiptPath(answered) });
   const rebased = f.store.read().tasks[0].findings.find(item => item.id === finding.id);

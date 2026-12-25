@@ -13,6 +13,10 @@ const CLOSING_TARGET = '#closing';
 
 function isReadOnlyAction(action) { return READ_ONLY_ACTIONS.has(action); }
 
+// Whether an operation of this action may run beside other operations of the same action on one run. The launcher reads this from the
+// release that serves the run, since an earlier release registers one dispatch at a time and names no such action.
+function mayOverlap(action) { return action === 'dispatch'; }
+
 function isRuntimeAction(action) { return RUNTIME_ACTIONS.has(action); }
 
 function isCreationRequest(request) {
@@ -32,4 +36,4 @@ function unknownActionMessage(action) {
   return `The request key action ${supplied}; accepted actions: ${[...RUNTIME_ACTIONS].join(', ')}`;
 }
 
-module.exports = { CLOSING_TARGET, RUNTIME_ACTIONS, isCreationRequest, requiresOwnershipInventory, isReadOnlyAction, isRuntimeAction, unknownActionMessage };
+module.exports = { CLOSING_TARGET, RUNTIME_ACTIONS, isCreationRequest, requiresOwnershipInventory, isReadOnlyAction, isRuntimeAction, mayOverlap, unknownActionMessage };

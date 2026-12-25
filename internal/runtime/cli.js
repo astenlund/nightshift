@@ -9,19 +9,24 @@ const { RunStore, requireCondition } = require('./store');
 const { ReviewStore } = require('./review-store');
 const { isReviewContext } = require('./records');
 const { REVIEW_TARGET, reviewInput, openReview, assertRepairScope } = require('./review-context');
-const { admitReviewReceipt, assertAction, prepareImport, commitmentBindingFor, commitmentsFor, dispatchCoverage, findingKind, obligationBrief, targetById, transition } = require('./lifecycle');
-const { DEFAULT_REVIEW_TIMEOUT_MS, dispatchReview, readReceipt, selectionMetadata, validateBase, validateRequest } = require('./review');
+const { addedSpecs, admitReviewReceipt, assertAction, prepareImport, commitmentBindingFor, commitmentsFor, dispatchCoverage, examinesOtherInputs, findingKind, obligationBrief, probeEvidenceFor, repairsCovered, repeatedFreshReviewer, targetById, transition } = require('./lifecycle');
+const { DEFAULT_REVIEW_TIMEOUT_MS, dispatchReview, selectionMetadata, validateBase, validateRequest } = require('./review');
 const { exhaustedLimit, remainingTime, requireDispatchFits } = require('./limits');
-const { eligibleCandidates } = require('./vibe');
+const { HOST_REFUSALS, eligibleCandidates } = require('./vibe');
 const { prepareProbe, runProbe } = require('./probes');
-const { baselineHeld, baselineSelection, heldPaths, recordedSurfaces, requireRaisedInputs, savedBasis, savedSurfaces, scopeOf } = require('./finding-scope');
+const { baselineHeld, baselineSelection, heldPaths, recordedContent, recordedSurfaces, repairInputs, requireRaisedInputs, savedBasis, savedSurfaces, scopeOf } = require('./finding-scope');
+const { requireSharedContent, unlistedContent, unlistedEntries } = require('./unlisted-inputs');
 const { scratchStatus } = require('./scratch');
 const { awaitWorker } = require('./wait');
 const { admitEntry, executionResources, savedResources } = require('../releases/entry');
 const { isReadOnlyAction, isRuntimeAction, unknownActionMessage } = require('./actions');
-const { assertControllerClaim, controllerClaim, forbiddenReviewSessions, observeController } = require('./ownership');
+const { assertControllerClaim, controllerClaim, observeController } = require('./ownership');
 const { reservedCheck, reservedOperation } = require('./operations');
-const { continuesRecord, lineageOf, resolveContinuation } = require('./continuation');
+const { continuesRecord, dispatchReceipt, resolveContinuation, selectedPaths } = require('./continuation');
+const { readReceipt } = require('./review-receipt');
+const { forbiddenReviewSessions } = require('./records');
+const { lineageOf } = require('./workers');
+const { RESUME_REFUSED, onlyDispatchesSince, overDispatchWrites } = require('./dispatch-writes');
 const { information, inspectionFailureDetail } = require('../releases/processes');
 const { captureReviewModel, reviewModelsForFindings, reviewModelDigest } = require('./review-model');
 const { governedBy, resolveGovernance } = require('./spec-readiness');
@@ -172,7 +177,7 @@ async function execute(root, request, dependencies = {}) {
     const sameOwnerBinding = (left, right) => left?.store === right?.store && left?.registration === right?.registration && left?.session === right?.session;
     if (currentResources) requireCondition(state.resourceMode === 'bound' && (state.status === 'complete' ? sameOwnerBinding(currentResources, resources) : isDeepStrictEqual(currentResources, resources)), 'bound-runtime-required', 'Mutate this run only through its exact retained resource binding for the current execution owner');
     else requireCondition(!resources, 'legacy-release-reconciliation', 'A bound runtime cannot silently adopt a legacy or development run');
-    requireCondition(state?.controller.session === request.actor?.session && state.controller.host === request.actor?.host && state.revision === request.revision, 'stale-owner', 'Read current state and reconcile the controller identity before changing or dispatching work');
+    requireCondition(state?.controller.session === request.actor?.session && state.controller.host === request.actor?.host && (state.revision === request.revision || request.action === 'dispatch' && onlyDispatchesSince(store, state, request.revision)), 'stale-owner', 'Read current state and reconcile the controller identity before changing or dispatching work');
     // A recorded wait writes no revision and covers the next Stop event the runtime observes (commitment 10).
     if (request.action === 'record-wait') {
       requireCondition(store.kind === 'delivery', 'delivery-required', 'Only a delivery run records a wait');
@@ -209,14 +214,13 @@ async function execute(root, request, dependencies = {}) {
       const derive = snapshot => {
         const target = targetById(snapshot, request.taskId);
         const resolved = resolveContinuation(store.root, snapshot, target, request.review);
+        const repeated = resolved || request.review.kind === 'skeptic' ? undefined : repeatedFreshReviewer(snapshot, target, request.review.kind ?? 'code', request.revision);
+        requireCondition(!repeated, 'fresh-review-started', `Fresh reviewer ${repeated?.id} already started on this work; wait for it, or reconcile it, and read status before you dispatch another`);
         const relevant = request.review.relevance ? require('./relevance').resolveRelevance(store.root, snapshot, target, request.review.relevance) : null;
-        const selected = relevant ? relevant.original.kind === 'spec' ? relevant.original.snapshot.files.map(file => file.path) : relevant.original.contextSnapshot?.includedPaths ?? [] : request.review.artifactPaths ?? (target.agreement?.spec ? [target.agreement.spec] : undefined);
-        // The recorded findings this dispatch judges: a skeptic's, fresh or in a dialogue turn, and those a continuation answers because they
-        // changed since they were raised.
-        const judgedIds = request.review.kind === 'skeptic' ? request.review.dialogue?.findingIds ?? (request.review.findings ?? []).map(finding => finding?.id) : (resolved?.continuationContext?.changedSinceRaised ?? []).map(summary => summary.id);
-        const judged = judgedIds.map(id => target.findings.find(saved => saved.id === id)).filter(Boolean);
-        // Its copy holds each judged finding's baseline selection, an ignored or a removed file included, so that the copy can stand beside
-        // the baseline, and it may not exclude a file the finding's baseline copy held.
+        const chosen = request.review.artifactPaths ?? (target.agreement?.spec ? [target.agreement.spec] : undefined);
+        requireCondition(!relevant || !request.review.excludedPaths?.length, 'conflicting-review-paths', 'An applicability call keeps the files of the original assessment, so it cannot leave one out; dispatch a fresh assessment instead');
+        const inheritedExclusions = relevant ? relevant.original.contextSnapshot?.excludedPaths ?? [] : resolved?.inheritedExclusions ?? [];
+        const excludedPaths = [...new Set([...inheritedExclusions, ...(request.review.excludedPaths ?? [])])];
         // Paths compare by file identity, as the inventory that applies an exclusion does, so an alias such as a case variant matches; an
         // entry whose identity cannot be read compares by its spelling.
         const identity = file => {
@@ -227,19 +231,54 @@ async function execute(root, request, dependencies = {}) {
             return `path:${file}`;
           }
         };
-        const excluded = new Set((request.review.excludedPaths ?? []).map(identity));
-        const conflicts = excluded.size === 0 ? [] : judged.map(finding => ({ finding, paths: baselineHeld(store.root, finding).filter(file => excluded.has(identity(file))) })).filter(entry => entry.paths.length > 0);
-        requireCondition(conflicts.length === 0, 'conflicting-review-paths', `This dispatch excludes files that the baselines of the findings it judges held: ${conflicts.map(entry => `${entry.finding.id} (${entry.paths.join(', ')})`).join('; ')}`);
-        const selection = judged.flatMap(finding => baselineSelection(store.root, finding));
+        const excluded = new Set(excludedPaths.map(identity));
+        // A spec assessment has to read every input that it declared, so there an exclusion of an inherited one stays a conflict.
+        const inherited = (resolved?.inheritedPaths ?? []).filter(file => request.review.kind === 'spec' || !excluded.has(identity(file)));
+        const selected = relevant ? selectedPaths(relevant.original) : inherited.length > 0 ? [...new Set([...inherited, ...(chosen ?? [])])] : chosen;
+        // The recorded findings this dispatch judges: a skeptic's, fresh or in a dialogue turn, and those a continuation answers because they
+        // changed since they were raised.
+        const judgedIds = request.review.kind === 'skeptic' ? request.review.dialogue?.findingIds ?? (request.review.findings ?? []).map(finding => finding?.id) : (resolved?.continuationContext?.changedSinceRaised ?? []).map(summary => summary.id);
+        const judged = judgedIds.map(id => target.findings.find(saved => saved.id === id)).filter(Boolean);
+        // And the repaired findings whose repair it examines: those that a continued reviewer answers for, or for a new assessment all of its
+        // kind on the records that it covers.
+        const answersOnly = request.review.kind === 'skeptic' || request.review.dialogue || relevant;
+        const examined = answersOnly ? [] : resolved
+          ? (resolved.continuationContext?.pendingClosures ?? []).map(summary => ({ finding: target.findings.find(saved => saved.id === summary.id), seen: false }))
+          : repairsCovered(snapshot, target, request.review.kind ?? 'code');
+        const carried = [
+          ...judged.map(finding => ({ finding, selection: baselineSelection(store.root, finding), held: baselineHeld(store.root, finding) })),
+          ...examined.map(({ finding, seen }) => ({ finding, ...repairInputs(store.root, finding, seen) })),
+        ];
+        // Content outside Git's listing that neither a baseline of these findings nor the assessment that this dispatch continues or judges
+        // recorded was never shared.
+        const continuedContent = relevant ? relevant.original.contextSnapshot?.files ?? [] : resolved?.inheritedContent ?? [];
+        const unlisted = unlistedContent(store.root, [...carried.flatMap(entry => [...entry.held, ...entry.selection]), ...(relevant ? selected : inherited)]);
+        const shared = entry => carried.some(({ finding }) => recordedContent(store.root, finding).get(entry.path) === entry.sha256)
+          || continuedContent.some(file => file.path === entry.path && file.sha256 === entry.sha256);
+        const unshared = new Set(unlisted.filter(entry => entry.sha256 !== null && !shared(entry)).map(entry => entry.path));
+        // Its copy holds the baseline selection of each of these findings, an ignored or a removed file included, so that the copy can stand beside
+        // the baseline, and it may not exclude a file the finding's baseline copy held, other than one with new content that Git does not list.
+        const conflicts = excluded.size === 0 ? [] : carried.map(({ finding, held }) => ({ finding, paths: held.filter(file => !unshared.has(file) && excluded.has(identity(file))) })).filter(entry => entry.paths.length > 0);
+        requireCondition(conflicts.length === 0, 'conflicting-review-paths', `This dispatch excludes files that the baselines of the findings it judges or whose repairs it examines held: ${conflicts.map(entry => `${entry.finding.id} (${entry.paths.join(', ')})`).join('; ')}`);
+        const selection = carried.flatMap(entry => entry.selection).filter(file => !excluded.has(identity(file)));
         const paths = selection.length > 0 ? [...new Set([...(selected ?? []), ...selection])] : selected;
         if (request.review.kind === 'spec') requireCondition(require('./applicability').hasGoverningInput(store.root, paths, target.agreement?.spec), 'missing-governing-spec', 'Spec deciding inputs must include the configured governing artifact');
         // A skeptic judges a recorded finding only on the inputs it was raised on. Checked on every read, so the refusal comes before anything
         // is registered or launched and again after a Vibe pre-launch check.
         if (request.review.kind === 'skeptic') requireRaisedInputs(store.root, judged);
+        // The request answers for the files that it names, and a governing spec is part of every assessment. The same rule judges the finished
+        // copy, since a file can change until it is made.
+        const named = [...(request.review.artifactPaths ?? []), ...addedSpecs(snapshot, target, dispatchCoverage(snapshot, target, relevant))];
+        const requireShared = entries => {
+          const answers = new Set(named.map(identity));
+          requireSharedContent(entries, { shared, answered: file => answers.has(identity(file)) });
+        };
+        const copied = new Set(paths ?? []);
+        requireShared(unlisted.filter(entry => copied.has(entry.path)));
 
-        return { task: target, continued: resolved, relevance: relevant, artifactPaths: paths };
+        return { task: target, continued: resolved, relevance: relevant, artifactPaths: paths, excludedPaths, inheritedExclusions, requireShared };
       };
-      let { task, continued, relevance, artifactPaths } = derive(state);
+      let { task, continued, relevance, artifactPaths, excludedPaths, inheritedExclusions, requireShared } = derive(state);
       const closing = task.kind === 'closing';
       requireCondition(!closing || ['docs', 'skeptic'].includes(request.review.kind), 'wrong-review-kind', 'The closing record takes docs reviews and their skeptics only');
       // The helper is identified first, since a Vibe candidate's pre-launch check is a recorded launch that this process owns.
@@ -248,9 +287,17 @@ async function execute(root, request, dependencies = {}) {
       requireCondition(helperProcess?.found === true, 'operation-owner-unavailable', 'Cannot dispatch without identifying its actual helper process' + inspectionFailureDetail(inspectionFailure));
       // An ineligible Vibe candidate is dropped before any time is reserved or reviewer registered, so it consumes neither; its
       // pre-launch check is recorded as an operation worker of its own.
-      const vibeCheck = (dependencies.recordedVibeCheck ?? require('./vibe-check').recordedCheck)(store, request, helperProcess, dependencies);
+      const vibeCheck = (dependencies.recordedVibeCheck ?? require('./vibe-check').recordedCheck)(store, request, helperProcess, dependencies, continuesRecord(continued?.continuation));
       const requestedCandidates = continued?.candidates ?? request.review.candidates;
-      const { eligible: candidates, dropped: ineligibleCandidates, versions: vibeVersions } = await eligibleCandidates(requestedCandidates, store.root, { ...dependencies, vibeCheck });
+      const { eligible: candidates, dropped: ineligibleCandidates, versions: vibeVersions } = await eligibleCandidates(requestedCandidates, store.root, { ...dependencies, vibeCheck, resuming: request.review.resume !== undefined }).catch(error => {
+        // The refusal registers no dispatch, so the named one records it, and status then offers another reviewer.
+        if (request.review.resume !== undefined && HOST_REFUSALS.includes(error.code)) {
+          overDispatchWrites(() => store.update(request.actor, store.read().revision, RESUME_REFUSED, current => {
+            current.workers.find(worker => worker.id === request.review.resume).resumeRefused = error.code;
+          }));
+        }
+        throw error;
+      });
       // The check took seconds in which a hook, a stop or another dispatch could change the run. The dispatch continues from a fresh
       // read: its owner, action guards and continuation refusals apply again, it refuses when the candidates it checked are no longer
       // the ones to run, and registration below expects that read's revision, so a later change is refused as before.
@@ -258,7 +305,7 @@ async function execute(root, request, dependencies = {}) {
         state = store.read();
         requireCondition(state.controller.session === request.actor.session && state.controller.host === request.actor.host, 'stale-owner', 'The run changed owner during the Vibe pre-launch check');
         assertAction(state, request);
-        ({ task, continued, relevance, artifactPaths } = derive(state));
+        ({ task, continued, relevance, artifactPaths, excludedPaths, inheritedExclusions, requireShared } = derive(state));
         requireCondition(isDeepStrictEqual(continued?.candidates ?? request.review.candidates, requestedCandidates), 'stale-state', 'The run changed during the Vibe pre-launch check; read current obligations before retrying');
       }
       const selection = selectionMetadata(ineligibleCandidates, request.review.substitutionReason);
@@ -269,7 +316,7 @@ async function execute(root, request, dependencies = {}) {
       // orders the same records' stale checks before the dispatch, through the same selector.
       const coveredTasks = dispatchCoverage(state, task, relevance);
       if (!relevance) {
-        const governing = (closing ? state.tasks : coveredTasks).map(candidate => candidate.agreement?.spec).filter(file => typeof file === 'string');
+        const governing = addedSpecs(state, task, coveredTasks);
         if (governing.length) artifactPaths = [...new Set([...(artifactPaths ?? []), ...governing])];
       }
       const suppliedFindings = continued?.findings.length ? continued.findings : request.review.findings;
@@ -287,25 +334,45 @@ async function execute(root, request, dependencies = {}) {
       const currencyScopes = request.review.dialogue && request.review.kind !== 'skeptic' ? request.review.dialogue.findingIds.map(id => scopeOf(task.findings.find(saved => saved.id === id))) : assigned.map(finding => (finding ? scopeOf(finding) : null));
       const lens = assigned.length > 0 && assigned.every(finding => finding && findingKind(finding, task) === 'docs') ? 'docs' : undefined;
       const continuation = continued?.continuation;
-      const registered = store.update(request.actor, state.revision, 'dispatch-started', current => {
-        requireCondition(!current.baseSha || current.baseSha === request.review.baseSha, 'changed-base', 'Cumulative run review must retain its original base');
-        current.baseSha = request.review.baseSha;
-        // A resumed dispatch holds its known session from the start, so a concurrent resume of the same session is refused.
-        const held = continuation?.kind === 'resumed' ? { session: continuation.session, host: candidates[0].host } : { session: null };
-        current.workers.push({ id, registeredRevision: current.revision + 1, ...held, ...selection, role: request.review.kind === 'skeptic' ? 'skeptic' : 'reviewer', assignment: closing ? 'Assess the closing tracking edits' : 'Assess ' + task.title, taskId: task.id, writes: [], status: 'starting', phase: 'reserved', artifactDirectory: `.nightshift/runs/reviews/${id}`, runnerPid: process.pid, helperProcess, resources, controller: { ...state.controller }, continues: continuesRecord(continuation), lineage: continuation?.lineage ?? id });
-        if (closing && !isReviewContext(current)) {
-          current.workers.at(-1).progressBinding = structuredClone(task.progressBinding);
-          current.workers.at(-1).closingOccurrence = task.occurrence ?? null;
+      // Another dispatch of the run can register or end while this one was derived. Registration then moves to its revision, and the
+      // continuation refusals are judged again there, since that dispatch may hold the same session.
+      const registered = overDispatchWrites(() => {
+        const latest = store.read();
+        if (latest.revision !== state.revision && onlyDispatchesSince(store, latest, state.revision)) {
+          assertAction(latest, request);
+          const again = derive(latest);
+          requireCondition(isDeepStrictEqual(again.continued, continued), 'stale-owner', 'The run changed while the dispatch was prepared; read current obligations before retrying');
+          state = latest;
         }
+
+        return store.update(request.actor, state.revision, 'dispatch-started', current => {
+          requireCondition(!current.baseSha || current.baseSha === request.review.baseSha, 'changed-base', 'Cumulative run review must retain its original base');
+          current.baseSha = request.review.baseSha;
+          // A resumed dispatch holds its known session from the start, so a concurrent resume of the same session is refused.
+          const held = continuation?.kind === 'resumed' ? { session: continuation.session, host: candidates[0].host } : { session: null };
+          current.workers.push({ id, registeredRevision: current.revision + 1, ...held, ...selection, role: request.review.kind === 'skeptic' ? 'skeptic' : 'reviewer', assignment: closing ? 'Assess the closing tracking edits' : 'Assess ' + task.title, taskId: task.id, writes: [], status: 'starting', phase: 'reserved', artifactDirectory: `.nightshift/runs/reviews/${id}`, runnerPid: process.pid, helperProcess, resources, controller: { ...state.controller }, reviewKind: request.review.kind ?? 'code', continues: continuesRecord(continuation), lineage: continuation?.lineage ?? id });
+          if (request.review.dialogue) current.workers.at(-1).dialogue = true;
+          else if (request.review.kind !== 'skeptic') current.workers.at(-1).recorded = false;
+          if (relevance) current.workers.at(-1).relevance = require('./relevance').relevanceBinding(relevance);
+          if (closing && !isReviewContext(current)) {
+            current.workers.at(-1).progressBinding = structuredClone(task.progressBinding);
+            current.workers.at(-1).closingOccurrence = task.occurrence ?? null;
+          }
+        });
       });
       // A worker's progress writes no revision (commitment 9); its result does, as the dispatch's one further history row.
       const updateWorker = change => store.recordProgress(registered.id, id, change);
-      const finishWorker = change => store.update(request.actor, store.read().revision, 'dispatch-finished', current => {
+      const finishWorker = change => overDispatchWrites(() => store.update(request.actor, store.read().revision, 'dispatch-finished', current => {
         const worker = current.workers.find(candidate => candidate.id === id);
         Object.assign(worker, change);
         current.dispatches = (current.dispatches ?? 0) + (worker.attemptsLaunched ?? 0);
         delete worker.attemptsLaunched;
-      });
+      }));
+      // A resume counts as finishing the original assessment only on unchanged files, so a change since it was admitted refuses it here,
+      // where the reviewer's copy is already fixed.
+      const requireUnchanged = assignment => requireCondition(continuation?.purpose !== 'assessment' || !examinesOtherInputs(state, task, dispatchReceipt(store.root, state.workers.find(worker => worker.id === continuation.requestId)), assignment), 'snapshot-drift', 'A reviewed file changed before the resumed assessment started; read current obligations before retrying');
+      // Whether any candidate of this dispatch started a process, since each further candidate saves the launching phase again.
+      let hostStarted = false;
       try {
         updateWorker({ phase: 'preparing' });
         const result = await dispatchReview(store.root, {
@@ -319,18 +386,28 @@ async function execute(root, request, dependencies = {}) {
           resourceContext: dependencies.resourceContext,
           relevance,
           artifactPaths,
-          ...(relevance ? { excludedPaths: relevance.original.contextSnapshot?.excludedPaths ?? [] } : {}),
-          probeEvidence: task.probeEvidence ?? [],
+          excludedPaths,
+          inheritedExclusions,
+          probeEvidence: probeEvidenceFor(state, task, { kind: request.review.kind ?? 'code', lineage: continuation?.lineage ?? id }),
           // The closing record is not among the tasks it covers, so the dispatched target's own checks are added to theirs.
           recordedChecks: [task, ...coveredTasks.filter(candidate => candidate !== task)],
           coveredTaskIds: coveredTasks.map(candidate => candidate.id),
           commitments: commitmentsFor(coveredTasks),
           requirements: request.review.requirements + '\n\nAccepted commitments covered by this cumulative assessment:\n' + JSON.stringify(coveredTasks.map(candidate => ({ id: candidate.id, agreement: candidate.agreement }))) + governedRequirements,
-          onProcess: pid => updateWorker({ pid, status: 'running', phase: 'launched', childProcess: (dependencies.information ?? information)(pid, null, store.root) }),
+          onProcess: pid => {
+            hostStarted = true;
+            updateWorker({ pid, status: 'running', phase: 'launched', childProcess: (dependencies.information ?? information)(pid, null, store.root) });
+          },
           // A resumed dispatch holds its known session from registration; a host reporting another one must not release that hold.
           onSession: continuation?.kind === 'resumed' ? undefined : session => updateWorker({ session }),
           onFinalizing: () => updateWorker({ phase: 'finalizing' }),
-          onPrepared: assignment => updateWorker({ snapshotDigest: assignment.snapshot.digest, reviewModelDigest: reviewModelDigest(assignment.reviewModel), coveredTaskIds: assignment.coveredTaskIds, commitments: assignment.commitments, baseSha: assignment.baseSha, relevance: require('./relevance').relevanceBinding(assignment.relevance) }),
+          onPrepared: assignment => {
+            requireUnchanged(assignment);
+            requireShared(unlistedEntries(assignment.contextSnapshot));
+            // Status offers what a fresh code or docs reviewer received by selection to the next one.
+            const selected = ['code', 'docs'].includes(assignment.kind) ? { selectedPaths: assignment.contextSnapshot.includedOnlyPaths ?? [] } : {};
+            updateWorker({ ...selected, snapshotDigest: assignment.snapshot.digest, reviewModelDigest: reviewModelDigest(assignment.reviewModel), coveredTaskIds: assignment.coveredTaskIds, commitments: assignment.commitments, baseSha: assignment.baseSha, relevance: require('./relevance').relevanceBinding(assignment.relevance) });
+          },
           // The allowance check and the attempt it admits share one write, so two dispatches in flight cannot both pass on one read.
           onAttempt: () => updateWorker(() => {
             const current = store.read();
@@ -348,7 +425,9 @@ async function execute(root, request, dependencies = {}) {
 
         return held ? { ...result, beforeEditing: held } : result;
       } catch (error) {
-        finishWorker({ status: error.code === 'termination-unverified' ? 'unverified' : 'failed', evidence: error.message });
+        const unverified = error.code === 'termination-unverified';
+        // A dispatch that is known to have started no host goes back to the phase before the launch, so it counts as no assessment.
+        finishWorker({ status: unverified ? 'unverified' : 'failed', evidence: error.message, ...(hostStarted || unverified ? {} : { phase: 'preparing' }) });
         throw error;
       }
     }

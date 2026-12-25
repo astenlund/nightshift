@@ -312,7 +312,14 @@ test('a closing docs refusal over a failed closing check also names the finding 
   assert.match(error.message, /Closing check/);
 });
 
-test('a review-gate refusal stands when the receipt its ways would read is unreadable', t => {
+for (const [reason, place] of [
+  ['the system cannot read the receipt', receipt => fs.mkdirSync(receipt, { recursive: true })],
+  ['the receipt lies behind a link', receipt => {
+    const folder = path.dirname(receipt);
+    fs.mkdirSync(path.dirname(folder), { recursive: true });
+    fs.symlinkSync(fs.mkdtempSync(`${folder}-target-`), folder, 'junction');
+  }],
+]) test(`a review-gate refusal stands when ${reason} that its ways would read`, t => {
   // Arrange: a repaired important code finding awaits closure while a fresh assessment holds, and the raising receipt cannot be read.
   const f = fixture(t);
   toReview(f);
@@ -323,21 +330,22 @@ test('a review-gate refusal stands when the receipt its ways would read is unrea
   f.act({ action: 'repair', taskId: 'code', findingIds: [id] });
   f.check('code');
   f.review('code', 'code');
-  // The raising dispatch's worker names its artifact directory, whose receipt the closure route reads; a directory in its place makes
-  // that read fail with an operating-system error rather than a missing file.
+  // The raising dispatch's worker names its artifact directory, whose receipt the closure route reads. A directory in the receipt's place
+  // makes that read fail with an operating-system error, and the runtime itself refuses to read through a link.
   const raising = f.task('code').findings.find(item => item.id === id);
   const requestId = f.task('code').reviews.find(item => item.revision === raising.reviewRevision).requestId;
-  fs.mkdirSync(path.join(f.root, '.nightshift/runs/reviews/raising/receipt.json'), { recursive: true });
+  place(path.join(f.root, '.nightshift/runs/reviews/raising/receipt.json'));
   f.store.update(actor, f.store.read().revision, 'fixture-receipt-unreadable', state => { state.workers.push({ id: requestId, role: 'reviewer', taskId: 'code', status: 'complete', session: null, writes: [], assignment: 'Assess', artifactDirectory: '.nightshift/runs/reviews/raising' }); });
 
   // Act
   const error = f.refusal({ action: 'advance', taskId: 'code' });
 
-  // Assert: the refusal stands, and carries a condition from itself whose step names what stopped the derivation.
+  // Assert: the refusal stands, and carries a condition whose step names what to recover.
   assert.equal(error.code, 'review-required');
-  assert.deepEqual([error.conditions.length, error.conditions[0].code, error.conditions[0].subject, error.conditions[0].cause], [1, 'review-required', 'code', error.message]);
-  assert.equal(error.conditions[0].ways[0].outside, true);
-  assert.match(error.conditions[0].ways[0].step, /then read status again: EISDIR/);
+  assert.deepEqual([error.conditions[0].code, error.conditions[0].subject, error.conditions[0].cause], ['review-required', 'code', error.message]);
+  const steps = error.conditions[0].ways.filter(way => way.outside).map(way => way.step);
+  if (reason === 'the receipt lies behind a link') assert.match(steps[0], /then read status again: .*linked or special files/);
+  else assert.ok(steps.some(step => step.includes(`the reviewer that began with ${requestId} readable again`)), JSON.stringify(error.conditions));
 });
 
 test('a hook brief carries only the conditions that read no freshness and marks the rest', t => {
@@ -956,10 +964,11 @@ test('findings carried across a reset closing record name the step that creates 
   assert.ok(!afterTriage.some(way => way.operation === 'dispatch' && way.fields.taskId === CLOSING_TARGET && way.fields.review.kind === 'code'), JSON.stringify(afterTriage));
   assert.ok(afterTriage.some(way => way.outside && /No dispatch with a saved receipt remains in lineage/.test(way.step)), JSON.stringify(afterTriage));
   f.waysValid();
-  // With the raising dispatch's receipt saved, the closure way resumes it as the docs review the closing record takes.
+  // With the raising dispatch's receipt saved, for the closing record it reviewed, the closure way resumes it as the docs review the closing
+  // record takes.
   const lineage = f.store.read().closing.docs.findings.find(item => item.pendingClosure).pendingClosure.lineage;
   f.write('.nightshift/runs/reviews/closing-lead/receipt.json', JSON.stringify({ session: 'closing-lead-session', host: 'claude' }));
-  f.store.update(actor, f.store.read().revision, 'fixture-closing-dispatch', state => { state.workers.push({ id: lineage, role: 'reviewer', taskId: CLOSING_TARGET, status: 'complete', session: null, writes: [], assignment: 'Assess', artifactDirectory: '.nightshift/runs/reviews/closing-lead' }); });
+  f.store.update(actor, f.store.read().revision, 'fixture-closing-dispatch', state => { state.workers.push({ id: lineage, role: 'reviewer', taskId: CLOSING_TARGET, status: 'complete', session: null, writes: [], assignment: 'Assess', artifactDirectory: '.nightshift/runs/reviews/closing-lead', closingOccurrence: 'earlier-record' }); });
   const resumed = f.status().conditions.flatMap(entry => entry.ways).find(way => way.operation === 'dispatch' && way.fields.review.resume === lineage);
   // The fixture's imported reviews carry readable ids rather than dispatch UUIDs, so this resume is checked by its fields alone.
   assert.deepEqual(resumed?.fields, { taskId: CLOSING_TARGET, review: { kind: 'docs', resume: lineage } });

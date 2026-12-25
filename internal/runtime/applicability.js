@@ -4,7 +4,8 @@ const { isDeepStrictEqual } = require('node:util');
 const { requireCondition } = require('./errors');
 const { changedPaths, fileIdentity, fresh, hash, projectFile, snapshot } = require('./evidence');
 const { governingArtifacts, ignoresDocumentationPaths, partitionDocumentationChanges } = require('./documentation-paths');
-const { reviewModelInputChange } = require('./review-model');
+const { reviewModelChange, reviewModelInputChange } = require('./review-model');
+const { isFreshAssessment } = require('./workers');
 
 // Decisions live beside assessments in reviews, but never become assessments themselves. They bind one immutable assessment
 // and the exact later input scope and commitments examined. Missing, conflicting or unreadable evidence never grants coverage.
@@ -34,8 +35,11 @@ function hasGoverningInput(root, paths, governing) {
 }
 
 // Known dispatches use registration order: importing an older result later cannot refresh or displace newer coverage.
-// Records without complete dispatch history retain their original import-revision ordering.
-function latestEntry(entries, state) {
+// Records without complete dispatch history retain their original import-revision ordering. A reviewer that answers for repairs works
+// beside the fresh one, so its report never displaces a fresh assessment, whichever of the two was dispatched or imported last.
+function latestEntry(all, state) {
+  const assessments = all.filter(entry => isFreshAssessment(entry.review));
+  const entries = assessments.length > 0 ? assessments : all;
   const dispatches = new Map((state?.workers ?? []).map((worker, index) => [worker.id, index]));
   const ordered = entries.every(entry => dispatches.has(entry.review.requestId));
   const rank = entry => ordered ? dispatches.get(entry.review.requestId) : entry.review.revision ?? 0;
@@ -62,13 +66,33 @@ function latestDecision(decisions, state) {
 function snapshotChanges(before, after) {
   const valid = evidence => evidence?.inventory === true && Array.isArray(evidence.files) && hash(JSON.stringify(evidence.files)) === evidence.digest;
   if (!valid(before) || !valid(after)) return null;
-  const left = new Map(before.files.map(file => [file.path, file]));
-  const right = new Map(after.files.map(file => [file.path, file]));
+  return entryChanges(before.files, after.files);
+}
+
+// The paths whose recorded entries differ between two lists of files, a path that only one of them holds included.
+function entryChanges(before, after) {
+  const left = new Map(before.map(file => [file.path, file]));
+  const right = new Map(after.map(file => [file.path, file]));
   return [...new Set([...left.keys(), ...right.keys()])].filter(key => {
     const previous = left.get(key);
     const next = right.get(key);
     return !previous || !next || previous.sha256 !== next.sha256 && (!previous.blob || previous.blob !== next.blob);
   }).sort();
+}
+
+// The deciding inputs of an assessment that the saved assignment of a later dispatch holds with other content, by the rules that
+// assessedChanges applies to the project. Both sides are saved records, so no write to the project can hide a difference. A path that
+// the later dispatch additionally selected or excluded did not change.
+function assignmentChanges(root, original, assignment, state, governing) {
+  const spec = original.kind === 'spec';
+  const [before, after] = [original, assignment].map(record => (spec ? record.snapshot : record.contextSnapshot ?? record.snapshot));
+  const declared = new Set(before.files.map(file => file.path));
+  const selected = new Set(spec ? after.files.map(file => file.path) : after.includedPaths ?? []);
+  const excluded = new Set(after.excludedPaths ?? []);
+  const files = entryChanges(before.files, after.files).filter(file => (declared.has(file) ? !excluded.has(file) : !selected.has(file)));
+  const changes = [...new Set([...files, ...reviewModelChange(original.reviewModel?.current, assignment.reviewModel.current)])].sort();
+
+  return countedChanges(root, changes, original.kind, state, governing).changedPaths;
 }
 
 function differences(root, evidence) {
@@ -92,7 +116,10 @@ function inputChanges(root, review, kind = review.kind) {
 // The input changes a comparison of an assessment counts. On a run that ignores documentation paths, a code assessment's comparison
 // sets changed documentation paths other than the governing artifacts aside as documentationPaths, at import and afterwards.
 function assessedChanges(root, review, kind, state, governing, assessedKind = kind) {
-  const changes = inputChanges(root, review, kind);
+  return countedChanges(root, inputChanges(root, review, kind), assessedKind, state, governing);
+}
+
+function countedChanges(root, changes, assessedKind, state, governing) {
   if (changes === null || assessedKind !== 'code' || !ignoresDocumentationPaths(state)) return { changedPaths: changes, documentationPaths: [] };
   const { counted, ignored } = partitionDocumentationChanges(root, changes, governing);
   return { changedPaths: counted, documentationPaths: ignored };
@@ -188,4 +215,4 @@ function preservedSnapshots(review, owner, tasks, resolve, state = null) {
   })).map(candidate => candidate.snapshot);
 }
 
-module.exports = { latestDecision, missingInputs, missingSpecInputs, validRelevanceTaskIds, relevanceCoversTask, applicability, assessedChanges, commitment, differences, hasGoverningInput, identity, inputChanges, latestEntry, preservedSnapshots, snapshotChanges };
+module.exports = { assignmentChanges, latestDecision, missingInputs, missingSpecInputs, validRelevanceTaskIds, relevanceCoversTask, applicability, assessedChanges, commitment, differences, hasGoverningInput, identity, inputChanges, latestEntry, preservedSnapshots, snapshotChanges };

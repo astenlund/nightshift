@@ -52,6 +52,7 @@ function ownerWork(causes) {
   const concerns = new Set(causes.map(entry => entry.concern));
   const steps = [
     ...(causes.some(entry => entry.needs.includes('rerun')) ? ['rerun each failed or pending closing check until it passes'] : []),
+    ...(concerns.has('report') ? ['record each saved closing report'] : []),
     ...(concerns.has('finding') || concerns.has('closure') ? ['settle the closing findings and closures'] : []),
     ...(concerns.has('worker') ? ['reconcile its workers'] : []),
     ...(causes.some(entry => entry.needs.includes('review')) || concerns.has('review') ? ['obtain a fresh complete closing docs review'] : []),

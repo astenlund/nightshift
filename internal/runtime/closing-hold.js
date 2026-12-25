@@ -5,7 +5,8 @@
 
 const { changedPaths, compareOnce, fileIdentity, fileSha256, freshAll, hash, inventoryVisible, snapshot } = require('./evidence');
 const { CLOSING_TARGET } = require('./actions');
-const { closureRoute, latestDispatchOf, lineageOf } = require('./continuation');
+const { lineageRoute } = require('./continuation');
+const { lineageOf } = require('./workers');
 const { isReviewContext } = require('./records');
 const { isClosed } = require('./statuses');
 const { applicability, missingInputs } = require('./applicability');
@@ -315,8 +316,8 @@ function heldBy(root, state, hold, changed, kind) {
 // unresolved answer already given on the current inputs and commitments, a missing declared deciding input, a gate that checks a finding repaired after the assessment
 // examined its inputs, which only a fresh assessment passes, an assessment that is continued, incomplete or narrow, changed
 // paths the unsettled outside-documentation hold holds (always for a code or docs assessment, and for a spec assessment only in a run
-// whose hold a whole-spec assessment settles, as heldBy decides), original inputs that are not retained, or no request id or receipted
-// dispatch.
+// whose hold a whole-spec assessment settles, as heldBy decides), original inputs that are not retained, no request id or receipted
+// dispatch, or a receipt of the lineage that the system cannot read.
 // A changed commitment alone leaves the call available, since a preserving decision bound to the current commitments can settle it.
 function applicabilityCall(root, state, owner, review, taskIds, hold) {
   if (!review.requestId || !completeAssessment(review) || !coversDimensions(review, reviewKind(review, owner))) return null;
@@ -334,9 +335,9 @@ function applicabilityCall(root, state, owner, review, taskIds, hold) {
     judged.add(id);
   }
   if (judged.size === 0 || !originalInputsRetained(root, state, review)) return null;
-  const resume = latestDispatchOf(root, state, owner, lineageOf(review));
+  const { requestId: resume, continue: route } = lineageRoute(root, state, owner, lineageOf(review));
 
-  return resume ? { taskId: owner.id, requestId: review.requestId, taskIds: [...judged].sort(), resume, continue: closureRoute(root, state, resume) } : null;
+  return resume ? { taskId: owner.id, requestId: review.requestId, taskIds: [...judged].sort(), resume, continue: route } : null;
 }
 
 // The way forward for a stale assessment of a task, naming the applicability call first exactly when one is available, otherwise the

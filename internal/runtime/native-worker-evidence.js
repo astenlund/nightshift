@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const { fileSha256, hash, projectFile } = require('./evidence');
 const { requireCondition, text } = require('./store');
 const { workerIsActive } = require('./workers');
-const { codexModelContradiction } = require('./hosts');
+const { codexModelContradiction } = require('./models');
 
 const nonempty = value => typeof value === 'string' && value.trim().length > 0;
 

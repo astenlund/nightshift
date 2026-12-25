@@ -14,6 +14,8 @@ const { randomUUID } = require('node:crypto');
 const progress = require('./progress');
 const { validReportDelivery } = require('./report-delivery');
 const { RUNS, STORES, openReadOnly, runsDirectory } = require('./store-files');
+const { VIBE_CHECK_WRITES } = require('./dispatch-writes');
+const { isFreshAssessment } = require('./workers');
 
 const FILE = 'continuation-v4.sqlite';
 const MAX_REMINDERS = 3;
@@ -21,7 +23,7 @@ const MAX_REMINDERS = 3;
 const EXHAUSTED_REASON = 'Nightshift continuation made no recorded progress after three reminders. Work remains incomplete. Reconcile the saved state before resumption.';
 const WAIT_MS = 5000;
 // The history kinds that a worker's result writes, which a wait recorded before them still covers: they are not controller steps.
-const WORKER_RESULTS = new Set(['dispatch-finished', 'operation-completed', 'operation-failed', 'worker-finished']);
+const WORKER_RESULTS = new Set(['dispatch-finished', 'operation-completed', 'operation-failed', VIBE_CHECK_WRITES.completed, VIBE_CHECK_WRITES.failed, 'worker-finished']);
 const HOOK_EVENTS_SQL = 'CREATE TABLE IF NOT EXISTS hook_events (session TEXT NOT NULL, event TEXT NOT NULL, recorded_at TEXT NOT NULL)';
 const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS reminders (run_id TEXT PRIMARY KEY, token TEXT NOT NULL, count INTEGER NOT NULL)',
@@ -64,7 +66,7 @@ function credits(state) {
     }
     for (const review of task.reviews ?? []) {
       if (!progress.usableReview(review, task)) continue;
-      add(review.continues ? 'repair-assessment' : 'fresh-assessment', context, { kind: review.kind ?? task.kind, dimensions: [...new Set(review.dimensions ?? [])].sort(), coveredTasks: [...new Set(review.coveredTaskIds ?? [task.id])].sort(), snapshot: identity(review.snapshot), surrounding: review.contextSnapshot ? identity(review.contextSnapshot) : null });
+      add(isFreshAssessment(review) ? 'fresh-assessment' : 'repair-assessment', context, { kind: review.kind ?? task.kind, dimensions: [...new Set(review.dimensions ?? [])].sort(), coveredTasks: [...new Set(review.coveredTaskIds ?? [task.id])].sort(), snapshot: identity(review.snapshot), surrounding: review.contextSnapshot ? identity(review.contextSnapshot) : null });
     }
     for (const finding of task.findings ?? []) {
       const owner = (task.reviews ?? []).find(review => review.requestId === finding.raisedBy?.requestId);

@@ -16,8 +16,10 @@ const { HistoryReader, latestRevision } = require('./history-store');
 // `earlier` lists the identities that earlier releases wrote, which the verdict tripwire checks.
 // Read at call time so fixtures can stand in for a release that changes the identity. Identity 4, from 4.0.0, is the first in a v4
 // store: it saves the outcome and its causes, and it no longer reads reminder accounting or provenance. A v4 store holds no verdict of
-// the 3.3.x identities, which stay listed as earlier ones.
-const IDENTITY = { rule: 'settled-record-verdict-4', earlier: ['settled-record-verdict-3', 'settled-record-verdict-2', 'settled-record-verdict-1'] };
+// the 3.3.x identities, which stay listed as earlier ones. Identity 5 counts a repair as seen only by a complete fresh closing review,
+// because a resumed reviewer's report no longer stands for one, and it holds a delivery whose closing record waits for a report or whose
+// latest closing review was outdated when closing work was recorded.
+const IDENTITY = { rule: 'settled-record-verdict-5', earlier: ['settled-record-verdict-4', 'settled-record-verdict-3', 'settled-record-verdict-2', 'settled-record-verdict-1'] };
 const TABLE = 'settled_verdicts';
 const TABLE_SQL = 'CREATE TABLE settled_verdicts (run_id TEXT NOT NULL, revision INTEGER NOT NULL, state_bytes INTEGER NOT NULL, state_digest TEXT NOT NULL, latest_revision INTEGER NOT NULL, latest_bytes INTEGER NOT NULL, acceptance TEXT, outcome TEXT NOT NULL, causes TEXT NOT NULL, rule TEXT NOT NULL, PRIMARY KEY(run_id, rule))';
 const PREFIX = 'verdict_guard_';

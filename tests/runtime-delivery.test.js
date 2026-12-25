@@ -351,7 +351,7 @@ test('the write that completes a delivery saves its verdict, which freezes its r
     const second = await execute(root, { ...request, handoverId: randomUUID() }, dependencies);
 
     // Assert
-    assert.deepEqual({ revision: saved.revision, outcome: saved.outcome, rule: saved.rule }, { revision: completed.revision, outcome: 'discharged', rule: 'settled-record-verdict-4' });
+    assert.deepEqual({ revision: saved.revision, outcome: saved.outcome, rule: saved.rule }, { revision: completed.revision, outcome: 'discharged', rule: 'settled-record-verdict-5' });
     assert.notEqual(second.id, first.id);
     assert.deepEqual(store.db.prepare('SELECT * FROM settled_verdicts WHERE run_id=?').get(first.id), saved);
     assert.throws(() => store.db.prepare('DELETE FROM runs WHERE id=?').run(first.id), /verdicted-run/);

@@ -9,7 +9,9 @@ const test = require('node:test');
 const { DIMENSIONS, obligationBrief, reviewGate, transition } = require('../internal/runtime/lifecycle');
 const { RunStore } = require('../internal/runtime/store');
 const { hash } = require('../internal/runtime/evidence');
-const { readReceipt, validateRequest } = require('../internal/runtime/review');
+const { validateRequest } = require('../internal/runtime/review');
+const { readReceipt } = require('../internal/runtime/review-receipt');
+const { finalAssistantText, reportFromEntries, reportText } = require('../internal/runtime/vibe-report');
 const { runVibe } = require('../internal/runtime/hosts');
 const processes = require('../internal/releases/processes');
 const { ownTokens } = require('../tools/fortnight');
@@ -133,13 +135,16 @@ test('an isolation directory that cannot be allocated makes a Vibe candidate ine
   // Act
   const { eligible, dropped } = await vibe.eligibleCandidates([GLM, SOL], root, stubs);
   const sole = await vibe.eligibleCandidates([GLM], root, stubs).then(() => null, error => error);
+  const resumed = await vibe.eligibleCandidates([GLM], root, { ...stubs, resuming: true }).then(() => null, error => error);
 
   // Assert
   assert.deepEqual(eligible, [SOL]);
   assert.equal(sole.code, 'vibe-isolation-unavailable');
+  assert.doesNotMatch(sole.message, /review[.]replaces/);
+  assert.match(resumed.message, /a fresh dispatch, .* when the resume only finishes a fresh assessment, and review[.]replaces otherwise/);
   assert.deepEqual(dropped.map(item => item.code), ['vibe-isolation-unavailable']);
   assert.match(dropped[0].reason, /Could not allocate a directory under \.nightshift\/runs\/v/);
-  assert.equal(collisions, 32);
+  assert.equal(collisions, 48);
   assert.deepEqual(fs.readdirSync(parent), []);
 });
 
@@ -217,9 +222,9 @@ test('the report of a resumed Vibe run is taken after the last user message, and
   const conversation = [message('user', 'earlier prompt'), message('assistant', '{"requestId": "earlier"}'), message('user', 'prompt'), message('assistant', '{"requestId": "now"}')];
 
   // Act and Assert
-  assert.equal(vibe.finalAssistantText(conversation), '{"requestId": "now"}');
-  assert.equal(vibe.finalAssistantText(conversation.slice(0, 3)), null);
-  assert.equal(vibe.finalAssistantText(conversation.slice(0, 2)), '{"requestId": "earlier"}');
+  assert.equal(finalAssistantText(conversation), '{"requestId": "now"}');
+  assert.equal(finalAssistantText(conversation.slice(0, 3)), null);
+  assert.equal(finalAssistantText(conversation.slice(0, 2)), '{"requestId": "earlier"}');
   assert.throws(() => vibe.createIsolation(root, 'glm-5-3', 'high', 'System text', { sessionId: 'vibe-session', session: path.join(root, 'absent'), plugins: path.join(root, 'absent') }), { code: 'vibe-isolation-unavailable' });
   assert.deepEqual(fs.readdirSync(path.join(root, '.nightshift', 'runs', 'v')), []);
   assert.equal(vibe.journalCalls(path.join(root, 'absent')), null);
@@ -576,11 +581,11 @@ test('the Vibe report is the last untagged or json fenced block, else the outerm
   });
 
   // Act and Assert
-  assert.equal(vibe.reportText('I have checked it.\n\n```json\n{"a": {"b": 1}}\n```'), '{"a": {"b": 1}}');
-  assert.equal(vibe.reportText('Report: {"a": 1} done'), '{"a": 1}');
-  assert.equal(vibe.reportText('I checked the helper:\n\n```typescript\nconst x = 1;\n```\n\nHere is the report:\n\n```json\n{"a": 1}\n```'), '{"a": 1}');
-  assert.equal(vibe.reportText('```typescript\nconst x = 1;\n```\nThen {"b": 2}'), '{"b": 2}');
-  assert.equal(vibe.reportText(null), null);
+  assert.equal(reportText('I have checked it.\n\n```json\n{"a": {"b": 1}}\n```'), '{"a": {"b": 1}}');
+  assert.equal(reportText('Report: {"a": 1} done'), '{"a": 1}');
+  assert.equal(reportText('I checked the helper:\n\n```typescript\nconst x = 1;\n```\n\nHere is the report:\n\n```json\n{"a": 1}\n```'), '{"a": 1}');
+  assert.equal(reportText('```typescript\nconst x = 1;\n```\nThen {"b": 2}'), '{"b": 2}');
+  assert.equal(reportText(null), null);
   assert.equal(vibe.journalModel(journal('same', ['glm-5-3', 'glm-5-3'])), 'glm-5-3');
   assert.equal(vibe.journalModel(journal('mixed', ['glm-5-3', 'mistral-medium-3.5'])), null);
   assert.equal(vibe.journalModel([]), null);
@@ -617,7 +622,7 @@ function agent(options, { findings = [], closures, positions, dimensions, calls 
     fs.writeFileSync(path.join(options.artifacts, 'events.jsonl'), entries.map(entry => JSON.stringify(entry)).join('\n') + '\n');
     // The recorded home is a well-shaped placeholder that is never created, so these receipts cannot resume; resume tests launch the
     // fake Vibe through the real launcher, which creates the home it records.
-    return { host: 'vibe', model: options.model, effort: vibe.effortLevel(options.model, options.effort), session, attributionVerified: true, status: 'complete', output: vibe.reportFromEntries(entries), tokens: 100, threadTokens: 100, vibe: { version: '3.2.1', home: '.nightshift/runs/v/00000000/home', uncomparedKeys: [], attributionFiles: [path.join(exportDirectory, 'export.json'), state] } };
+    return { host: 'vibe', model: options.model, effort: vibe.effortLevel(options.model, options.effort), session, attributionVerified: true, status: 'complete', output: reportFromEntries(entries), tokens: 100, threadTokens: 100, vibe: { version: '3.2.1', home: '.nightshift/runs/v/00000000/home', uncomparedKeys: [], attributionFiles: [path.join(exportDirectory, 'export.json'), state] } };
   }
   const events = options.host === 'codex'
     ? [{ id: 2, result: { thread: { id: session }, model: options.model } }, { method: 'item/completed', params: { threadId: session, item: { type: 'agentMessage', text: JSON.stringify(report) } } }, { method: 'turn/completed', params: { threadId: session, turn: { status: 'completed' } } }]
@@ -886,10 +891,10 @@ test('Vibe receipt import reads exactly its listed attribution files and refuses
 
 // Runs the real launcher against the fake Vibe executable inside a runtime dispatch, reporting the findings given and the closures and
 // positions a continued dispatch owes, as the fixture agent does.
-async function launchedVibe(options, version, control = {}, { findings = [] } = {}) {
+async function launchedVibe(options, version, control = {}, { findings = [], ...fields } = {}) {
   const request = JSON.parse(fs.readFileSync(path.join(options.artifacts, '..', 'request.json'), 'utf8'));
   fs.mkdirSync(options.artifacts, { recursive: true });
-  const report = { ...REPORT, requestId: request.id, findings, coverage: request.dimensions.map(dimension => ({ dimension, evidence: 'Assessed the fixture' })) };
+  const report = { ...REPORT, ...fields, requestId: request.id, findings, coverage: request.dimensions.map(dimension => ({ dimension, evidence: 'Assessed the fixture' })) };
   report.closures = request.continues && !request.dialogue ? request.pendingClosures.map(finding => ({ id: finding.id, closed: true, evidence: 'The repair resolves it' })) : [];
   report.positions = request.dialogue ? request.dialogue.findingIds.map(id => ({ id, position: 'maintain', evidence: 'The finding still holds' })) : [];
   // A fresh launch starts a session of its own, as a real one does; a resumed launch continues the one it was given.
@@ -944,7 +949,7 @@ test('a Vibe lineage resumes in its refreshed copy from the retained stores, clo
 
   // Assert
   assert.deepEqual(route, [[lead.receipt.requestId, 'resume']]);
-  assert.deepEqual(resumed.receipt.continues, { kind: 'resumed', requestId: lead.receipt.requestId, session: lead.receipt.session });
+  assert.deepEqual(resumed.receipt.continues, { kind: 'resumed', requestId: lead.receipt.requestId, session: lead.receipt.session, purpose: 'repairs' });
   assert.equal(resumed.receipt.session, lead.receipt.session);
   assert.deepEqual([after.request.workspace, turn.request.workspace], [before.request.workspace, before.request.workspace]);
   assert.equal(after.invocation.args[after.invocation.args.indexOf('--resume') + 1], lead.receipt.session);
@@ -1004,33 +1009,70 @@ test('a Vibe receipt from an earlier release, which records no home, resumes fro
   assert.equal(after.invocation.env.VIBE_HOME, path.join(fs.realpathSync.native(f.root), ...resumed.receipt.vibeHome.split('/')));
 });
 
-test('a Vibe resume is refused before any worker when its retained source cannot be reused, and closure then routes to replacement', async t => {
+for (const role of ['an unfinished fresh assessment', 'an owed repair check']) test(`status offers another reviewer for ${role} once its Vibe host is refused`, async t => {
   // Arrange
   const f = fixture(t);
-  const lead = async () => (await repairedLead(f)).lead;
-  const refusal = async requestId => {
+  await f.act({ action: 'start-task' });
+  await f.check();
+  await f.act({ action: 'advance' });
+  const probe = { id: 'evidence', purpose: 'Resolve missing evidence', executable: process.execPath, args: ['--version'], paths: [], timeoutMs: 10000, files: [] };
+  const unfinished = async () => {
+    const lead = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', candidates: [GLM] } }, { runAgent: options => launchedVibe(options, '3.2.1', {}, { status: 'incomplete', probes: [probe] }) });
+    await f.act({ action: 'review', receipt: f.receipt(lead) });
+    await f.act({ action: 'probe', receipt: f.receipt(lead), probeId: probe.id });
+
+    return lead;
+  };
+  const fresh = role === 'an unfinished fresh assessment';
+  const lead = fresh ? await unfinished() : (await repairedLead(f)).lead;
+  const { requestId } = lead.receipt;
+  const offered = () => obligationBrief(f.store.read()).conditions.filter(entry => entry.code === 'review-required').flatMap(entry => entry.ways)
+    .filter(way => way.operation === 'dispatch').map(({ fields: { review } }) => ({ kind: review.kind, resume: review.resume, replaces: review.replaces }));
+  const before = offered();
+  const workers = f.store.read().workers.length;
+
+  // Act
+  const refused = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', resume: requestId } }, { vibeExecutable: () => { throw new Error('No trusted executable was found'); } }).then(() => null, error => error);
+  const after = offered();
+
+  // Assert
+  assert.equal(refused?.code, 'vibe-version-unsupported');
+  assert.equal(f.store.read().workers.length, workers);
+  assert.ok(before.some(way => way.resume === requestId));
+  assert.ok(!after.some(way => way.resume === requestId));
+  assert.ok(after.some(way => (fresh ? way.kind === 'code' && way.replaces === undefined : way.replaces === requestId)));
+});
+
+test('a Vibe resume is refused before any worker when its retained source cannot be reused, and closure then routes to replacement', async t => {
+  // Arrange: each case has its own run, because a pass admits no repair of another lead's finding while an answer is owed.
+  const lead = async () => {
+    const f = fixture(t);
+
+    return { f, ...(await repairedLead(f)).lead };
+  };
+  const refusal = async ({ f, receipt: { requestId } }) => {
     const workers = f.store.read().workers.length;
     const error = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', resume: requestId } }, { runAgent: options => launchedVibe(options, '3.2.1') }).then(() => null, error => error);
     return { code: error?.code, message: error?.message, registered: f.store.read().workers.length - workers, route: closureRoute(f.root, f.store.read(), requestId) };
   };
   const held = await lead();
-  fs.mkdirSync(path.join(dispatched(f, held).workspace, 'project'));
+  fs.mkdirSync(path.join(dispatched(held.f, held).workspace, 'project'));
   const changed = await lead();
-  fs.appendFileSync(path.join(f.root, changed.receipt.attributionEvidence[0].path), ' ');
-  const homeOf = result => path.join(f.root, ...result.receipt.vibeHome.split('/'));
+  fs.appendFileSync(path.join(changed.f.root, changed.receipt.attributionEvidence[0].path), ' ');
+  const homeOf = result => path.join(result.f.root, ...result.receipt.vibeHome.split('/'));
   const unpinned = await lead();
   fs.rmSync(path.join(homeOf(unpinned), 'logs', 'session', 'plugins'), { recursive: true });
   const promptless = await lead();
   fs.rmSync(path.join(homeOf(promptless), 'prompts', 'nightshift-reviewer.md'));
   const misplaced = await lead();
   const attemptHome = `${path.posix.dirname(misplaced.receipt.eventFile)}/home`;
-  fs.cpSync(homeOf(misplaced), path.join(f.root, ...attemptHome.split('/')), { recursive: true });
-  rewrite(f, misplaced, saved => { saved.vibeHome = attemptHome; });
+  fs.cpSync(homeOf(misplaced), path.join(misplaced.f.root, ...attemptHome.split('/')), { recursive: true });
+  rewrite(misplaced.f, misplaced, saved => { saved.vibeHome = attemptHome; });
 
   // Act
-  const outcomes = { held: await refusal(held.receipt.requestId), changed: await refusal(changed.receipt.requestId), unpinned: await refusal(unpinned.receipt.requestId), promptless: await refusal(promptless.receipt.requestId), misplaced: await refusal(misplaced.receipt.requestId) };
-  fs.rmdirSync(path.join(dispatched(f, held).workspace, 'project'));
-  const released = closureRoute(f.root, f.store.read(), held.receipt.requestId);
+  const outcomes = { held: await refusal(held), changed: await refusal(changed), unpinned: await refusal(unpinned), promptless: await refusal(promptless), misplaced: await refusal(misplaced) };
+  fs.rmdirSync(path.join(dispatched(held.f, held).workspace, 'project'));
+  const released = closureRoute(held.f.root, held.f.store.read(), held.receipt.requestId);
 
   // Assert
   for (const [name, outcome] of Object.entries(outcomes)) {
@@ -1190,6 +1232,96 @@ test('the pre-launch check admits a conforming Vibe candidate through the record
   assert.deepEqual(isolations(f), []);
 });
 
+test('a second Vibe dispatch from the same revision starts while the check of the first one runs', async t => {
+  // Arrange: the first dispatch waits inside its pre-launch check until the second one has finished.
+  const f = fixture(t);
+  checkControl(f.root);
+  await f.check();
+  const { revision } = f.store.read();
+  const start = (kind, dependencies) => f.act({ action: 'dispatch', revision, review: { ...f.base, kind, candidates: [GLM] } }, { ...REAL_CHECK, runAgent: options => agent(options), ...dependencies });
+  let release;
+  let entered;
+  const held = new Promise(resolve => { release = resolve; });
+  const reserved = new Promise(resolve => { entered = resolve; });
+  const first = start('code', { runContained: async (...launch) => {
+    entered();
+    await held;
+
+    return processes.runContained(...launch);
+  } });
+
+  // Act
+  await Promise.race([reserved, first]);
+  let second;
+  try {
+    second = await start('docs', {});
+  } finally { release(); }
+  const reports = [await first, second].map(result => result.receipt);
+
+  // Assert
+  assert.deepEqual(reports.map(({ status, host }) => [status, host]), [['complete', 'vibe'], ['complete', 'vibe']]);
+  assert.deepEqual(checkWorkers(f).map(worker => worker.status), ['complete', 'complete']);
+});
+
+test('a dispatch registers although the Vibe check of another dispatch ended just before', async t => {
+  // Arrange: the docs dispatch has read the run when the check of the code dispatch ends.
+  const f = fixture(t);
+  checkControl(f.root);
+  await f.check();
+  let release;
+  let entered;
+  const held = new Promise(resolve => { release = resolve; });
+  const reserved = new Promise(resolve => { entered = resolve; });
+  const checking = f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', candidates: [GLM] } }, { ...REAL_CHECK, runAgent: options => agent(options), runContained: async (...launch) => {
+    entered();
+    await held;
+
+    return processes.runContained(...launch);
+  } });
+  await Promise.race([reserved, checking]);
+  const check = Object.assign(async () => {
+    release();
+    while (checkWorkers(f)[0].status !== 'complete') await new Promise(resolve => { setTimeout(resolve, 20); });
+
+    return { version: '3.2.1', uncompared: [] };
+  }, { ran: false });
+
+  // Act
+  const registered = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'docs', candidates: [GLM] } }, { ...REAL_CHECK, recordedVibeCheck: () => check, runAgent: options => agent(options) });
+  await checking;
+
+  // Assert
+  assert.equal(registered.receipt.status, 'complete');
+});
+
+test('the result of a Vibe check is recorded when another dispatch writes the run at the same moment', async t => {
+  // Arrange: another dispatch's write lands between the check's read and its own write, once.
+  const f = fixture(t);
+  checkControl(f.root);
+  await f.check();
+  const overtaken = store => new Proxy(store, { get(target, name) {
+    const value = Reflect.get(target, name);
+    if (typeof value !== 'function') return value;
+    if (name !== 'update') return value.bind(target);
+
+    return (owner, revision, kind, change) => {
+      const checking = target.read().workers.find(worker => worker.action === 'vibe-check' && worker.status === 'running');
+      if (checking && !target.read().overtaken) target.update(owner, revision, 'dispatch-finished', state => { state.overtaken = true; });
+
+      return target.update(owner, revision, kind, change);
+    };
+  } });
+  const { recordedCheck } = require('../internal/runtime/vibe-check');
+
+  // Act
+  const lead = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', candidates: [GLM] } }, { ...REAL_CHECK, recordedVibeCheck: (store, ...rest) => recordedCheck(overtaken(store), ...rest), runAgent: options => agent(options) });
+
+  // Assert
+  assert.equal(f.store.read().overtaken, true);
+  assert.equal(lead.receipt.status, 'complete');
+  assert.deepEqual(checkWorkers(f).map(worker => worker.status), ['complete']);
+});
+
 test('a skeptic dispatch compares a finding\'s baseline again after a Vibe pre-launch check during which its file changed', async t => {
   // Arrange
   const f = fixture(t);
@@ -1252,7 +1384,7 @@ test('the pre-launch check refuses every outcome but the refused-credential stop
   assert.equal(sole.store.read().dispatches ?? 0, 0);
   // The refusal saves nothing after the check, so the check's own result is the last revision (commitment 9).
   const last = sole.store.history(sole.store.read().id).at(-1);
-  assert.equal(last.kind, 'operation-completed');
+  assert.equal(last.kind, 'vibe-check-completed');
   assert.deepEqual(last.state.workers.map(worker => [worker.action, worker.status, worker.phase]), [['vibe-check', 'complete', 'terminated']]);
 });
 
@@ -1289,7 +1421,7 @@ test('a pre-launch check without proof that its process tree ended fails the req
   assert.deepEqual(workers.filter(worker => worker.role !== 'operation' || worker.action === 'vibe-check').map(worker => [worker.role, worker.action, worker.status, worker.host]), [['operation', 'vibe-check', 'unverified', undefined], ['reviewer', undefined, 'complete', 'codex']]);
   assert.equal(workers.find(worker => worker.action === 'vibe-check').isolation, error.message.match(/\.nightshift\/runs\/v\/[0-9a-f]{8}/)[0]);
   // The unverified end is a revision of its own, not progress that the later dispatch's save absorbs.
-  const ended = f.store.history(f.store.read().id).filter(entry => entry.kind === 'operation-failed');
+  const ended = f.store.history(f.store.read().id).filter(entry => entry.kind === 'vibe-check-failed');
   assert.deepEqual(ended.map(entry => entry.state.workers.find(worker => worker.action === 'vibe-check').status), ['unverified']);
   assert.equal(isolations(f).length, 1);
   assert.equal(resume.code, 'active-workers');

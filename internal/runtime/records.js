@@ -14,4 +14,9 @@ function requireDelivery(state, action) {
   requireCondition(!isReviewContext(state), 'delivery-required', `${action} applies to a handed-over delivery run, not a standalone review context`);
 }
 
-module.exports = { recordKind, isReviewContext, requireDelivery };
+// The sessions of the current and former controllers, none of which can review this record independently.
+function forbiddenReviewSessions(state) {
+  return new Set([state.controller.session, ...(state.adoptions ?? []).map(item => item.previousController.session)]);
+}
+
+module.exports = { forbiddenReviewSessions, recordKind, isReviewContext, requireDelivery };

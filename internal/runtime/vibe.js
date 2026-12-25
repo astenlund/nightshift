@@ -11,6 +11,7 @@ const { RunError, requireCondition } = require('./store');
 const { resolveTrustedExecutable } = require('../filesystem-primitives');
 const { createVibeHomeDirectory, isVibeHomeDirectory } = require('./copies');
 const { compareVersions, parseModel } = require('./models');
+const { OTHER_REVIEWER } = require('./workers');
 const { ALLOWLISTED_KEYS, COMPARED_DEFAULTS, FIXED_SHAPE_KEYS, MODEL_ENTRY_ALLOWLISTED, MODEL_ENTRY_COMPARED, PER_ENTRY_KEYS, PROVIDER_DEFAULTS } = require('./vibe-config');
 
 // The only version verified against the 3.2.1 configuration contract in vibe-config.js. A later version is admitted to the
@@ -259,6 +260,11 @@ async function candidateEligibility(candidate, root, dependencies = {}) {
   return { version };
 }
 
+const CONFIGURATION_REFUSED = 'vibe-configuration-refused';
+
+// The refusals that concern the host or the model itself, so a session there cannot be resumed until the installation changes.
+const HOST_REFUSALS = Object.freeze(['vibe-model-unknown', 'vibe-version-unsupported', CONFIGURATION_REFUSED]);
+
 // Drops ineligible Vibe candidates, keeping each with its reason. A request whose candidates are all ineligible fails with the first
 // one's code before anything is reserved. Versions follow the filtered candidate positions for this dispatch only.
 async function eligibleCandidates(candidates, root, dependencies = {}) {
@@ -273,37 +279,9 @@ async function eligibleCandidates(candidates, root, dependencies = {}) {
       versions.push(observation?.version ?? null);
     }
   }
-  if (eligible.length === 0) throw new RunError(dropped[0].code, `No eligible reviewer candidate: ${dropped.map(item => `${item.model}: ${item.reason}`).join('; ')}`);
+  if (eligible.length === 0) throw new RunError(dropped[0].code, `No eligible reviewer candidate: ${dropped.map(item => `${item.model}: ${item.reason}`).join('; ')}${dependencies.resuming ? `; to go on without this host, ${OTHER_REVIEWER}` : ''}`);
 
   return { eligible, dropped, versions };
-}
-
-// Vibe's JSON output is one array of entries, the whole conversation on a resumed session; the report is the text of the last
-// assistant message after the last user message, so an earlier turn's report is never taken for this one.
-function finalAssistantText(entries) {
-  const list = Array.isArray(entries) ? entries : [];
-  const lastUser = list.findLastIndex(entry => entry?.type === 'message' && entry.role === 'user');
-  const messages = list.slice(lastUser + 1).filter(entry => entry?.type === 'message' && entry.role === 'assistant');
-  const content = messages.at(-1)?.content ?? [];
-
-  return content.filter(part => part?.type === 'text').map(part => part.text).join('') || null;
-}
-
-// Vibe has no structured-output option, and models preface the report with prose, so the report is the message's last untagged or
-// json fenced block, or else the span from its first opening brace to its last closing one. Every fence is matched whatever its
-// language tag, so a block of code shown before the report cannot pair its closing fence with the report's opening one.
-function reportText(message) {
-  if (message === null) return null;
-  const fenced = [...message.matchAll(/```([^\n`]*)\n([\s\S]*?)\n[ \t]*```/g)].filter(match => ['', 'json'].includes(match[1].trim().toLowerCase())).at(-1);
-  if (fenced) return fenced[2];
-  const first = message.indexOf('{');
-  const last = message.lastIndexOf('}');
-
-  return first >= 0 && last > first ? message.slice(first, last + 1) : message;
-}
-
-function reportFromEntries(entries) {
-  return reportText(finalAssistantText(entries));
 }
 
 function readJsonIfPresent(file) {
@@ -415,7 +393,7 @@ function expectedConfiguration(model) {
 }
 
 module.exports = {
-  AGENT, ALIAS, HOME_SETTINGS, MODELS, OUTPUT_LIMIT, PLUGIN_STORE, SESSION_STORE, TOOL_SETTINGS, TOOLS, VERSION_FLOOR,
+  AGENT, ALIAS, CONFIGURATION_REFUSED, HOME_SETTINGS, HOST_REFUSALS, MODELS, OUTPUT_LIMIT, PLUGIN_STORE, SESSION_STORE, TOOL_SETTINGS, TOOLS, VERSION_FLOOR,
   agentFile, configurationDifferences, homeConfig, createIsolation, effortLevel, eligibleCandidates, environment, executable, expectedConfiguration,
-  finalAssistantText, journalCalls, journalFiles, journalModel, newestGlm, readJsonIfPresent, readVersion, recordedHome, reportFromEntries, reportText, resolveAlias, versionGap, versionSupported,
+  journalCalls, journalFiles, journalModel, newestGlm, readJsonIfPresent, readVersion, recordedHome, resolveAlias, versionGap, versionSupported,
 };

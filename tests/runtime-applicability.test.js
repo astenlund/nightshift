@@ -7,7 +7,7 @@ const { spawnSync } = require('node:child_process');
 const test = require('node:test');
 const { applicability, differences, identity } = require('../internal/runtime/applicability');
 const { inventorySnapshot, snapshot } = require('../internal/runtime/evidence');
-const { validateReport } = require('../internal/runtime/review');
+const { validateReport } = require('../internal/runtime/review-receipt');
 
 function fixture(t) {
   const parent = path.resolve(__dirname, '../.tmp/applicability-tests');

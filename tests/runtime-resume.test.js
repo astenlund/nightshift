@@ -6,7 +6,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { spawnSync } = require('node:child_process');
 const test = require('node:test');
 const { CLOSING_TARGET } = require('../internal/runtime/actions');
 const { settlingCandidates } = require('../internal/runtime/closing-hold');
@@ -15,106 +14,13 @@ const { DIMENSIONS, commitmentsFor, completeAssessment, dischargeCauses, obligat
 const { RunError, RunStore } = require('../internal/runtime/store');
 const { fresh, hash, inventorySnapshot, snapshot, verifyCommand } = require('../internal/runtime/evidence');
 const { assertWaysValid } = require('./fixtures/conditions');
-const { dispatchReview, readReceipt, schemaFor } = require('../internal/runtime/review');
+const { dispatchReview, schemaFor } = require('../internal/runtime/review');
+const { readReceipt } = require('../internal/runtime/review-receipt');
 const { runAgent } = require('../internal/runtime/hosts');
 const { artifactFailure } = require('./fixtures/artifact-failure');
 const { writeJson } = require('../internal/runtime/artifacts');
-const { fixtureControllerClaim, executeWithFixtureController } = require('./fixtures/controller-claim');
-
-const actor = { host: 'codex', session: 'controller' };
-const LEAD = { host: 'claude', model: 'claude-fable-5-1', effort: 'high' };
-const COUNTERPART = { host: 'codex', model: 'gpt-6-astra', effort: 'high' };
-
-function git(root, args) {
-  const result = spawnSync('git', args, { cwd: root, windowsHide: true, encoding: 'utf8' });
-  assert.equal(result.status, 0, result.stderr);
-  return result.stdout.trim();
-}
-
-// Markdown below the project root stays a code-assessment input, unlike the root README, which a code assessment ignores.
-const NESTED_DOC = 'guide/README.md';
-
-function writeNestedDoc(f, content) {
-  fs.mkdirSync(path.join(f.root, path.dirname(NESTED_DOC)), { recursive: true });
-  fs.writeFileSync(path.join(f.root, NESTED_DOC), content);
-}
-
-const withoutChanges = targets => (Array.isArray(targets) ? targets.map(({ staleChanges: _staleChanges, ...target }) => target) : targets);
-
-function finding(id, severity = 'important') {
-  return { id, severity, required: severity !== 'minor', consequence: 'The fixture boundary fails', evidence: 'Concrete branch through the boundary', surfaces: [], basis: [] };
-}
-
-function verdict(id, outcome = 'confirmed', repairProposal = outcome === 'confirmed' ? 'Correct the boundary where both branches meet' : '') {
-  return { id, verdict: outcome, evidence: 'Reproduced against the change', value: 'Worth deciding', repairProposal };
-}
-
-let sessions = 0;
-
-// A fixture host that returns the report fields a test chooses, as native Claude events. A resumed attempt continues the session it
-// was asked to resume; a continued lead closes every pending finding unless told otherwise; a lead's dialogue turn maintains each.
-// A launched one reports a host process, as a real runner does, and its proven termination.
-function fakeAgent(options, { findings = [], probes = [], closures, positions, status = 'complete', session, dimensions = DIMENSIONS.code, calls, during, launched = false, threadTokens, applicability } = {}) {
-  calls?.push(options);
-  if (launched) options.onProcess(999999);
-  fs.mkdirSync(options.artifacts, { recursive: true });
-  // The request record beside the attempt folder names what the schema no longer binds: the request and the findings to close or answer.
-  const request = JSON.parse(fs.readFileSync(path.join(options.artifacts, '..', 'request.json'), 'utf8'));
-  const report = { requestId: request.id, status, coverage: dimensions.map(dimension => ({ dimension, evidence: 'Assessed the change' })), findings, probes, summary: 'Fixture report', toolFailure: '' };
-  if (request.kind !== 'skeptic') {
-    report.closures = request.continues && !request.dialogue ? closures ?? request.pendingClosures.map(finding => ({ id: finding.id, closed: true, evidence: 'The repair resolves it' })) : [];
-    report.applicability = [];
-    report.positions = request.dialogue ? positions ?? request.dialogue.findingIds.map(id => ({ id, position: 'maintain', evidence: 'The finding still holds' })) : [];
-  }
-  if (request.relevance) {
-    report.coverage = [];
-    report.closures = [];
-    report.applicability = applicability ?? request.relevance.taskIds.map(id => ({ id, outcome: 'preserve', evidence: 'The changed description does not alter the assessed behavior' }));
-  }
-  const actual = options.session ?? session ?? `session-${++sessions}`;
-  const events = options.host === 'codex'
-    ? [{ id: 2, result: { thread: { id: actual }, model: options.model } }, { method: 'item/completed', params: { threadId: actual, item: { type: 'agentMessage', text: JSON.stringify(report) } } }, { method: 'turn/completed', params: { threadId: actual, turn: { status: 'completed' } } }]
-    : [{ type: 'assistant', session_id: actual, message: { model: options.model, content: [] } }, { type: 'result', session_id: actual, subtype: 'success', is_error: false, structured_output: report }];
-  fs.writeFileSync(path.join(options.artifacts, 'events.jsonl'), events.map(event => JSON.stringify(event)).join('\n') + '\n');
-  during?.(options);
-  return { host: options.host, model: options.model, effort: options.effort, session: actual, attributionVerified: true, status: 'complete', output: report, tokens: 0, ...(threadTokens === undefined ? {} : { threadTokens }), ...(launched ? { exit: { descendantsReclaimed: true } } : {}) };
-}
-
-// A committed project with an uncommitted change, and a run whose operations go through the actual runtime boundary.
-function fixture(t, tasks = [{ id: 'task', title: 'Work', agreement: { source: 'User', outcome: 'Change both paths correctly' } }]) {
-  const parent = path.resolve(__dirname, '../.tmp/resume-tests');
-  fs.mkdirSync(parent, { recursive: true });
-  const root = fs.mkdtempSync(path.join(parent, 'case-'));
-  git(root, ['init', '--quiet']);
-  fs.writeFileSync(path.join(root, 'subject.txt'), 'before\r\n');
-  fs.writeFileSync(path.join(root, 'README.md'), '# Project\r\n');
-  git(root, ['add', '.']);
-  git(root, ['-c', 'user.name=Nightshift fixture', '-c', 'user.email=a.stenlund@gmail.com', 'commit', '--quiet', '-m', 'test(fixture): establish resume baseline']);
-  const baseSha = git(root, ['rev-parse', 'HEAD']);
-  fs.writeFileSync(path.join(root, 'subject.txt'), 'after\r\n');
-  const store = new RunStore(root, { create: true });
-  t.after(() => { store.close(); fs.rmSync(root, { recursive: true, force: true }); });
-  store.create({ mechanism: fixtureContinuation(), objective: 'Deliver the accepted change', authority: 'User agreed the scope', controller: actor, controllerClaim: fixtureControllerClaim(actor), tasks });
-  const base = { baseSha, requirements: 'Change both paths correctly', rules: 'Do not mutate reviewed inputs.' };
-  const act = (request, overrides) => executeWithFixtureController(root, { actor, revision: store.read().revision, taskId: 'task', ...request }, overrides);
-  const receipt = result => path.relative(root, result.receiptFile).split(path.sep).join('/');
-  const dispatch = (review, agent = {}, taskId = 'task') => act({ action: 'dispatch', taskId, review: { ...base, ...review } }, { runAgent: options => fakeAgent(options, agent) });
-  const task = (id = 'task') => store.read().tasks.find(item => item.id === id);
-  const brief = (id = 'task') => obligationBrief(store.read()).next.find(item => item.id === id);
-  const check = (taskId = 'task') => act({ action: 'check', taskId, check: { name: 'Fixture check', executable: process.execPath, args: ['--version'], paths: ['subject.txt'] } });
-  return { root, store, base, act, receipt, dispatch, task, brief, check };
-}
-
-// A fresh lead raises findings, important unless `severities` names another severity for an id, and a fresh skeptic confirms them with
-// a repair proposal.
-async function raise(f, ids = ['boundary'], severities = {}) {
-  const lead = await f.dispatch({ kind: 'code', candidates: [LEAD] }, { findings: ids.map(id => finding(id, severities[id])) });
-  await f.act({ action: 'review', receipt: f.receipt(lead) });
-  const findings = f.task().findings.filter(item => item.raisedBy.requestId === lead.receipt.requestId);
-  const skeptic = await f.dispatch({ kind: 'skeptic', candidates: [COUNTERPART], findings }, { findings: findings.map(item => verdict(item.id)) });
-  for (const item of findings) await f.act({ action: 'validate', receipt: f.receipt(skeptic), findingId: item.id });
-  return { lead, skeptic, findings };
-}
+const { fixtureControllerClaim } = require('./fixtures/controller-claim');
+const { COUNTERPART, LEAD, NESTED_DOC, actor, fakeAgent, finding, fixture, git, raise, raiseAndRepair, verdict, withoutChanges, writeNestedDoc } = require('./fixtures/review-run');
 
 // Rewrites a collected Claude receipt and its native events consistently, so that only the guard under test can refuse it.
 function rewriteReceipt(f, result, edit) {
@@ -125,16 +31,6 @@ function rewriteReceipt(f, result, edit) {
   const bytes = events.map(event => JSON.stringify(event)).join('\n') + '\n';
   fs.writeFileSync(eventFile, bytes);
   fs.writeFileSync(result.receiptFile, JSON.stringify({ ...saved, eventHash: hash(Buffer.from(bytes)) }, null, 2) + '\n');
-}
-
-// A fresh lead raises findings, a fresh skeptic confirms them with a repair proposal, and the controller repairs them.
-async function raiseAndRepair(f, ids, severities) {
-  const raised = await raise(f, ids, severities);
-  for (const item of raised.findings) await f.act({ action: 'dispose', findingId: item.id, disposition: 'implement', reason: 'Required outcome', obligation: { classification: 'required', basis: 'The accepted outcome' } });
-  fs.writeFileSync(path.join(f.root, 'subject.txt'), 'repaired\r\n');
-  await f.act({ action: 'repair', findingIds: raised.findings.map(item => item.id) });
-  await f.check();
-  return raised;
 }
 
 test('a finished assessment dispatched before a repaired minor finding\'s repair is not offered for import, since the gate rejects it', async t => {
@@ -404,8 +300,9 @@ test('a finished closure resume whose receipt was never imported is named for im
   // Act
   const listed = obligationBrief(f.store.read()).conditions.find(entry => entry.code === 'review-required' && entry.subject === 'task');
 
-  // Assert: the first way imports it, and the advance refusal's message names the same import.
+  // Assert: status offers its import and no other repair check of that reviewer, and the advance refusal's message names the same import.
   assert.deepEqual(listed.ways[0], { operation: 'review', fields: { taskId: 'task', receipt: f.receipt(resumed) } });
+  assert.ok(!listed.ways.some(way => way.operation === 'dispatch' && (way.fields.review.resume || way.fields.review.replaces)), JSON.stringify(listed.ways));
   assertWaysValid(f.root, f.store.read(), obligationBrief(f.store.read()));
   const advance = await refusalOf(f.act({ action: 'advance' }));
   assert.match(advance.message, new RegExp(`by importing the finished closure receipt ${f.receipt(resumed).replace(/[.]/g, '[.]')} with review`));
@@ -425,7 +322,7 @@ test('the run-level closure condition also names a finished closure turn\'s impo
   assert.deepEqual(pending.ways[0], { operation: 'review', fields: { taskId: 'task', receipt: f.receipt(resumed) } }, JSON.stringify(pending.ways));
 });
 
-test('the run-level closure condition names a due disposition, not triage, while a closing closure receipt awaits import', async t => {
+test('the run-level closure condition names the import of a finished closing closure receipt first, not triage', async t => {
   // Arrange: after triage an important closing finding is repaired and its closure turn finishes without import; a new verdict then
   // leaves a disposition due before that import.
   const f = fixture(t);
@@ -441,20 +338,24 @@ test('the run-level closure condition names a due disposition, not triage, while
   await f.act({ action: 'dispose', taskId: CLOSING_TARGET, findingId: claim.id, disposition: 'implement', reason: 'Required', obligation: { classification: 'required', basis: 'Backlog conventions' } });
   fs.writeFileSync(path.join(f.root, 'README.md'), '# Project, tracked and corrected after triage\r\n');
   await f.act({ action: 'repair', taskId: CLOSING_TARGET, findingIds: [claim.id] });
-  await f.dispatch({ kind: 'docs', resume: raising.receipt.requestId }, { dimensions: DIMENSIONS.docs }, CLOSING_TARGET);
+  const answered = await f.dispatch({ kind: 'docs', resume: raising.receipt.requestId }, { dimensions: DIMENSIONS.docs }, CLOSING_TARGET);
   const again = await f.dispatch({ kind: 'skeptic', candidates: [COUNTERPART], findings: [f.store.read().closing.docs.findings[0]] }, { findings: [verdict(claim.id)] }, CLOSING_TARGET);
   await f.act({ action: 'validate', taskId: CLOSING_TARGET, receipt: f.receipt(again), findingId: claim.id });
 
   // Act
   const pending = obligationBrief(f.store.read()).conditions.find(entry => entry.code === 'closure-pending');
+  await f.act({ action: 'review', taskId: CLOSING_TARGET, receipt: f.receipt(answered) });
+  const { awaitingPass } = obligationBrief(f.store.read()).closing.docsReview.review;
 
   // Assert
-  assert.ok(pending, JSON.stringify(obligationBrief(f.store.read()).conditions.map(entry => entry.code)));
-  assert.equal(pending.ways[0].operation, 'dispose', JSON.stringify(pending.ways));
+  // The finding waits for the pass that its repair opened, so the finished answer is recorded first.
+  assert.ok(pending, 'the closure is pending before the import');
+  assert.equal(pending.ways[0].operation, 'review', JSON.stringify(pending.ways));
   assert.ok(!pending.ways.some(way => way.operation === 'triage'), JSON.stringify(pending.ways));
+  assert.deepEqual(awaitingPass, [claim.id]);
 });
 
-test('a finished closure resume whose inputs changed since it ran is not offered as the way to record the closure', async t => {
+test('a finished closure resume whose inputs changed since it ran is still offered as the way to record the closure', async t => {
   // Arrange: an important finding is repaired, the raising reviewer's resume finishes unimported, and an assessed input then changes.
   const f = fixture(t);
   const { lead } = await raiseAndRepair(f);
@@ -466,8 +367,8 @@ test('a finished closure resume whose inputs changed since it ran is not offered
   const advance = await refusalOf(f.act({ action: 'advance' }));
 
   // Assert
-  assert.ok(!listed.ways.some(way => way.operation === 'review' && way.fields.receipt === f.receipt(resumed)), JSON.stringify(listed.ways));
-  assert.doesNotMatch(advance.message, /finished closure receipt/);
+  assert.ok(listed.ways.some(way => way.operation === 'review' && way.fields.receipt === f.receipt(resumed)), JSON.stringify(listed.ways));
+  assert.match(advance.message, /finished closure receipt/);
 });
 
 test('with two closures owed, a finished, unimported closure comes first in the ways and in the message', async t => {
@@ -520,7 +421,7 @@ test('the raising reviewer resumes in a new copy to record closure, and only a f
   // The resumed and the fresh dispatch send one and the same schema, so the resumed session's cached prefix survives.
   assert.deepEqual(calls.map(call => call.schema), calls.map(() => schemaFor('code')));
   assert.ok(calls[0].prompt.includes(`for request ${resumed.receipt.requestId} with requestId set to that id verbatim`));
-  assert.deepEqual(resumed.receipt.continues, { kind: 'resumed', requestId: lead.receipt.requestId, session: lead.receipt.session });
+  assert.deepEqual(resumed.receipt.continues, { kind: 'resumed', requestId: lead.receipt.requestId, session: lead.receipt.session, purpose: 'repairs' });
   assert.equal(resumed.receipt.lineage, lead.receipt.requestId);
   assert.equal(resumed.receipt.session, lead.receipt.session);
   const closed = f.task().findings.find(item => item.id === findings[0].id);
@@ -549,19 +450,21 @@ async function repairInDocumentation(f, ids, content) {
 // Records a run as an earlier release saved it, without the fresh-gate closure rule.
 const asEarlierRelease = f => f.store.update(actor, f.store.read().revision, 'fixture-earlier-release', state => { delete state.minorClosureAtFreshGate; });
 
-test('a repaired minor finding owes no closure, and only a fresh assessment after its repair settles it, also when that assessment raised it', async t => {
+test('a repaired minor finding resumes the reviewer that raised it beside the fresh one, which is resumed in turn for what it raised', async t => {
   // Arrange
   const f = fixture(t);
   await f.check();
-  const { findings } = await raise(f, ['wording'], { wording: 'minor' });
+  const { lead, findings } = await raise(f, ['wording'], { wording: 'minor' });
   await repairInDocumentation(f, [findings[0].id], '# Project, reworded\r\n');
   const gate = () => reviewGate(f.root, f.task(), f.store.read());
-  const reading = () => ({ next: f.brief().review.next, resumeTargets: f.brief().review.resumeTargets, freshDue: f.brief().review.freshDue, gate: gate() });
+  const reading = () => ({ next: f.brief().review.next, resumeTargets: f.brief().review.resumeTargets.map(target => target.requestId), freshDue: f.brief().review.freshDue, gate: gate() });
 
   // Act
   const repaired = f.task().findings.find(item => item.id === findings[0].id);
   const afterRepair = reading();
   const refused = await f.act({ action: 'advance' }).then(() => null, error => error);
+  const confirmed = await f.dispatch({ kind: 'code', resume: lead.receipt.requestId });
+  await f.act({ action: 'review', receipt: f.receipt(confirmed) });
   const fresh = await f.dispatch({ kind: 'code', candidates: [LEAD] }, { findings: [finding('again', 'minor')] });
   await f.act({ action: 'review', receipt: f.receipt(fresh) });
   const again = f.task().findings.filter(item => item.raisedBy.requestId === fresh.receipt.requestId);
@@ -569,15 +472,17 @@ test('a repaired minor finding owes no closure, and only a fresh assessment afte
   await f.act({ action: 'validate', receipt: f.receipt(skeptic), findingId: again[0].id });
   await repairInDocumentation(f, [again[0].id], '# Project, reworded again\r\n');
   const afterSecondRepair = reading();
+  const confirmedAgain = await f.dispatch({ kind: 'code', resume: fresh.receipt.requestId });
+  await f.act({ action: 'review', receipt: f.receipt(confirmedAgain) });
   const last = await f.dispatch({ kind: 'code', candidates: [LEAD] });
   await f.act({ action: 'review', receipt: f.receipt(last) });
 
   // Assert
   assert.equal(f.store.read().minorClosureAtFreshGate, true);
-  assert.deepEqual({ repaired: repaired.repaired, pendingClosure: repaired.pendingClosure }, { repaired: true, pendingClosure: undefined });
+  assert.deepEqual({ repaired: repaired.repaired, pendingClosure: repaired.pendingClosure?.lineage }, { repaired: true, pendingClosure: lead.receipt.requestId });
   // The lead assessment stays current through the documentation-path repair, so only the repair withholds the gate.
-  const due = { next: 'fresh-assessment', resumeTargets: [], freshDue: ['code'], gate: false };
-  assert.deepEqual({ afterRepair, afterSecondRepair }, { afterRepair: due, afterSecondRepair: due });
+  const due = requestId => ({ next: 'resume', resumeTargets: [requestId], freshDue: ['code'], gate: false });
+  assert.deepEqual({ afterRepair, afterSecondRepair }, { afterRepair: due(lead.receipt.requestId), afterSecondRepair: due(fresh.receipt.requestId) });
   assert.equal(refused?.code, 'review-required');
   assert.deepEqual({ next: f.brief().review.next, gate: gate() }, { next: null, gate: true });
 });
@@ -596,7 +501,7 @@ for (const disposition of ['skip', 'refuted']) {
     // Arrange
     const f = fixture(t);
     await f.check();
-    const { skeptic, findings } = await raise(f, ['wording'], { wording: 'minor' });
+    const { lead, skeptic, findings } = await raise(f, ['wording'], { wording: 'minor' });
     await repairInDocumentation(f, [findings[0].id], '# Project, reworded\r\n');
     const gate = () => reviewGate(f.root, f.task(), f.store.read());
     const afterRepair = gate();
@@ -605,6 +510,9 @@ for (const disposition of ['skip', 'refuted']) {
     await revalidateAndSettle(f, skeptic, findings[0].id, disposition);
     const settled = f.task().findings.find(item => item.id === findings[0].id);
     const afterSettlement = { next: f.brief().review.next, freshDue: f.brief().review.freshDue, gate: gate() };
+    const confirmed = await f.dispatch({ kind: 'code', resume: lead.receipt.requestId });
+    await f.act({ action: 'review', receipt: f.receipt(confirmed) });
+    const confirmedOnly = gate();
     const fresh = await f.dispatch({ kind: 'code', candidates: [LEAD] });
     await f.act({ action: 'review', receipt: f.receipt(fresh) });
 
@@ -613,7 +521,8 @@ for (const disposition of ['skip', 'refuted']) {
     assert.equal(settled.disposition, disposition);
     // The lead assessment stays current through the documentation-path repair, so only the repair withholds the gate, and neither a
     // new verdict nor a new disposition makes the assessment from before the repair one that saw it.
-    assert.deepEqual(afterSettlement, { next: 'fresh-assessment', freshDue: ['code'], gate: false });
+    assert.deepEqual(afterSettlement, { next: 'resume', freshDue: ['code'], gate: false });
+    assert.equal(confirmedOnly, false);
     assert.deepEqual({ next: f.brief().review.next, gate: gate() }, { next: null, gate: true });
   });
 }
@@ -634,6 +543,8 @@ test('a preserving relevance decision cannot stand in for the fresh assessment t
   const relevance = await f.dispatch({ kind: 'code', resume: lead.receipt.requestId, relevance: { requestId: lead.receipt.requestId, taskIds: ['task'] } });
   await f.act({ action: 'review', receipt: f.receipt(relevance) });
   const afterDecision = { freshDue: f.brief().review.freshDue, gate: gate() };
+  const confirmed = await f.dispatch({ kind: 'code', resume: relevance.receipt.requestId });
+  await f.act({ action: 'review', receipt: f.receipt(confirmed) });
   const fresh = await f.dispatch({ kind: 'code', candidates: [LEAD] });
   await f.act({ action: 'review', receipt: f.receipt(fresh) });
 
@@ -647,7 +558,7 @@ test('a re-validated repair that is settled without an edit is saved as repaired
   // Arrange
   const f = fixture(t);
   await f.check();
-  const { skeptic, findings } = await raise(f, ['wording'], { wording: 'minor' });
+  const { lead, skeptic, findings } = await raise(f, ['wording'], { wording: 'minor' });
   const id = findings[0].id;
   await repairInDocumentation(f, [id], '# Project, reworded\r\n');
   const saved = () => f.task().findings.find(item => item.id === id);
@@ -664,13 +575,21 @@ test('a re-validated repair that is settled without an edit is saved as repaired
   const skipped = state();
   await disposeImplement(f, id);
   const implementAgain = { repaired: saved().repaired, ...routing() };
+  const resumed = await f.dispatch({ kind: 'code', resume: lead.receipt.requestId });
+  await f.act({ action: 'review', receipt: f.receipt(resumed) });
+  const answered = routing().next;
+  const fresh = await f.dispatch({ kind: 'code', candidates: [LEAD] });
+  await f.act({ action: 'review', receipt: f.receipt(fresh) });
+  const assessed = routing().next;
 
   // Assert
   // An earlier release counts a repair only while the marker stands, and it can judge this release's records, so the marker returns once
   // the finding is settled without an edit. A later implement disposition awaits its edit again.
   assert.deepEqual({ revalidated, skipped }, { revalidated: { repaired: false, repairRevision: repairedAt }, skipped: { repaired: true, repairRevision: repairedAt } });
-  // While the marker is cleared, the kept revision still tells status that the repair needs a fresh assessment.
-  assert.deepEqual({ awaitingDisposition, implementAgain }, { awaitingDisposition: { next: 'validate-and-dispose', freshDue: ['code'] }, implementAgain: { repaired: false, next: 'repair', freshDue: ['code'] } });
+  // While the marker is cleared, the kept revision still tells status that the repair needs its reviewer's answer and a fresh
+  // assessment. The finding is repaired again only once that pass is complete.
+  assert.deepEqual({ awaitingDisposition, implementAgain }, { awaitingDisposition: { next: 'resume', freshDue: ['code'] }, implementAgain: { repaired: false, next: 'resume', freshDue: ['code'] } });
+  assert.deepEqual({ answered, assessed }, { answered: 'fresh-assessment', assessed: 'repair' });
 });
 
 test('repair state that a reviewer reports on a finding is not recorded, so a skipped finding owes no fresh assessment', async t => {
@@ -723,7 +642,7 @@ test('a repair revision that an earlier release copied from a report onto an unv
   assert.deepEqual(settled, { repaired: false, repairRevision: undefined, next: null, freshDue: [], gate: true });
 });
 
-test('a mixed batch resumes only the lineage that raised its important finding, and its minor finding owes no closure', async t => {
+test('a mixed batch resumes the reviewers of its important and its minor finding alike', async t => {
   // Arrange
   const f = fixture(t);
   const first = await f.dispatch({ kind: 'code', candidates: [LEAD] }, { findings: [finding('boundary')] });
@@ -741,9 +660,9 @@ test('a mixed batch resumes only the lineage that raised its important finding, 
 
   // Assert
   const byLocal = Object.fromEntries(f.task().findings.map(item => [item.localId, item]));
-  assert.deepEqual({ boundary: byLocal.boundary.pendingClosure?.lineage, wording: byLocal.wording.pendingClosure, wordingRepaired: byLocal.wording.repaired }, { boundary: first.receipt.lineage ?? first.receipt.requestId, wording: undefined, wordingRepaired: true });
+  assert.deepEqual({ boundary: byLocal.boundary.pendingClosure?.lineage, wording: byLocal.wording.pendingClosure?.lineage, wordingRepaired: byLocal.wording.repaired }, { boundary: first.receipt.lineage ?? first.receipt.requestId, wording: second.receipt.requestId, wordingRepaired: true });
   const review = f.brief().review;
-  assert.deepEqual({ next: review.next, targets: review.resumeTargets.map(item => item.requestId) }, { next: 'resume', targets: [first.receipt.requestId] });
+  assert.deepEqual({ next: review.next, targets: review.resumeTargets.map(item => item.requestId) }, { next: 'resume', targets: [first.receipt.requestId, second.receipt.requestId] });
 });
 
 test('repair is refused while any finding on the record lacks a disposition, and records nothing', async t => {
@@ -1099,7 +1018,7 @@ test('a replacement receives the reviewer\'s record, inherits its pending closur
   const request = JSON.parse(fs.readFileSync(path.join(path.dirname(replacement.receiptFile), 'request.json'), 'utf8'));
   assert.equal(request.continuationContext.replacedFindings[0].pendingClosure, true);
   assert.deepEqual(request.pendingClosures, [{ id: findings[0].id, localId: 'boundary' }]);
-  assert.deepEqual(replacement.receipt.continues, { kind: 'replacement', requestId: lead.receipt.requestId });
+  assert.deepEqual(replacement.receipt.continues, { kind: 'replacement', requestId: lead.receipt.requestId, purpose: 'repairs' });
   assert.equal(replacement.receipt.lineage, lead.receipt.requestId);
   assert.notEqual(replacement.receipt.session, lead.receipt.session);
   assert.equal(f.task().findings.find(item => item.id === findings[0].id).pendingClosure, undefined);
@@ -1108,7 +1027,7 @@ test('a replacement receives the reviewer\'s record, inherits its pending closur
   assert.equal(resumedReplacement.receipt.session, replacement.receipt.session);
 });
 
-test('closures name each pending finding once, and a finding left open is reported again and stays pending', async t => {
+test('closures name each pending finding once, and a finding left open is reported again as a finding that replaces its closure', async t => {
   // Arrange
   const f = fixture(t);
   const { lead, findings } = await raiseAndRepair(f);
@@ -1126,7 +1045,7 @@ test('closures name each pending finding once, and a finding left open is report
   assert.equal(unmatched?.code, 'resume-failed');
   assert.match(unmatched.message, /reported again as finding boundary/);
   const original = f.task().findings.find(item => item.id === findings[0].id);
-  assert.equal(original.pendingClosure.lineage, lead.receipt.requestId);
+  assert.equal(original.pendingClosure, undefined);
   assert.equal(original.closures.at(-1).closed, false);
   const reported = f.task().findings.at(-1);
   assert.deepEqual(reported.relatedTo, [findings[0].id]);
@@ -1155,7 +1074,7 @@ test('a clean fresh assessment after a repair does not stand in for the raising 
   assert.equal(reviewGate(f.root, f.task(), f.store.read()), true);
 });
 
-test('pending closure survives an incomplete report, a dialogue reply, historical import, re-validation and a later disposition', async t => {
+test('pending closure survives an incomplete report, a dialogue reply, re-validation and a later disposition, and a report imported after a file change ends it', async t => {
   // Arrange
   const f = fixture(t);
   const { lead, findings } = await raiseAndRepair(f);
@@ -1169,21 +1088,21 @@ test('pending closure survives an incomplete report, a dialogue reply, historica
   const dialogue = await f.dispatch({ kind: 'code', resume: incomplete.receipt.requestId, dialogue: { findingIds: [id], message: 'The skeptic asks whether the repair covers both branches' } }, { dimensions: [] });
   await f.act({ action: 'dialogue', receipt: f.receipt(dialogue) });
   const afterDialogue = pending();
-  const stale = await f.dispatch({ kind: 'code', resume: dialogue.receipt.requestId });
-  fs.writeFileSync(path.join(f.root, 'subject.txt'), 'changed before import\r\n');
-  const failedImport = await f.act({ action: 'review', receipt: f.receipt(stale) }).then(() => null, error => error.code);
-  const afterImport = pending();
   const skeptic = await f.dispatch({ kind: 'skeptic', candidates: [COUNTERPART], findings: [f.task().findings.find(item => item.id === id)] }, { findings: [verdict(id)] });
   await f.act({ action: 'validate', receipt: f.receipt(skeptic), findingId: id });
   const afterValidation = pending();
   await f.act({ action: 'dispose', findingId: id, disposition: 'implement', reason: 'Still required', obligation: { classification: 'required', basis: 'The accepted outcome' } });
   const afterDisposition = pending();
+  const listed = obligationBrief(f.store.read()).next[0].unresolvedFindings.find(item => item.id === id).pendingClosure;
+  const stale = await f.dispatch({ kind: 'code', resume: dialogue.receipt.requestId });
+  fs.writeFileSync(path.join(f.root, 'subject.txt'), 'changed before import\r\n');
+  await f.act({ action: 'review', receipt: f.receipt(stale) });
 
   // Assert
-  for (const lineage of [afterIncomplete, afterDialogue, afterImport, afterValidation, afterDisposition]) assert.equal(lineage, lead.receipt.requestId);
-  assert.equal(failedImport, null);
+  for (const lineage of [afterIncomplete, afterDialogue, afterValidation, afterDisposition]) assert.equal(lineage, lead.receipt.requestId);
+  assert.equal(pending(), undefined);
   assert.equal(f.task().findings.find(item => item.id === id).dialogue[0].position, 'maintain');
-  assert.equal(obligationBrief(f.store.read()).next[0].unresolvedFindings.find(item => item.id === id).pendingClosure, true);
+  assert.equal(listed, true);
 });
 
 test('after a repair batch the resume set names only the raising reviewer, and the docs review the code repair made stale is due a fresh assessment', async t => {
@@ -1461,6 +1380,8 @@ test('a later code repair makes a fresh docs assessment due where it changed a c
   const leadResumed = await f.dispatch({ kind: 'code', resume: raised.lead.receipt.requestId }, { findings: [finding('adjacent')] });
   await f.act({ action: 'review', receipt: f.receipt(leadResumed) });
   const adjacent = f.task().findings.at(-1);
+  const fresh = await f.dispatch({ kind: 'code', candidates: [LEAD] });
+  await f.act({ action: 'review', receipt: f.receipt(fresh) });
   const skeptic = await f.dispatch({ kind: 'skeptic', candidates: [COUNTERPART], findings: [adjacent] }, { findings: [verdict(adjacent.id)] });
   await f.act({ action: 'validate', receipt: f.receipt(skeptic), findingId: adjacent.id });
   await f.act({ action: 'dispose', findingId: adjacent.id, disposition: 'implement', reason: 'Required outcome', obligation: { classification: 'required', basis: 'The accepted outcome' } });
@@ -1471,9 +1392,10 @@ test('a later code repair makes a fresh docs assessment due where it changed a c
   const progress = f.brief().review;
 
   // Assert
-  assert.deepEqual(progress.resumeTargets.map(item => [item.requestId, item.reason]), [[leadResumed.receipt.requestId, 'pending-closure']]);
-  assert.deepEqual(withoutChanges(progress.freshTargets), [{ kind: 'docs', taskId: 'task', covers: ['task'], staleAssessments: [docsResumed.receipt.requestId], reopens: false }]);
-  assert.deepEqual(progress.freshDue, ['code', 'docs']);
+  // The resumed reviewer already answered for its repairs, so the next fresh reviewer checks the repair of what it raised.
+  assert.deepEqual(progress.resumeTargets, []);
+  assert.deepEqual(withoutChanges(progress.freshTargets), [{ kind: 'docs', taskId: 'task', covers: ['task'], staleAssessments: [docs.receipt.requestId], reopens: false }]);
+  assert.deepEqual(progress.freshDue, ['code']);
 });
 
 test('a docs repair makes a fresh code assessment due where it changed a continued code review\'s inputs', async t => {
@@ -1497,8 +1419,8 @@ test('a docs repair makes a fresh code assessment due where it changed a continu
 
   // Assert
   assert.deepEqual(f.brief().review.resumeTargets.map(item => [item.requestId, item.reason]), [[docs.receipt.requestId, 'pending-closure']]);
-  assert.deepEqual(withoutChanges(f.brief().review.freshTargets), [{ kind: 'code', taskId: 'task', covers: ['task'], staleAssessments: [leadResumed.receipt.requestId], reopens: false }]);
-  // A continued assessment is no complete fresh one, so no applicability call can settle it.
+  assert.deepEqual(withoutChanges(f.brief().review.freshTargets), [{ kind: 'code', taskId: 'task', covers: ['task'], staleAssessments: [raised.lead.receipt.requestId], reopens: false }]);
+  // No fresh code assessment has seen the code repair, so no applicability call can settle the gate.
   assert.deepEqual(f.brief().review.freshTargets[0].staleChanges.map(change => change.applicabilityCall), [null]);
 });
 
@@ -1604,7 +1526,7 @@ test('a dispatch whose final bookkeeping failed after its receipt was written ca
       // A worker's progress writes no revision, so its completion is recorded by the dispatch's one finishing update.
       if (!injected && kind === 'dispatch-finished' && state.workers.at(-1)?.status === 'complete') {
         injected = true;
-        throw new RunError('stale-state', 'Injected conflict while recording the completed worker');
+        throw new RunError('store-unavailable', 'Injected failure while recording the completed worker');
       }
     });
   });
@@ -1628,7 +1550,7 @@ test('a dispatch whose final bookkeeping failed after its receipt was written ca
   await f.act({ action: 'review', receipt: f.receipt(fresh) });
 
   // Assert
-  assert.deepEqual({ failed, injected, status: worker.status }, { failed: 'stale-state', injected: true, status: 'failed' });
+  assert.deepEqual({ failed, injected, status: worker.status }, { failed: 'store-unavailable', injected: true, status: 'failed' });
   assert.equal(target, worker.id);
   assert.deepEqual({ host: resumed.receipt.host, model: resumed.receipt.model }, { host: LEAD.host, model: LEAD.model });
   assert.equal(f.task().findings.find(item => item.id === claim.id).pendingClosure, undefined);
@@ -1835,7 +1757,7 @@ test('a reviewer\'s dialogue reply is imported as receipt maintenance without a 
   assert.equal(engineering, 'controller-claim-required');
 });
 
-test('repairs come first, and the fresh lead follows once important findings of a continued assessment are settled without an edit', async t => {
+test('a resumed reviewer\'s finding waits for the fresh report of its pass, then takes validation, disposition and repair, and settling it leaves nothing due', async t => {
   // Arrange
   const f = fixture(t);
   const { lead } = await raiseAndRepair(f);
@@ -1845,6 +1767,10 @@ test('repairs come first, and the fresh lead follows once important findings of 
   const skeptic = await f.dispatch({ kind: 'skeptic', candidates: [COUNTERPART], findings: [adjacent] }, { findings: [verdict(adjacent.id)] });
   await f.act({ action: 'validate', receipt: f.receipt(skeptic), findingId: adjacent.id });
 
+  const alone = f.brief().review.next;
+  const fresh = await f.dispatch({ kind: 'code', candidates: [LEAD] });
+  await f.act({ action: 'review', receipt: f.receipt(fresh) });
+
   // Act
   const undecided = f.brief().review.next;
   await f.act({ action: 'dispose', findingId: adjacent.id, disposition: 'implement', reason: 'Worth doing', obligation: { classification: 'optional', basis: 'Within the repair authority' } });
@@ -1853,10 +1779,11 @@ test('repairs come first, and the fresh lead follows once important findings of 
   const settled = f.brief().review;
 
   // Assert
+  assert.equal(alone, 'fresh-assessment');
   assert.equal(undecided, 'validate-and-dispose');
   assert.equal(repairFirst, 'repair');
-  assert.deepEqual({ next: settled.next, freshDue: settled.freshDue }, { next: 'fresh-assessment', freshDue: ['code'] });
-  assert.equal(reviewGate(f.root, f.task(), f.store.read()), false);
+  assert.deepEqual({ next: settled.next, freshDue: settled.freshDue }, { next: null, freshDue: [] });
+  assert.equal(reviewGate(f.root, f.task(), f.store.read()), true);
 });
 
 // Direct lifecycle transitions over assessments built in place, as earlier releases and the docs-review tests record them.
@@ -2104,14 +2031,17 @@ function repairLatestFinding(f, taskId, file, content) {
   return target().findings.find(item => item.id === latest.id);
 }
 
-const routing = review => ({ next: review.next, resumeTargets: review.resumeTargets, freshDue: review.freshDue });
+const routing = review => ({ next: review.next, resumeTargets: review.resumeTargets.map(target => target.reason), freshDue: review.freshDue });
+
+// Records the report of the reviewer that raised a repaired finding, which confirms its repair.
+const confirmRepair = (f, target, kind, covered, repaired) => f.review(target, f.continued(kind, covered, { lineage: repaired.raisedBy.lineage, closures: [{ id: repaired.id, closed: true, evidence: 'The repair resolves it' }] }));
 
 // Records the dispatch of a fixture assessment at the current revision, as a real dispatch registers its reviewer before it assesses.
 const registerDispatch = (f, assessment) => f.store.update(actor, f.store.read().revision, 'fixture-dispatch-registration', state => {
   state.workers.push({ id: assessment.requestId, session: assessment.session, assignment: 'Fixture assessment', role: 'reviewer', writes: [], host: 'claude', status: 'complete', registeredRevision: state.revision + 1 });
 });
 
-test('a repaired minor finding of a spec task owes no closure and goes to a fresh whole-spec assessment', t => {
+test('a repaired minor finding of a spec task goes to its reviewer and to a fresh whole-spec assessment', t => {
   // Arrange
   const f = lifecycleFixture(t, [{ id: 'spec', title: 'Spec', kind: 'spec', agreement: { source: 'User', outcome: 'Accepted behavior', spec: 'spec.md' } }]);
   f.review('spec', f.assessment('spec', ['spec'], { findings: [finding('wording', 'minor')] }));
@@ -2119,14 +2049,15 @@ test('a repaired minor finding of a spec task owes no closure and goes to a fres
   // Act
   const repaired = repairLatestFinding(f, 'spec', 'spec.md', '# Spec\n\nReworded.\n');
   const route = routing(obligationBrief(f.store.read()).next.find(item => item.id === 'spec').review);
+  confirmRepair(f, 'spec', 'spec', ['spec'], repaired);
   f.review('spec', f.assessment('spec', ['spec']));
 
   // Assert
-  assert.deepEqual({ pendingClosure: repaired.pendingClosure, route }, { pendingClosure: undefined, route: { next: 'fresh-assessment', resumeTargets: [], freshDue: ['spec'] } });
+  assert.deepEqual({ lineage: repaired.pendingClosure?.lineage, route }, { lineage: repaired.raisedBy.lineage, route: { next: 'resume', resumeTargets: ['pending-closure'], freshDue: ['spec'] } });
   assert.equal(reviewGate(f.root, f.task('spec'), f.store.read()), true);
 });
 
-test('a repaired minor finding of the closing record owes no closure and holds completion until a fresh closing review', t => {
+test('a repaired minor finding of the closing record holds completion until its reviewer and a fresh closing review have reported', t => {
   // Arrange
   const f = lifecycleFixture(t, [{ id: 'code', title: 'Code', agreement: { source: 'User', outcome: 'Accepted behavior' } }]);
   f.check('code');
@@ -2144,12 +2075,14 @@ test('a repaired minor finding of the closing record owes no closure and holds c
   // Act
   const repaired = repairLatestFinding(f, CLOSING_TARGET, '.nightshift/BUGS.md', '# Bugs\n\nTracked follow-up, reworded.\n');
   const route = routing(obligationBrief(f.store.read()).closing.docsReview.review);
+  const beforeClosure = attempt();
+  confirmRepair(f, CLOSING_TARGET, 'docs', ['code'], repaired);
   const beforeFresh = attempt();
   f.review(CLOSING_TARGET, f.assessment('docs', ['code']));
   const afterFresh = attempt();
 
   // Assert
-  assert.deepEqual({ pendingClosure: repaired.pendingClosure, route, beforeFresh, afterFresh }, { pendingClosure: undefined, route: { next: 'fresh-assessment', resumeTargets: [], freshDue: ['docs'] }, beforeFresh: 'closing-review-unresolved', afterFresh: 'complete' });
+  assert.deepEqual({ lineage: repaired.pendingClosure?.lineage, route, beforeClosure, beforeFresh, afterFresh }, { lineage: repaired.raisedBy.lineage, route: { next: 'resume', resumeTargets: ['pending-closure'], freshDue: ['docs'] }, beforeClosure: 'closing-review-unresolved', beforeFresh: 'closing-review-unresolved', afterFresh: 'complete' });
 });
 
 test('a raising docs reviewer answering an undisposed closing finding on changed inputs records the answer and adds no other field', t => {
@@ -2201,12 +2134,43 @@ test('a repaired minor closing finding is carried across a replaced closing reco
   f.act({ action: 'triage', evidence: 'Triage recorded again' });
   const carried = f.store.read().closing.docs.findings.find(item => item.id === repaired.id);
   const route = routing(obligationBrief(f.store.read()).closing.docsReview.review);
+  confirmRepair(f, CLOSING_TARGET, 'docs', ['lore'], repaired);
   const beforeFresh = attempt();
   f.review(CLOSING_TARGET, f.assessment('docs', ['lore']));
   const afterFresh = attempt();
 
   // Assert
-  assert.deepEqual({ carried: Boolean(carried?.repaired), route, beforeFresh, afterFresh }, { carried: true, route: { next: 'fresh-assessment', resumeTargets: [], freshDue: ['docs'] }, beforeFresh: 'closing-review-unresolved', afterFresh: 'complete' });
+  assert.deepEqual({ carried: Boolean(carried?.repaired), route, beforeFresh, afterFresh }, { carried: true, route: { next: 'resume', resumeTargets: ['pending-closure'], freshDue: ['docs'] }, beforeFresh: 'closing-review-unresolved', afterFresh: 'complete' });
+});
+
+test('a run does not complete on a closing review of other content, also when the project matches the closing baseline again', t => {
+  // Arrange: a run of one lore task has no docs gate. The repair restores the baseline, while a second document differs for the reviewers.
+  const f = lifecycleFixture(t, [{ id: 'lore', title: 'Lore', kind: 'lore', agreement: { source: 'User', outcome: 'Accepted retrospective' } }]);
+  f.write('README.md', '# Project\n');
+  f.act({ action: 'start-task', taskId: 'lore' });
+  f.act({ action: 'advance', taskId: 'lore', evidence: 'The requested retrospective is recorded' });
+  f.act({ action: 'retrospective', evidence: 'Retrospective recorded' });
+  f.act({ action: 'triage', evidence: 'Follow-ups triaged' });
+  f.write('.nightshift/BUGS.md', '# Bugs\n\nTracked follow-up.\n');
+  f.review(CLOSING_TARGET, f.assessment('docs', ['lore'], { findings: [finding('wording')] }));
+  const repaired = repairLatestFinding(f, CLOSING_TARGET, '.nightshift/BUGS.md', '# Bugs\n');
+  f.write('README.md', '# Project\n\nA passing edit.\n');
+  confirmRepair(f, CLOSING_TARGET, 'docs', ['lore'], repaired);
+  f.review(CLOSING_TARGET, f.assessment('docs', ['lore']));
+  const refusal = () => { try { f.act({ action: 'complete' }); return null; } catch (error) { return error; } };
+  const status = () => { const { current, satisfied } = obligationBrief(f.store.read()).closing.docsReview; return { current, satisfied }; };
+
+  // Act
+  f.write('README.md', '# Project\n');
+  const outdated = { ...status(), refusal: refusal() };
+  f.review(CLOSING_TARGET, f.assessment('docs', ['lore']));
+  const reviewed = { ...status(), refusal: refusal() };
+
+  // Assert
+  assert.deepEqual([outdated.current, outdated.satisfied, outdated.refusal?.code], [false, false, 'closing-review-required']);
+  assert.match(outdated.refusal.message, /closing docs review examined other content/);
+  assert.deepEqual(outdated.refusal.conditions[0].ways.map(way => [way.operation, way.fields.taskId, way.fields.review.kind]), [['dispatch', CLOSING_TARGET, 'docs']]);
+  assert.deepEqual(reviewed, { current: true, satisfied: true, refusal: null });
 });
 
 // Gives a repaired finding a new skeptic verdict, which returns it to disposition, and settles it without a further edit.
@@ -2225,10 +2189,11 @@ test('a re-validated minor repair of a spec task is still routed to a fresh whol
   // Act
   revalidateWithoutEdit(f, 'spec', repaired, 'spec.md', 'refuted');
   const route = routing(obligationBrief(f.store.read()).next.find(item => item.id === 'spec').review);
+  confirmRepair(f, 'spec', 'spec', ['spec'], repaired);
   f.review('spec', f.assessment('spec', ['spec']));
 
   // Assert
-  assert.deepEqual(route, { next: 'fresh-assessment', resumeTargets: [], freshDue: ['spec'] });
+  assert.deepEqual(route, { next: 'resume', resumeTargets: ['pending-closure'], freshDue: ['spec'] });
   assert.equal(reviewGate(f.root, f.task('spec'), f.store.read()), true);
 });
 
@@ -2245,6 +2210,7 @@ test('a re-validated minor docs repair still needs a fresh docs review before it
 
   // Act
   revalidateWithoutEdit(f, 'code', repaired, 'src.js', 'skip');
+  confirmRepair(f, 'code', 'docs', ['code'], repaired);
   const beforeFresh = attempt({ action: 'advance', taskId: 'code' });
   f.review('code', f.assessment('docs', ['code']));
   const afterFresh = [attempt({ action: 'advance', taskId: 'code' }), attempt({ action: 'advance', taskId: 'code', evidence: 'Documented' })];
@@ -2275,16 +2241,17 @@ function revalidatedClosingRepair(t) {
 
 test('a re-validated minor repair of the closing record still holds completion until a fresh closing review', t => {
   // Arrange
-  const { f, attempt } = revalidatedClosingRepair(t);
+  const { f, repaired, attempt } = revalidatedClosingRepair(t);
 
   // Act
   const route = routing(obligationBrief(f.store.read()).closing.docsReview.review);
+  confirmRepair(f, CLOSING_TARGET, 'docs', ['code'], repaired);
   const beforeFresh = attempt();
   f.review(CLOSING_TARGET, f.assessment('docs', ['code']));
   const afterFresh = attempt();
 
   // Assert
-  assert.deepEqual({ route, beforeFresh, afterFresh }, { route: { next: 'fresh-assessment', resumeTargets: [], freshDue: ['docs'] }, beforeFresh: 'closing-review-unresolved', afterFresh: 'complete' });
+  assert.deepEqual({ route, beforeFresh, afterFresh }, { route: { next: 'resume', resumeTargets: ['pending-closure'], freshDue: ['docs'] }, beforeFresh: 'closing-review-unresolved', afterFresh: 'complete' });
 });
 
 test('a repair revision that an earlier release copied onto an unvalidated closing finding adds no repair cause to the discharge', t => {
@@ -2338,7 +2305,7 @@ test('a closing repair awaiting its new disposition after re-validation still na
   const causes = dischargeCauses(f.store.read(), () => true).filter(cause => cause.subject === repaired.id).map(cause => cause.message);
 
   // Assert
-  assert.deepEqual(causes, [`Closing finding ${repaired.id} is unsettled`, `Closing finding ${repaired.id} was repaired after every complete closing review`]);
+  assert.deepEqual(causes, [`Finding ${repaired.id} is pending its reviewer's closure`, `Closing finding ${repaired.id} is unsettled`, `Closing finding ${repaired.id} was repaired after every complete fresh closing review`]);
 });
 
 test('a re-validated minor closing repair is carried across a replaced closing record and still holds completion', t => {
@@ -2377,6 +2344,7 @@ test('a closing review assessed before a minor closing repair and imported after
   f.act({ action: 'retrospective', evidence: 'Retrospective recorded again' });
   f.act({ action: 'triage', evidence: 'Triage recorded again' });
   const carried = f.store.read().closing.docs.findings.find(item => item.id === repaired.id);
+  confirmRepair(f, CLOSING_TARGET, 'docs', ['lore'], repaired);
   const beforeFresh = attempt();
   f.review(CLOSING_TARGET, f.assessment('docs', ['lore']));
   const afterFresh = attempt();
@@ -2393,18 +2361,19 @@ test('a code assessment dispatched before a minor repair to a documentation path
   f.review('code', f.assessment('code', ['code'], { findings: [finding('wording', 'minor')] }));
   const stale = f.assessment('code', ['code']);
   registerDispatch(f, stale);
-  repairLatestFinding(f, 'code', '.nightshift/BUGS.md', '# Bugs\n\nReworded operating note.\n');
+  const repaired = repairLatestFinding(f, 'code', '.nightshift/BUGS.md', '# Bugs\n\nReworded operating note.\n');
   const gate = () => reviewGate(f.root, f.task('code'), f.store.read());
 
   // Act
   f.review('code', stale);
   const afterStale = { gate: gate(), route: routing(obligationBrief(f.store.read()).next.find(item => item.id === 'code').review) };
+  confirmRepair(f, 'code', 'code', ['code'], repaired);
   const fresh = f.assessment('code', ['code']);
   registerDispatch(f, fresh);
   f.review('code', fresh);
 
   // Assert
-  assert.deepEqual(afterStale, { gate: false, route: { next: 'fresh-assessment', resumeTargets: [], freshDue: ['code'] } });
+  assert.deepEqual(afterStale, { gate: false, route: { next: 'resume', resumeTargets: ['pending-closure'], freshDue: ['code'] } });
   assert.equal(gate(), true);
 });
 
@@ -2421,10 +2390,10 @@ test('an incomplete fresh assessment after a minor repair leaves status routing 
   f.review('code', incomplete);
 
   // Assert
-  assert.deepEqual({ gate: reviewGate(f.root, f.task('code'), f.store.read()), route: routing(obligationBrief(f.store.read()).next.find(item => item.id === 'code').review) }, { gate: false, route: { next: 'fresh-assessment', resumeTargets: [], freshDue: ['code'] } });
+  assert.deepEqual({ gate: reviewGate(f.root, f.task('code'), f.store.read()), route: routing(obligationBrief(f.store.read()).next.find(item => item.id === 'code').review) }, { gate: false, route: { next: 'resume', resumeTargets: ['pending-closure'], freshDue: ['code'] } });
 });
 
-test('a mixed closing batch whose resumed review saw every repair is not carried across a replaced closing record', t => {
+test('a mixed closing batch whose repairs only the resumed review saw is carried until a fresh closing review sees it', t => {
   // Arrange
   // A run of one lore task has no docs gate, so only the closing record can require a docs-kind assessment of the repairs.
   const f = lifecycleFixture(t, [{ id: 'lore', title: 'Lore', kind: 'lore', agreement: { source: 'User', outcome: 'Accepted retrospective' } }]);
@@ -2440,7 +2409,7 @@ test('a mixed closing batch whose resumed review saw every repair is not carried
   f.write('.nightshift/BUGS.md', '# Bugs\n\nTracked follow-up, dated and reworded.\n');
   f.act({ action: 'repair', taskId: CLOSING_TARGET, findingIds: raised.map(item => item.id) });
   const [dating, wording] = ['dating', 'wording'].map(local => raised.find(item => item.localId === local));
-  f.review(CLOSING_TARGET, f.continued('docs', ['lore'], { lineage: dating.raisedBy.lineage, closures: [{ id: dating.id, closed: true, evidence: 'The entry is dated' }] }));
+  f.review(CLOSING_TARGET, f.continued('docs', ['lore'], { lineage: dating.raisedBy.lineage, closures: [{ id: dating.id, closed: true, evidence: 'The entry is dated' }, { id: wording.id, closed: true, evidence: 'The entry is reworded' }] }));
   const closedByResume = f.store.read().closing.docs.findings.find(item => item.id === dating.id);
   const attempt = () => { try { return f.act({ action: 'complete' }).status; } catch (error) { return error.code; } };
 
@@ -2450,16 +2419,18 @@ test('a mixed closing batch whose resumed review saw every repair is not carried
   f.act({ action: 'triage', evidence: 'Triage recorded again' });
   const carried = f.store.read().closing.docs.findings.filter(item => item.repaired).map(item => item.localId).sort();
   const completed = attempt();
+  f.review(CLOSING_TARGET, f.assessment('docs', ['lore']));
+  const afterFresh = attempt();
 
   // Assert
-  // The resumed review closed the critical repair and reassessed the minor one with the rest of the change, so the replaced record, whose
-  // new baseline the whole-inventory assessment covers, carries neither and owes no further closing review.
+  // The resumed review closed both repairs, but its answer never stands for the fresh closing review, so the new record carries both,
+  // although the whole-inventory assessment covers its baseline.
   assert.deepEqual({ pendingClosure: closedByResume.pendingClosure, closed: closedByResume.closures?.at(-1)?.closed }, { pendingClosure: undefined, closed: true });
-  assert.deepEqual({ carried, completed }, { carried: [], completed: 'complete' });
+  assert.deepEqual({ carried, completed, afterFresh }, { carried: ['dating', 'wording'], completed: 'closing-review-unresolved', afterFresh: 'complete' });
 });
 
 test('on a complete delivery, an authorized closing repair comes before the closing docs review that must see it', async t => {
-  // Arrange: the delivery completes; a post-completion closing review is incomplete and raises a finding that is validated and disposed
+  // Arrange: the delivery completes; a post-completion closing review raises a finding that is validated and disposed
   // for repair, but not yet repaired.
   const f = lifecycleFixture(t, [{ id: 'code', title: 'Code', agreement: { source: 'User', outcome: 'Accepted behavior' } }]);
   f.check('code');
@@ -2471,7 +2442,7 @@ test('on a complete delivery, an authorized closing repair comes before the clos
   f.act({ action: 'retrospective', evidence: 'Retrospective recorded' });
   f.act({ action: 'triage', evidence: 'Follow-ups triaged' });
   f.act({ action: 'complete' });
-  f.review(CLOSING_TARGET, f.assessment('docs', ['code'], { status: 'incomplete', findings: [finding('date-order')] }));
+  f.review(CLOSING_TARGET, f.assessment('docs', ['code'], { findings: [finding('date-order')] }));
   const claim = f.store.read().closing.docs.findings.at(-1);
   f.act({ action: 'validate', taskId: CLOSING_TARGET, findingId: claim.id, validation: { session: 'closing-skeptic', attributionVerified: true, verdict: 'confirmed', evidence: 'Dates are out of order', repairProposal: 'Order the entries by date', snapshot: snapshot(f.root, ['.nightshift/BUGS.md']) } });
   f.act({ action: 'dispose', taskId: CLOSING_TARGET, findingId: claim.id, disposition: 'implement', reason: 'Required', obligation: { classification: 'required', basis: 'Backlog conventions' } });
@@ -2541,7 +2512,7 @@ test('a reviewer\'s dialogue reply is recorded on a closing-record finding its l
 });
 
 for (const reset of [false, true]) {
-  test(`a closing record whose repaired tracking edit restored the baseline needs no further review after triage again, reset=${reset}`, t => {
+  test(`a closing repair that restored the baseline still needs a fresh closing review after triage again, reset=${reset}`, t => {
     // Arrange
     const f = lifecycleFixture(t, [{ id: 'code', title: 'Code', agreement: { source: 'User', outcome: 'Accepted behavior' } }]);
     f.check('code');
@@ -2569,14 +2540,16 @@ for (const reset of [false, true]) {
     f.act({ action: 'triage', evidence: 'Triage re-recorded after the correction' });
 
     // Assert
-    // The continued closing review is never accepted: with every tracking edit reverted, nothing remains that a closing review must cover.
+    // The resumed reviewer's answer never stands for the fresh assessment, although every tracking edit is reverted.
     assert.equal(beforeTriage, 'closing-review-unresolved');
+    assert.equal(complete(), 'closing-review-unresolved');
+    f.review(CLOSING_TARGET, f.assessment('docs', ['code']));
     assert.equal(complete(), 'complete');
   });
 
   test(`an unsettled closing finding survives the closing record's replacement and completion waits for its disposition, reset=${reset}`, t => {
     // Arrange
-    const { f, unsettled, complete } = closingWithUnsettledFinding(t);
+    const { f, claim, unsettled, complete } = closingWithUnsettledFinding(t);
 
     // Act
     if (reset) f.act({ action: 'retrospective', evidence: 'Retrospective re-recorded after the correction' });
@@ -2587,9 +2560,12 @@ for (const reset of [false, true]) {
     f.act({ action: 'dispose', taskId: CLOSING_TARGET, findingId: unsettled.id, disposition: 'refuted', reason: 'The skeptic refuted it' });
 
     // Assert
-    if (reset) assert.deepEqual(carried, [unsettled.id]);
+    if (reset) assert.deepEqual(carried, [claim.id, unsettled.id]);
+    // The repair that only the resumed reviewer confirmed is carried too, so a fresh closing review must still see it.
     assert.ok(f.store.read().closing.docs.findings.some(item => item.id === unsettled.id));
     assert.equal(beforeDisposition, 'closing-review-unresolved');
+    assert.equal(complete(), 'closing-review-unresolved');
+    f.review(CLOSING_TARGET, f.assessment('docs', ['code']));
     assert.equal(complete(), 'complete');
   });
 
@@ -2632,7 +2608,7 @@ function closingWithUnsettledFinding(t) {
   f.review(CLOSING_TARGET, continued);
   const unsettled = f.store.read().closing.docs.findings.find(item => item.localId === 'follow-up-untracked');
   const complete = () => { try { return f.act({ action: 'complete' }).status; } catch (error) { return error.code; } };
-  return { f, unsettled, continued, complete };
+  return { f, claim, unsettled, continued, complete };
 }
 
 test('a receipt from an earlier release reads as a fresh dispatch of its own lineage', async t => {
@@ -3109,7 +3085,7 @@ test('a lost deciding input that a recorded check also reads is restored before 
 });
 
 test('after a repaired minor spec finding, a lost deciding input that a check reads is still restored first in the ways, the message and the entry', async t => {
-  // Arrange: the spec lead raises a minor finding, which is validated, disposed and repaired, so a fresh assessment is owed; then the
+  // Arrange: the spec lead raises a minor finding, which is validated, disposed and repaired, so its reviewer and a fresh one are due; then the
   // deciding input the check reads goes missing.
   const f = fixture(t, [{ id: 'spec', title: 'Spec', kind: 'spec', agreement: { source: 'User', outcome: 'Assess requirements', spec: 'spec.md' } }]);
   fs.writeFileSync(path.join(f.root, 'spec.md'), '# Governing');
@@ -3139,8 +3115,8 @@ test('after a repaired minor spec finding, a lost deciding input that a check re
   assert.deepEqual(brief.next.find(task => task.id === 'spec')?.review.freshDue, ['spec'], JSON.stringify(brief.next.map(task => task.id)));
   assert.match(listed.ways[0].step ?? '', /^Restore the missing declared spec inputs/, JSON.stringify(listed.ways));
   assert.ok(listed.ways.some(way => way.operation === 'check'), JSON.stringify(listed.ways));
-  assert.match(refused.message, /stale on current inputs: restore the missing declared inputs deciding\.md/);
-  assert.match(entry.next, /^Restore the missing declared inputs deciding\.md/);
+  assert.match(refused.message, /stale on current inputs: .*restore the missing declared inputs deciding\.md/);
+  assert.match(entry.next, /^Record the closure of the repaired findings first \(Restore the missing declared spec inputs/);
 });
 
 test('a fresh spec assessment way keeps the deciding inputs the replaced assessment declared, so following it binds them again', async t => {
@@ -3160,7 +3136,7 @@ test('a fresh spec assessment way keeps the deciding inputs the replaced assessm
   await f.act({ action: 'repair', taskId: 'spec', findingIds: [raised[0].id] });
 
   // Act: follow the recommended dispatch, then edit the additional deciding input.
-  const way = obligationBrief(f.store.read()).conditions.flatMap(entry => entry.ways).find(item => item.operation === 'dispatch' && item.fields.review.kind === 'spec');
+  const way = obligationBrief(f.store.read()).conditions.flatMap(entry => entry.ways).find(item => item.operation === 'dispatch' && item.fields.review.kind === 'spec' && !item.fields.review.resume);
   const replacement = await f.dispatch({ kind: 'spec', candidates: [LEAD], artifactPaths: way.fields.review.artifactPaths }, { dimensions: DIMENSIONS.spec }, 'spec');
   await f.act({ action: 'review', taskId: 'spec', receipt: f.receipt(replacement) });
   fs.writeFileSync(path.join(f.root, 'deciding.md'), '# Deciding context, changed');
@@ -3199,7 +3175,7 @@ test('a probe step on an incomplete replacement still follows the restoration of
 
   // Assert
   assert.match(listed.ways[0].step ?? '', /^Restore the missing declared spec inputs/, JSON.stringify(listed.ways));
-  assert.match(refused.message, /stale on current inputs: restore the missing declared inputs deciding\.md/);
+  assert.match(refused.message, /stale on current inputs: .*restore the missing declared inputs deciding\.md/);
 });
 
 test('a finished spec receipt narrower than the declared deciding inputs is offered neither by the ways nor by the message', async t => {
@@ -3226,7 +3202,7 @@ test('a finished spec receipt narrower than the declared deciding inputs is offe
 
   // Assert
   assert.ok(!listed.ways.some(way => way.operation === 'review' && way.fields.receipt === f.receipt(narrow)), JSON.stringify(listed.ways));
-  assert.deepEqual(listed.ways.find(way => way.operation === 'dispatch')?.fields.review.artifactPaths, ['deciding.md', 'spec.md'], JSON.stringify(listed.ways));
+  assert.deepEqual(listed.ways.find(way => way.operation === 'dispatch' && !way.fields.review.resume)?.fields.review.artifactPaths, ['deciding.md', 'spec.md'], JSON.stringify(listed.ways));
   assert.ok(!refused.message.includes(narrow.receipt.requestId), refused.message);
 });
 
@@ -3584,7 +3560,7 @@ test('a later skeptic receipt for another finding does not hide the probe the fi
   assert.ok(probeStep(ways, f.receipt(requesting), 'execution') >= 0, JSON.stringify(ways));
 });
 
-test('a closing docs receipt finished before a closure that was imported later is not offered, since the closing gate ranks the closure first', async t => {
+test('a closing docs receipt finished before a closure that was imported later is still offered, since the order of a pass decides nothing', async t => {
   // Arrange: after triage a closing review raises an important finding, which is repaired; a fresh closing assessment then finishes
   // without import, and the raising reviewer's closure is dispatched after it and imported.
   const f = fixture(t);
@@ -3608,7 +3584,7 @@ test('a closing docs receipt finished before a closure that was imported later i
   const ways = obligationBrief(f.store.read()).conditions.flatMap(entry => entry.ways);
 
   // Assert
-  assert.ok(!ways.some(way => way.operation === 'review' && way.fields.receipt === f.receipt(early)), JSON.stringify(ways));
+  assert.ok(ways.some(way => way.operation === 'review' && way.fields.receipt === f.receipt(early)), JSON.stringify(ways));
   assert.ok(ways.some(way => way.operation === 'dispatch' && way.fields.taskId === CLOSING_TARGET && way.fields.review.kind === 'docs'), JSON.stringify(ways));
 });
 
@@ -3835,7 +3811,7 @@ test('a fresh assessment finished early is never named as a closure receipt whil
   assert.doesNotMatch(advance.message, new RegExp(`finished closure receipt ${f.receipt(fresh).replace(/[.]/g, '[.]')}`));
 });
 
-test('a fresh assessment finished before a closure dispatch is not offered for import, before or after the closure, since the closure outranks it', async t => {
+test('a fresh assessment finished before a closure dispatch is offered for import before and after the closure, and settles the pass', async t => {
   // Arrange: as above, then the raising reviewer is resumed and its complete closure imported.
   const f = fixture(t);
   await f.act({ action: 'start-task' });
@@ -3854,11 +3830,10 @@ test('a fresh assessment finished before a closure dispatch is not offered for i
   await f.act({ action: 'review', receipt: f.receipt(fresh) });
   const progress = f.brief().review;
 
-  // Assert: the early receipt is offered at neither point, and importing it anyway leaves the fresh assessment due.
-  assert.ok(!importsFresh(beforeClosure), JSON.stringify(beforeClosure));
-  assert.ok(!importsFresh(afterClosure), JSON.stringify(afterClosure));
-  assert.equal(afterClosure[0].operation, 'dispatch', JSON.stringify(afterClosure));
-  assert.deepEqual(progress.freshDue, ['code']);
+  // Assert: the fresh reviewer examined the repaired state, so the order of the two reports decides nothing.
+  assert.ok(importsFresh(beforeClosure), JSON.stringify(beforeClosure));
+  assert.ok(importsFresh(afterClosure), JSON.stringify(afterClosure));
+  assert.deepEqual({ next: progress.next, freshDue: progress.freshDue }, { next: null, freshDue: [] });
 });
 
 test('an important and a minor finding repaired together name the closure first and the fresh assessment after it', async t => {
@@ -3889,18 +3864,17 @@ test('a closure whose raising session a running resume holds names that worker, 
   await f.act({ action: 'advance' });
   const { lead } = await raiseAndRepair(f, ['boundary']);
   const receipt = JSON.parse(fs.readFileSync(lead.receiptFile, 'utf8'));
-  f.store.update(actor, f.store.read().revision, 'fixture-resume-started', state => { state.workers.push({ id: 'holding-resume', role: 'reviewer', taskId: 'task', status: 'starting', session: receipt.session, host: receipt.host, writes: [], assignment: 'Resume for closure', continues: { kind: 'resumed', requestId: lead.receipt.requestId, session: receipt.session } }); });
+  f.store.update(actor, f.store.read().revision, 'fixture-resume-started', state => { state.workers.push({ id: 'holding-resume', role: 'reviewer', taskId: 'task', status: 'starting', session: receipt.session, host: receipt.host, writes: [], assignment: 'Resume for closure', continues: { kind: 'resumed', requestId: lead.receipt.requestId, session: receipt.session, purpose: 'repairs' } }); });
 
   // Act
   const [listed] = obligationBrief(f.store.read()).conditions.filter(entry => entry.code === 'review-required' && entry.subject === 'task');
 
   // Assert
-  assert.ok(['wait', 'worker-finished'].includes(listed.ways[0].operation) || listed.ways[0].outside, JSON.stringify(listed.ways));
   assert.ok(!listed.ways.some(way => way.operation === 'dispatch' && way.fields.review.resume === lead.receipt.requestId), JSON.stringify(listed.ways));
   assert.ok(listed.ways.some(way => way.fields?.workerId === 'holding-resume'), JSON.stringify(listed.ways));
 });
 
-test('a repaired minor finding names the fresh assessment first and offers no applicability call that cannot settle the gate', async t => {
+test('a repaired minor finding names both dispatches of its pass and offers no applicability call that cannot settle the gate', async t => {
   // Arrange
   const f = fixture(t);
   await f.act({ action: 'start-task' });
@@ -3915,8 +3889,9 @@ test('a repaired minor finding names the fresh assessment first and offers no ap
   // Assert
   assert.equal(advance.code, 'review-required');
   assert.doesNotMatch(advance.message, /applicability call on/);
-  assert.match(entry.next, /^Obtain a fresh cumulative assessment/);
-  assert.deepEqual(advance.conditions[0].ways, [{ operation: 'dispatch', fields: { taskId: 'task', review: { kind: 'code', baseSha: f.store.read().baseSha } } }]);
+  assert.match(entry.next, /and at the same time obtain a fresh cumulative assessment/);
+  const { baseSha } = f.store.read();
+  assert.deepEqual(advance.conditions[0].ways.map(way => way.fields.review), [{ kind: 'code', resume: lead.receipt.requestId, baseSha }, { kind: 'code', baseSha }]);
 });
 
 test('a docs repair outside the documentation paths names the code assessment\'s applicability call on its stale change', async t => {
@@ -3942,7 +3917,7 @@ test('a docs repair outside the documentation paths names the code assessment\'s
   assertWaysValid(f.root, f.store.read(), brief);
 });
 
-test('a minor docs repair outside the documentation paths names the fresh docs assessment first in the message and the first way', async t => {
+test('a minor docs repair outside the documentation paths names both docs dispatches first in the message and the ways', async t => {
   // Arrange: a minor docs finding is repaired by an edit outside the documentation paths, which also stales the code assessment.
   const f = fixture(t);
   await f.act({ action: 'start-task' });
@@ -3963,8 +3938,9 @@ test('a minor docs repair outside the documentation paths names the fresh docs a
   const advance = await refusalOf(f.act({ action: 'advance' }));
 
   // Assert
-  assert.deepEqual(advance.conditions[0].ways[0].fields.review, { kind: 'docs', baseSha: f.store.read().baseSha });
-  assert.match(advance.message, /obtain a fresh docs assessment on task first/);
+  const { baseSha } = f.store.read();
+  assert.deepEqual(advance.conditions[0].ways.slice(0, 2).map(way => way.fields.review), [{ kind: 'docs', resume: docs.receipt.requestId, baseSha }, { kind: 'docs', baseSha }]);
+  assert.match(advance.message, /by resuming or replacing the reviewers that raised them, and at the same time /);
 });
 
 test('a docs repair to the root README leaves the code assessment current and names no fresh code target', async t => {

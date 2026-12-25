@@ -3,6 +3,7 @@
 const { createHash } = require('node:crypto');
 const { requireBound, requireCondition } = require('./errors');
 const { validReportDelivery } = require('./report-delivery');
+const { isFreshAssessment } = require('./workers');
 
 const HASH = /^[a-f0-9]{64}$/;
 const MAX_CREDITS = 65536;
@@ -159,7 +160,7 @@ function semanticFacts(state, resolve = value => value) {
     }
     for (const review of task.reviews ?? []) {
       if (!usableReview(review, task)) continue;
-      add(review.continues ? 'repair-assessment' : 'fresh-assessment', inClosing ? boundContext(review.progressBinding, state) : context, { kind: review.kind ?? task.kind, dimensions: [...new Set(review.dimensions ?? [])].sort(), coveredTasks: [...new Set(review.coveredTaskIds ?? [task.id])].sort(), snapshot: proof(review.snapshot), surrounding: review.contextSnapshot ? proof(review.contextSnapshot) : null });
+      add(isFreshAssessment(review) ? 'fresh-assessment' : 'repair-assessment', inClosing ? boundContext(review.progressBinding, state) : context, { kind: review.kind ?? task.kind, dimensions: [...new Set(review.dimensions ?? [])].sort(), coveredTasks: [...new Set(review.coveredTaskIds ?? [task.id])].sort(), snapshot: proof(review.snapshot), surrounding: review.contextSnapshot ? proof(review.contextSnapshot) : null });
     }
     for (const finding of task.findings ?? []) {
       const owner = (task.reviews ?? []).find(review => review.requestId === finding.raisedBy?.requestId);

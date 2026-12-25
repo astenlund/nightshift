@@ -1,6 +1,6 @@
 'use strict';
 
-const { requireCondition } = require('./store');
+const { requireCondition } = require('./errors');
 
 const BOTH_ROLES = Object.freeze(['lead', 'skeptic']);
 const family = (floor, roles = BOTH_ROLES) => Object.freeze({ floor: Object.freeze(floor), roles });
@@ -69,4 +69,9 @@ function requirePermittedEffort(effort, recovery = '') {
   requireCondition(effort === undefined || PERMITTED_EFFORTS.includes(effort), 'effort-not-permitted', `Assessments run below max reasoning effort: use ${PERMITTED_EFFORTS.join(', ')}, or omit effort for high${recovery}`);
 }
 
-module.exports = { compareVersions, isAdmittedModel, parseModel, requireAdmittedModel, requirePermittedEffort, roleFor };
+// Whether an event of a Codex session shows that the host answered with another model than the one asked for.
+function codexModelContradiction(event, session, expectedModel) {
+  return event.method === 'model/rerouted' && event.params?.threadId === session && (event.params.fromModel !== expectedModel || event.params.toModel !== expectedModel);
+}
+
+module.exports = { codexModelContradiction, compareVersions, isAdmittedModel, parseModel, requireAdmittedModel, requirePermittedEffort, roleFor };

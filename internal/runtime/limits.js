@@ -1,6 +1,6 @@
 'use strict';
 
-const { requireCondition } = require('./store');
+const { requireCondition } = require('./errors');
 const { MAX_OPERATION_TIMEOUT_MS } = require('../releases/processes');
 
 // Runtime-owned timeouts end this long before the launcher's operation deadline, leaving time to record their evidence.

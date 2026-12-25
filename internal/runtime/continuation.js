@@ -5,22 +5,16 @@ const path = require('node:path');
 const { requireCondition } = require('./store');
 const { hash, projectFile } = require('./evidence');
 const { isPrivateCopyDirectory } = require('./copies');
-const { workerIsActive } = require('./workers');
+const { OTHER_REVIEWER, PURPOSES, isFreshAssessment, lineageOf, workerIsActive } = require('./workers');
 const { requirePermittedEffort } = require('./models');
 const { changedSinceRaised, lostDecidingInput } = require('./finding-scope');
 const { AGENT, PLUGIN_STORE, recordedHome } = require('./vibe');
 
-// A reviewer's lineage: the request id of the fresh dispatch it began with. Resumed and replacement dispatches carry the lineage of
-// the dispatch they continue, so a reviewer and its replacements own the same findings. A receipt or imported review names its dispatch
-// as requestId, and an assignment or worker as id; records from earlier releases carry no lineage and are fresh dispatches of their own.
-function lineageOf(record) {
-  return record.lineage ?? record.requestId ?? record.id;
-}
-
-// The continuation a receipt, its assignment and its worker record: null for a fresh dispatch, and a resume's session.
+// The continuation a receipt, its assignment and its worker record: null for a fresh dispatch, a resume's session, and its purpose when
+// the continuation finishes a fresh assessment or answers for repairs.
 function continuesRecord(continuation) {
   if (!continuation) return null;
-  return { kind: continuation.kind, requestId: continuation.requestId, ...(continuation.kind === 'resumed' ? { session: continuation.session } : {}) };
+  return { kind: continuation.kind, requestId: continuation.requestId, ...(continuation.kind === 'resumed' ? { session: continuation.session } : {}), ...(continuation.purpose ? { purpose: continuation.purpose } : {}) };
 }
 
 // The receipt of a review or skeptic dispatch, or null. The runtime writes one only after the assessment and every check after it
@@ -51,13 +45,18 @@ function continuedDispatch(root, state, target, requestId) {
   requireCondition(typeof receipt.session === 'string' && receipt.session.trim(), 'sessionless-dispatch', 'The named dispatch recorded no native session');
   const sameSession = sessionWorkers(state, worker, receipt);
   requireCondition(!sameSession.some(workerIsActive), 'session-held', 'An active or unverified worker holds this native session; reconcile it before continuing the session');
-  const latest = sameSession.filter(candidate => dispatchReceipt(root, candidate)).at(-1);
+  const latest = latestOnSession(root, state, worker, receipt);
   requireCondition(latest.id === worker.id, 'superseded-dispatch', `A later dispatch continued this session; name ${latest.id} instead`);
   return { worker, receipt };
 }
 
 // The workers of a dispatch's native session: the dispatch itself and every worker on the same session and host. A worker's host is
 // recorded only when its dispatch completes or resumes, so session identity decides membership.
+// The dispatch that a continuation of this native session has to name: the latest one that saved a receipt.
+function latestOnSession(root, state, worker, receipt) {
+  return sessionWorkers(state, worker, receipt).filter(candidate => dispatchReceipt(root, candidate)).at(-1);
+}
+
 function sessionWorkers(state, worker, receipt) {
   return state.workers.filter(candidate => candidate === worker || candidate.session === receipt.session && (candidate.host ?? receipt.host) === receipt.host);
 }
@@ -133,26 +132,85 @@ function vibeResumeSource(root, worker, receipt) {
   return source;
 }
 
+// The number of resumes in a row that may bring probe results without a complete report before a new reviewer takes over.
+const PROBE_RESUMES = 2;
+
+// Whether a lineage's latest reports show that another resume would not bring a complete report. Either its unfinished answer for repairs
+// asks for no probe, so a resume has nothing to deliver, or its reviewer keeps asking for probes: the report that began the current phase
+// and every resume after it, up to the bound, are incomplete. A phase is the original assessment or the answer for its repairs. A dispatch
+// without a receipt does not count, and neither do relevance calls and dialogue turns.
+function cannotFinish(root, state, named) {
+  const receipts = state.workers.filter(worker => worker.taskId === named.taskId && lineageOf(worker) === lineageOf(named))
+    .map(worker => dispatchReceipt(root, worker)).filter(receipt => receipt && !receipt.relevance && !receipt.dialogue).reverse();
+  const [latest] = receipts;
+  if (latest?.status === 'incomplete' && latest.continues && !isFreshAssessment(latest) && !latest.probes?.length) return true;
+  let resumes = 0;
+  for (const [index, receipt] of receipts.entries()) {
+    if (receipt.status !== 'incomplete') return false;
+    const previous = receipts[index + 1];
+    if (receipt.continues?.kind !== 'resumed' || !previous || isFreshAssessment(previous) !== isFreshAssessment(receipt)) return false;
+    if (previous.status === 'incomplete' && ++resumes === PROBE_RESUMES) return true;
+  }
+
+  return false;
+}
+
+// The paths that a dispatch selected beyond the inventory: a spec assessment's declared deciding inputs, or the files another kind named.
+function selectedPaths(receipt) {
+  return receipt.kind === 'spec' ? receipt.snapshot.files.map(file => file.path) : receipt.contextSnapshot?.includedPaths ?? [];
+}
+
+// Whether resuming an incomplete fresh assessment only finishes it: no repair was recorded and no later fresh assessment started since the
+// lineage began, and what it reviewed is unchanged, compared as its gate compares it. The report then counts as the assessment it
+// completes.
+function finishesAssessment(state, target, receipt) {
+  if (receipt.status !== 'incomplete' || receipt.kind === 'skeptic' || receipt.relevance || receipt.dialogue || !isFreshAssessment(receipt)) return false;
+  const began = state.workers.find(worker => worker.id === lineageOf(receipt))?.registeredRevision;
+  if (!Number.isSafeInteger(began)) return false;
+  const owners = [...state.tasks, ...(state.closing?.docs ? [state.closing.docs] : [])];
+  if (owners.some(owner => (owner.lastRepair?.revision ?? -1) >= began)) return false;
+  const { historicalImport, laterAssessmentStarted } = require('./lifecycle');
+
+  return !laterAssessmentStarted(state, target, receipt.kind, lineageOf(receipt)) && !historicalImport(state, target, receipt);
+}
+
 // How closure continues with the dispatch a resume target names: 'replace' once a later dispatch of the lineage resumed that dispatch's
-// session and failed in it, or ended after launching its host without saving any outcome, which leaves the session's state unknown,
-// or when a Vibe session's retained source cannot be reused; otherwise 'resume'. A later receipt of the lineage becomes the named
-// dispatch, so this resets only when a dispatch succeeds. An unreadable failure record counts as no saved outcome, and one from an
-// earlier release, without sessionFailed, does not count.
+// session and failed in it, could not find or start its host's program, or ended after launching its host without saving any outcome, which
+// leaves the session's state unknown, when its reports show that its reviewer cannot finish, or when a Vibe session's retained
+// source cannot be reused or its host was refused before the resume could start; otherwise 'resume'. A later receipt of the lineage
+// becomes the named dispatch, so this resets only when a dispatch succeeds. An unreadable failure record counts as no saved outcome, and
+// one from an earlier release, without sessionFailed, does not count.
 function closureRoute(root, state, requestId) {
   const index = state.workers.findIndex(worker => worker.id === requestId);
   const named = state.workers[index];
   const receipt = named && dispatchReceipt(root, named);
   if (!receipt?.session) return 'resume';
+  if (named.resumeRefused || cannotFinish(root, state, named)) return 'replace';
   if (receipt.host === 'vibe' && vibeResumeSource(root, named, receipt).reason) return 'replace';
   const failed = state.workers.slice(index + 1).some(worker => {
     if (worker.taskId !== named.taskId || lineageOf(worker) !== lineageOf(named) || worker.continues?.kind !== 'resumed' || worker.continues.session !== receipt.session) return false;
     const failure = dispatchFailure(root, worker);
-    if (failure.record) return failure.record.sessionFailed === true;
+    if (failure.record) return failure.record.sessionFailed === true || ['host-unavailable', 'host-start-failed'].includes(failure.record.code);
 
     return !workerIsActive(worker) && worker.pid !== undefined && !dispatchReceipt(root, worker);
   });
 
   return failed ? 'replace' : 'resume';
+}
+
+// Where a reviewer lineage continues on an owner: the dispatch that a resume or replacement names, or null when none left a receipt, and
+// whether to resume or replace it. `unread` marks a lineage with a file that the system cannot read, which leaves both unknown until it
+// can, so that status holds this lineage alone. `route` false leaves the choice between resuming and replacing out.
+function lineageRoute(root, state, owner, lineage, { route = true } = {}) {
+  try {
+    const requestId = latestDispatchOf(root, state, owner, lineage);
+
+    return { requestId, continue: requestId && route ? closureRoute(root, state, requestId) : 'resume' };
+  } catch (error) {
+    if (!error.syscall) throw error;
+
+    return { requestId: null, continue: 'resume', unread: true };
+  }
 }
 
 // What a finding looks like to a reviewer or skeptic continuing an exchange about it.
@@ -181,10 +239,10 @@ function resolveContinuation(root, state, target, review) {
   // A resumed Vibe session keeps the directory it started in, so it resumes only from the retained source it can reuse, refused before
   // anything launches otherwise.
   const vibeSource = resumed && receipt.host === 'vibe' ? vibeResumeSource(root, worker, receipt) : null;
-  requireCondition(!vibeSource?.reason, 'resume-unsupported', `Session ${receipt.session} on Vibe cannot be resumed: ${vibeSource?.reason}; replace the reviewer with review.replaces instead`);
+  requireCondition(!vibeSource?.reason, 'resume-unsupported', `Session ${receipt.session} on Vibe cannot be resumed: ${vibeSource?.reason}; ${OTHER_REVIEWER}`);
   requireCondition(!resumed || !review.requiredModel || review.requiredModel === receipt.model, 'model-requirement', 'Explicit model requirements prohibit resuming a session of another model');
   // A resumed session keeps the effort it recorded, so one recorded at a refused effort is replaced rather than continued.
-  if (resumed) requirePermittedEffort(receipt.effort, `; session ${receipt.session} ran at ${receipt.effort}, so replace it with review.replaces instead`);
+  if (resumed) requirePermittedEffort(receipt.effort, `; session ${receipt.session} ran at ${receipt.effort}, so ${OTHER_REVIEWER}`);
   // The thread total the receipt recorded is the starting total only while no later attempt has used the session since. A later
   // dispatch holds the session from registration, but one that never launched a host, recording no pid, never used it.
   const usedSince = state.workers.slice(state.workers.indexOf(worker) + 1).some(candidate => candidate.session === receipt.session && candidate.pid !== undefined);
@@ -204,12 +262,25 @@ function resolveContinuation(root, state, target, review) {
     return { candidates, continuation, continuationContext: { dialogueFindings: named.map(findingSummary) }, findings: kind === 'skeptic' ? named : [] };
   }
   const lastReport = target.reviews.filter(review => !review.relevance && lineageOf(review) === lineage).at(-1)?.revision ?? -1;
+  const pendingClosures = target.findings.filter(finding => finding.pendingClosure?.lineage === lineage);
+  if (pendingClosures.length > 0) {
+    // A replacement runs in a session of its own, so the session check above does not see it.
+    const checking = state.workers.find(candidate => candidate.taskId === target.id && lineageOf(candidate) === lineage && candidate.continues?.purpose === PURPOSES.repairs && workerIsActive(candidate));
+    requireCondition(!checking, 'repair-check-running', `Reviewer ${checking?.id} already gives this repair check; wait for it, or reconcile it, before you dispatch another`);
+    const saved = require('./lifecycle').savedAnswer(state, target, lineage);
+    requireCondition(!saved, 'repair-check-unrecorded', `A saved report already gives this repair check; record it with review instead of dispatching another: ${saved}`);
+    continuation.purpose = PURPOSES.repairs;
+  }
+  else if (resumed && finishesAssessment(state, target, receipt)) continuation.purpose = PURPOSES.assessment;
   // A spec finding that lost a deciding input recovers only by its restoration, so no answer is asked of it.
   const changed = target.findings.filter(raised).map(finding => ({ finding, drift: changedSinceRaised(root, finding) })).filter(entry => entry.drift && !lostDecidingInput(root, entry.finding));
   return {
     candidates, continuation, findings: [],
+    // The report counts as the assessment it finishes, so the resume keeps every path that the assessment selected or excluded.
+    ...(continuation.purpose === PURPOSES.assessment ? { inheritedPaths: selectedPaths(receipt), inheritedExclusions: receipt.contextSnapshot?.excludedPaths ?? [], inheritedContent: receipt.contextSnapshot?.files ?? [] } : {}),
     continuationContext: {
-      pendingClosures: target.findings.filter(finding => finding.pendingClosure?.lineage === lineage).map(findingSummary),
+      pendingClosures: pendingClosures.map(findingSummary),
+      ...(continuation.purpose === PURPOSES.assessment ? { recordedFindings: target.findings.filter(raised).map(findingSummary) } : {}),
       changedSinceRaised: changed.map(({ finding, drift }) => ({ ...findingSummary(finding), changedPaths: drift.changedPaths })),
       dispositionsSince: target.findings.filter(finding => raised(finding) && (finding.dispositionRevision ?? -1) > lastReport).map(finding => ({ id: finding.id, localId: finding.localId, verdict: finding.validation?.verdict ?? null, disposition: finding.disposition, reason: finding.reason ?? null })),
       replacedFindings: resumed ? [] : target.findings.filter(raised).map(findingSummary),
@@ -217,4 +288,4 @@ function resolveContinuation(root, state, target, review) {
   };
 }
 
-module.exports = { closureRoute, continuesRecord, latestDispatchOf, lineageOf, resolveContinuation, sessionHolder, vibeResumeSource };
+module.exports = { closureRoute, continuesRecord, dispatchReceipt, finishesAssessment, latestOnSession, lineageRoute, resolveContinuation, selectedPaths, sessionHolder, vibeResumeSource };

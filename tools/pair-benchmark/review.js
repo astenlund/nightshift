@@ -3,7 +3,8 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const { randomUUID } = require('node:crypto');
-const { buildPrompt, parseReport, schemaFor, validateReport } = require('../../internal/runtime/review');
+const { buildPrompt, schemaFor } = require('../../internal/runtime/review');
+const { parseReport, validateReport } = require('../../internal/runtime/review-receipt');
 const { DIMENSIONS } = require('../../internal/runtime/lifecycle');
 const { bundledModel } = require('../../internal/review-model');
 const { git, LF, modelJsonText, NUL, writeJson } = require('./case');

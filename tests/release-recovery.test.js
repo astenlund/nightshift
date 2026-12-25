@@ -271,6 +271,90 @@ test('bound runtime observations remain admitted while a dispatch holds its leas
   } finally { held.release(); await dispatch; }
 });
 
+test('a review dispatch waits while another operation of the same run writes to the project', async t => {
+  // Arrange
+  const value = fixture(t);
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
+  const setup = await service.setup({ host: 'codex', profile: value.profile });
+  await activate(service, setup.registration, value.project, 'owner');
+  const { binding } = await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
+  const resources = { schema: 1, identity: binding.identity, store: fs.realpathSync.native(value.store), registration: setup.registration, session: 'owner' };
+  service.dependencies.readRun = () => ({ id: 'reviewed-run', kind: 'delivery', controller: { host: 'codex', session: 'owner' }, status: 'running', workers: [], resourceMode: 'bound', resources });
+  const held = holdFirstOperation(service);
+  const act = action => service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action } });
+  const first = act('advance');
+  await held.started;
+
+  // Act
+  const refused = await act('dispatch').then(() => null, error => error);
+  held.release();
+  await first;
+  const admitted = await act('dispatch');
+
+  // Assert
+  assert.equal(refused?.code, 'resource-operation-busy');
+  assert.equal(admitted.code, 0);
+});
+
+test('a review dispatch is admitted beside a running one of the same run and session, and nothing else is', async t => {
+  // Arrange
+  const value = fixture(t);
+  const { service } = simulatedService(value, packageCopy(value.root, '4.0.0'));
+  const setup = await service.setup({ host: 'codex', profile: value.profile });
+  await activate(service, setup.registration, value.project, 'owner');
+  const { binding } = await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
+  const resources = { schema: 1, identity: binding.identity, store: fs.realpathSync.native(value.store), registration: setup.registration, session: 'owner' };
+  let run = { id: 'reviewed-run', kind: 'delivery', controller: { host: 'codex', session: 'owner' }, status: 'running', workers: [], resourceMode: 'bound', resources };
+  service.dependencies.readRun = () => run;
+  const held = holdFirstOperation(service);
+  const act = action => service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action } });
+  const first = act('dispatch');
+  await held.started;
+  try {
+    // Act
+    const second = await act('dispatch');
+
+    // Assert: the second dispatch ran while the first still held its lease; engineering and another run's dispatch wait.
+    assert.equal(second.code, 0);
+    await assert.rejects(act('advance'), { code: 'resource-operation-busy' });
+    await assert.rejects(act('repair'), { code: 'resource-operation-busy' });
+    run = { ...run, id: 'other-run' };
+    await assert.rejects(act('dispatch'), { code: 'resource-operation-busy' });
+  } finally { held.release(); await first; }
+});
+
+test('a run whose retained release registers one dispatch at a time gets no overlapping dispatch from a newer launcher', async t => {
+  // Arrange: the retained release has the action list of 4.0.1, which names no overlapping action.
+  const value = fixture(t);
+  const source = packageCopy(value.root, '4.0.1');
+  const actions = path.join(source, 'internal/runtime/actions.js');
+  const text = fs.readFileSync(actions, 'utf8');
+  const older = text.replace('isRuntimeAction, mayOverlap, unknownActionMessage', 'isRuntimeAction, unknownActionMessage');
+  assert.notEqual(older, text);
+  fs.writeFileSync(actions, older);
+  refreshPackage(source);
+  const { service } = simulatedService(value, source, '4.0.1');
+  const setup = await service.setup({ host: 'codex', profile: value.profile });
+  await activate(service, setup.registration, value.project, 'owner');
+  const { binding } = await service.resolve(setup.registration, { session: 'owner', project: value.project, entry: 'ready' });
+  const resources = { schema: 1, identity: binding.identity, store: fs.realpathSync.native(value.store), registration: setup.registration, session: 'owner' };
+  service.dependencies.readRun = () => ({ id: 'reviewed-run', kind: 'delivery', controller: { host: 'codex', session: 'owner' }, status: 'running', workers: [], resourceMode: 'bound', resources });
+  const held = holdFirstOperation(service);
+  const dispatch = () => service.run(setup.registration, { session: 'owner', project: value.project, entry: 'runtime', request: { action: 'dispatch' } });
+  const first = dispatch();
+  await held.started;
+
+  // Act
+  const refused = await dispatch().then(() => null, error => error);
+  held.release();
+  await first;
+  const admitted = await dispatch();
+
+  // Assert
+  assert.equal(refused?.code, 'resource-operation-busy');
+  assert.equal(admitted.code, 0);
+});
+
 const lockHolder = path.join(__dirname, 'fixtures/releases/hold-sqlite-lock.cjs');
 
 // The time the lock holder stamped as its hold's start, so a hold is measured from the holder's clock rather than from when a

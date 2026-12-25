@@ -53,4 +53,9 @@ function openReadOnly(file, timeout = 0) {
   return reader();
 }
 
-module.exports = { BACKUP, BUILDING, EARLIER_RUNS, OLD_STORES, RUNS, SIDECARS, STORES, WRITE_LEASE, openReadOnly, runsDirectory };
+// Pauses this process between two attempts at a store file that another process holds.
+function sleep(milliseconds) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+}
+
+module.exports = { BACKUP, BUILDING, EARLIER_RUNS, OLD_STORES, RUNS, SIDECARS, STORES, WRITE_LEASE, openReadOnly, runsDirectory, sleep };

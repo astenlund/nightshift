@@ -40,15 +40,35 @@ function requireDeclaredCurrent(root, files, condition) {
   requireCondition(changed.length === 0, 'stale-probe', `${condition}; changed or missing declared files: ${changed.join(', ')}`);
 }
 
-function runProbe(root, receipt, probe, runner) {
-  text(probe?.id, 'probe.id');
-  text(probe.purpose, 'probe.purpose');
+// Refuses a probe whose requesting receipt no longer describes the files that the probe reads. Returns the receipt's inputs and the
+// declared files, or null for them when the whole inventory counts.
+function requireCurrentProbe(root, receipt, probe) {
   const inputs = receipt.contextSnapshot ?? receipt.snapshot;
   const carried = [receipt.snapshot, ...(receipt.contextSnapshot ? [receipt.contextSnapshot] : [])];
   requireCondition(carried.every(intactSnapshot), 'stale-probe', currencyRefusal('The requested probe\'s reviewed inputs', { established: false, changedPaths: null }));
   const declared = declaredFiles(inputs, probe);
   if (declared) requireDeclaredCurrent(root, declared, 'The requested probe no longer targets its declared files');
   else requireCondition(fresh(root, inputs), 'stale-probe', 'The requested probe no longer targets current reviewed inputs');
+
+  return { inputs, declared };
+}
+
+// Whether the inputs of a requested probe are still those its reviewer saw, by the rule that running it applies. Any other failure leaves
+// that open, so the probe then stays named.
+function probeCurrent(root, receipt, probe) {
+  try {
+    requireCurrentProbe(root, receipt, probe);
+    return true;
+  } catch (error) {
+    if (error.limitExceeded) throw error;
+    return error.code !== 'stale-probe';
+  }
+}
+
+function runProbe(root, receipt, probe, runner) {
+  text(probe?.id, 'probe.id');
+  text(probe.purpose, 'probe.purpose');
+  const { inputs, declared } = requireCurrentProbe(root, receipt, probe);
   requireCondition(Array.isArray(probe.files), 'invalid-probe', 'Probe must declare its isolated fixture files');
   // Capture the current bytes for copying. A probe with declared paths uses the full inventory under the receipt's recorded selection.
   const baseline = declared
@@ -160,4 +180,4 @@ function loadProbeEvidence(root, references, expectedSnapshot, contextSnapshot =
   return { attached, leftOut, withheld };
 }
 
-module.exports = { PROBE_ATTACHMENT_LIMIT, PROBE_TIMEOUT_CAP_MS, PROBE_TIMEOUT_FLOOR_MS, loadProbeEvidence, prepareProbe, probeResultName, runProbe };
+module.exports = { PROBE_ATTACHMENT_LIMIT, PROBE_TIMEOUT_CAP_MS, PROBE_TIMEOUT_FLOOR_MS, loadProbeEvidence, prepareProbe, probeCurrent, probeResultName, runProbe };

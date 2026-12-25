@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { git, LF, modelJsonText, writeJson } = require('./case');
 const { copyReplaySource, reviewerCheckEvidence } = require('./workspace');
-const { parseReport } = require('../../internal/runtime/review');
+const { parseReport } = require('../../internal/runtime/review-receipt');
 
 const schema = {
   type: 'object', additionalProperties: false, required: ['findings', 'unchecked'],

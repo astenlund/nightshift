@@ -4,6 +4,8 @@
 
 Edits to documentation paths stop affecting code assessments, so backlog, report and root-Markdown edits can land at any point of a task without a reassessment or a prior docs review. After triage, a closing docs review is imported whatever else changed: the non-documentation changes become a condition that holds run completion until a fresh task assessment covers them or they are reverted, or, since [Recorded decisions on the unsettleable closing hold](recorded-decisions.md), until the user's recorded decision settles them where no task assessment can, and, as today, a current closing docs review must also cover the changed code as context. A clean assessment imported after triage no longer reopens a completed task or clears the closing evidence.
 
+Since 4.0.2, [the spec for the fresh reviewer beside the resumed one](fresh-beside-resumed.md) decides when a resumed assessment counts as fresh (its commitment 5) and when a resumed reviewer's answer for a repair is recorded (its commitment 8). It applies wherever this spec excludes a continued assessment or says whether closures are recorded.
+
 This covers the rest of part one and all of part four of step 3 in [the assessment worklist](../reports/assessment-worklist-20261018.md):
 - **Part one (rest):** retire the documentation relief and settle applicability at the final gate.
 - **Part four:** the closing record imports a closing review whatever changed since triage, and `complete` holds on the non-documentation changes.
@@ -26,7 +28,7 @@ This covers the rest of part one and all of part four of step 3 in [the assessme
 - the task's governing spec;
 - a governing artifact named in the assessment's recorded commitments.
 
-**Every comparison of that assessment with current inputs follows the rule, at import and afterwards,** except `nextTriageBaseline`'s whole-inventory freshness test, which "What stays unchanged" keeps. That includes its own applicability, a relevance decision over it, original reversion, `freshTargets` after a repair, historical discharge, and the `review` import's own test of whether the assessment is historical, which decides whether a continued reviewer's closures are recorded and whether the import resets or reopens. As a result, a run completed under this rule stays discharged, a decision is not undone by a later documentation edit, and a documentation edit made during a reviewer's turn neither drops its closures nor makes its import historical.
+**Every comparison of that assessment with current inputs follows the rule, at import and afterwards,** except `nextTriageBaseline`'s whole-inventory freshness test, which "What stays unchanged" keeps. That includes its own applicability, a relevance decision over it, original reversion, `freshTargets` after a repair, historical discharge, and the `review` import's own test of whether the assessment is historical, which decides whether the import resets or reopens and, before 4.0.2, also decided whether a continued reviewer's closures were recorded. As a result, a run completed under this rule stays discharged, a decision is not undone by a later documentation edit, and a documentation edit made during a reviewer's turn neither drops its closures nor makes its import historical.
 
 **What still reviews documentation.** Each code and docs task still needs a current docs review or a fresh mechanical exemption before it completes. No docs gate covers a lore task, so its documentation-path edits are independently reviewed only when they come after triage, by the closing docs review. Since 3.3.57, the first triage takes its closing baseline from the inventory recorded at the last task completion, unless a current task assessment of the whole inventory already covers the changes since then, so the closing docs review also covers a lore task's documentation-path edits made between that completion and the first triage.
 
@@ -164,7 +166,7 @@ No new field is added. The closing state's carried baseline, which every closing
 - `complete`;
 - the progress and reminder consumers.
 
-**Writers whose effects change.** `review`, for the closing scope, the reset and its historical classification, which decides closure recording; every operation that resets closing, for the carried baseline it now keeps when missing; and `triage`.
+**Writers whose effects change.** `review`, for the closing scope, the reset and its historical classification, which before 4.0.2 also decided closure recording; every operation that resets closing, for the carried baseline it now keeps when missing; and `triage`.
 
 **Failure branches.**
 - A comparison that fails is a structural failure, never a clean result.

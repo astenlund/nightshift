@@ -8,10 +8,17 @@ const { RunError, requireCondition } = require('./store');
 const { resolveTrustedExecutable } = require('../filesystem-primitives');
 const { spawnWindowsJob } = require('./windows-job');
 const { outputLoopDetector, outputLoopMessage } = require('./output-loop');
+const { codexModelContradiction } = require('./models');
+const { reportFromEntries } = require('./vibe-report');
+const { OTHER_REVIEWER } = require('./workers');
 
 function executable(host, root) {
   requireCondition(['codex', 'claude', 'vibe'].includes(host), 'unsupported-host', 'Unknown agent host');
-  return resolveTrustedExecutable({ root, basename: host + (process.platform === 'win32' ? '.exe' : '') });
+  try {
+    return resolveTrustedExecutable({ root, basename: host + (process.platform === 'win32' ? '.exe' : '') });
+  } catch (error) {
+    throw Object.assign(error, { code: 'host-unavailable' });
+  }
 }
 
 function pluginVersion() {
@@ -55,10 +62,6 @@ function resumedClaudeUsage(threadTokens, priorThreadTokens, invocation) {
   const own = threadTokens - priorThreadTokens;
 
   return own >= claudeInvocationTokens(invocation) ? own : null;
-}
-
-function codexModelContradiction(event, session, expectedModel) {
-  return event.method === 'model/rerouted' && event.params?.threadId === session && (event.params.fromModel !== expectedModel || event.params.toModel !== expectedModel);
 }
 
 const HOST_FAILURE_LIMIT = 2000;
@@ -387,7 +390,7 @@ async function runVibe(options) {
   requireCondition(vibe.versionSupported(launchVersion), preflighted ? 'unusable-review' : 'vibe-version-unsupported', `Vibe ${launchVersion ?? 'of unreadable version'} is below the supported floor ${vibe.VERSION_FLOOR.join('.')}`);
   requireCondition(Object.hasOwn(vibe.MODELS, options.model), 'vibe-model-unknown', `The Vibe launcher has no entry for ${options.model}`);
   const resume = options.session ? options.vibeResume : null;
-  requireCondition(!options.session || resume !== null && typeof resume === 'object' && ['session', 'plugins', 'promptFile'].every(key => typeof resume[key] === 'string'), 'resume-unsupported', 'A Vibe session is resumed only from its retained session store, plugin store and reviewer prompt; replace the reviewer with review.replaces');
+  requireCondition(!options.session || resume !== null && typeof resume === 'object' && ['session', 'plugins', 'promptFile'].every(key => typeof resume[key] === 'string'), 'resume-unsupported', `A Vibe session is resumed only from its retained session store, plugin store and reviewer prompt; ${OTHER_REVIEWER}`);
   const level = vibe.effortLevel(options.model, options.effort);
   requireCondition(typeof options.protectedRoot === 'string' && options.protectedRoot !== '', 'vibe-isolation-unavailable', 'The Vibe launcher needs the project root to place its isolation');
   const isolation = vibe.createIsolation(options.protectedRoot, options.model, level, fs.readFileSync(resume ? resume.promptFile : options.systemFile, 'utf8'), resume ? { sessionId: options.session, session: resume.session, plugins: resume.plugins } : null);
@@ -455,7 +458,7 @@ async function runVibe(options) {
       if (differing.length > 0) throw new RunError('unusable-review', `Vibe's effective configuration differs from the launcher's at ${differing.join(', ')}${vibe.versionGap(version)}`);
     }
 
-    return { host: 'vibe', model: options.model, effort: level, session, attributionVerified: session !== null && continuedSession && vibe.journalModel(states) === options.model, status: finished ? 'complete' : 'failed', output: vibe.reportFromEntries(entries), tokens, threadTokens: tokens, hostFailure: finished ? null : hostFailure, exit, vibe: record };
+    return { host: 'vibe', model: options.model, effort: level, session, attributionVerified: session !== null && continuedSession && vibe.journalModel(states) === options.model, status: finished ? 'complete' : 'failed', output: reportFromEntries(entries), tokens, threadTokens: tokens, hostFailure: finished ? null : hostFailure, exit, vibe: record };
   } catch (error) {
     const failure = error instanceof Error ? new RunError(error.code ?? 'unusable-review', error.message) : new RunError('unusable-review', String(error));
     throw Object.assign(failure, error instanceof Error ? error : {}, { cause: error, descendantsReclaimed: exit.descendantsReclaimed, tokens, hostFailure, vibe: record });
@@ -469,4 +472,4 @@ async function runAgent(options) {
   return run ? run(options) : Promise.reject(new Error('Unknown host'));
 }
 
-module.exports = { boundedHostText, codexModelContradiction, executable, pluginVersion, resumedUsage, runAgent, runClaude, runCodex, runVibe, tokenTotal };
+module.exports = { boundedHostText, executable, pluginVersion, resumedUsage, runAgent, runClaude, runCodex, runVibe, tokenTotal };

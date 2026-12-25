@@ -359,6 +359,11 @@ class RunStore {
     });
   }
 
+  // The kinds of the writes a run recorded between two revisions, both included.
+  kindsBetween(id, from, to) {
+    return metadata(this.db, id, { from, to }).map(entry => entry.kind);
+  }
+
   update(actor, revision, kind, change, { recipientConfirmation = false } = {}) {
     return this.transaction(() => {
       const state = this.read();

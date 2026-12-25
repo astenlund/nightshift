@@ -83,13 +83,18 @@ function reviewModelsForFindings(root, state, findings) {
   return [...groups.values()];
 }
 
+// The path of the review model when an assessment ran under other model text than the given one. An assessment that recorded no model
+// ran under the default.
+function reviewModelChange(previous, current) {
+  const same = previous ? normalizeModelText(previous.text) === normalizeModelText(current.text) : usesDefaultReviewModel(current);
+
+  return same ? [] : [REVIEW_MODEL_PATH];
+}
+
 function reviewModelInputChange(root, review) {
   const previous = review.reviewModel?.current;
   try {
-    const current = captureReviewModel(root, []);
-    if (!previous) return usesDefaultReviewModel(current) ? [] : [REVIEW_MODEL_PATH];
-
-    return normalizeModelText(previous.text) === normalizeModelText(current.text) ? [] : [REVIEW_MODEL_PATH];
+    return reviewModelChange(previous, captureReviewModel(root, []));
   } catch {
     // Status can report unavailable review inputs without treating the previous assessment as current.
     return null;
@@ -107,4 +112,4 @@ function reviewModelBrief(reviewModel) {
     String.fromCharCode(10) + JSON.stringify(reviewModel, null, 2) + String.fromCharCode(10);
 }
 
-module.exports = { captureReviewModel, reviewModelsForFindings, reviewModelBrief, reviewModelDigest, reviewModelInputChange, reviewModelOverride, reviewModelScopeDigest, usesDefaultReviewModel };
+module.exports = { captureReviewModel, reviewModelsForFindings, reviewModelBrief, reviewModelChange, reviewModelDigest, reviewModelInputChange, reviewModelOverride, reviewModelScopeDigest, usesDefaultReviewModel };

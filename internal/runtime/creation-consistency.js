@@ -126,8 +126,9 @@ function agreeingCloseRow(db, history, state, text) {
 // row is bounded on its own. The discharge check reads the evidence the judgment needs, charged to `evidence`, a budget of this record's
 // own; a body the judgment does not read is never read, so its size or loss cannot change the outcome. With `convert`, a failure to read
 // evidence becomes a cause, a bound making the outcome unavailable and any other failure unauthenticated; without it the failure throws.
-// The bytes of the completion row it reads are added to `reads`, which a pass charges to its shared allowance.
-function judgeCompletion({ db, history, state, evidence = evidenceBudget(), convert, reads = { bytes: 0 } }) {
+// The bytes of the completion row it reads are added to `reads`, which a pass charges to its shared allowance. `superseded` marks a record
+// that a later delivery has followed.
+function judgeCompletion({ db, history, state, evidence = evidenceBudget(), convert, reads = { bytes: 0 }, superseded = false }) {
   const failures = [];
   const causes = [];
   const convertible = error => convert && error instanceof RunError;
@@ -199,7 +200,7 @@ function judgeCompletion({ db, history, state, evidence = evidenceBudget(), conv
     const target = value => ({ ...value, checks: value.checks.map(check => lazily({ ...check }, ['snapshot'])), reviews: value.reviews.map(review => lazily({ ...review }, review.contextSnapshot ? ['snapshot', 'contextSnapshot'] : ['snapshot'])), ...(value.docsExemption ? { docsExemption: lazily({ ...value.docsExemption }, ['snapshot']) } : {}) });
     const historicalState = { ...state, tasks: state.tasks.map(target), closing: { ...state.closing, ...(state.closing?.docs ? { docs: { ...target(state.closing.docs), baseline: resolve(state.closing.docs.baseline) } } : {}) } };
     const since = completed ? closingSince(state, completed, resolve) : { causes: [], covered: () => false };
-    const discharge = require('./lifecycle').dischargeCauses(historicalState, snapshotValid, { closingCovered: since.covered });
+    const discharge = require('./lifecycle').dischargeCauses(historicalState, snapshotValid, { closingCovered: since.covered, superseded });
     const failing = new Set(historicalState.closing?.docs ? require('./lifecycle').latestChecks(historicalState.closing.docs).filter(check => check.pending || !check.passed).map(check => check.name) : []);
     causes.push(...since.causes.filter(entry => !failing.has(entry.subject)), ...discharge);
     for (const message of new Set(failures.map(error => error.message))) causes.push(outcomes.cause('evidence', null, `Referenced evidence could not be read: ${message}`));
@@ -234,14 +235,28 @@ function judgeRecord(db, root, id, reads = { bytes: 0 }) {
   reads.bytes += latest?.bytes ?? 0;
   if (agreementProblem(row.state, latest?.state)) return contradiction();
   const evidence = evidenceBudget();
-  try { return { state, stateText: row.state, outcome: judgeCompletion({ db, history, state, evidence, reads, convert: true }) }; }
+  const superseded = db.prepare('SELECT id FROM active').get()?.id !== state.id;
+  try {
+    const outcome = judgeCompletion({ db, history, state, evidence, reads, convert: true, superseded });
+    // Whether an outdated closing review holds the delivery depends on the project's files, which change without a write to the record.
+    if (!superseded && state.closing?.docs?.reviewOutdated) outcome.provisional = true;
+
+    return { state, stateText: row.state, outcome };
+  }
   finally { reads.bytes += evidence.bytes; }
+}
+
+// Whether a judgment settles its record's outcome until the record changes. A provisional one does not, nor one with a provisional cause,
+// such as a report which the system could not read, since a later read can find another outcome.
+function settledBy(outcome) {
+  return !outcome.provisional && !outcome.causes.some(entry => entry.provisional);
 }
 
 // The verdict a completed or closed record's write saves, from a judgment of the record as it now stands.
 function saveVerdict(db, root, id) {
   const judged = judgeRecord(db, root, id);
   if (!judged.outcome) return null;
+  if (!settledBy(judged.outcome)) return judged.outcome;
   const metadata = verdicts.metadataOf(db, id);
   verdicts.save(db, verdicts.verdictFor(judged.state, judged.stateText, metadata, judged.outcome));
 
@@ -297,7 +312,7 @@ function survey(db, root, { write = false, ids = null } = {}) {
       continue;
     } finally { spent += row.bytes + reads.bytes; }
     records.push({ id: row.id, status: result.state.status, state: result.state, outcome: result.outcome, verdicted: false });
-    if (write && result.outcome && !result.state.workers.some(workerIsActive)) {
+    if (write && result.outcome && settledBy(result.outcome) && !result.state.workers.some(workerIsActive)) {
       if (verdicts.save(db, verdicts.verdictFor(result.state, result.stateText, verdicts.metadataOf(db, row.id), result.outcome))) kept += 1;
     }
   }

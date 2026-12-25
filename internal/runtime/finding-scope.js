@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const { isDeepStrictEqual } = require('node:util');
 const { requireCondition } = require('./errors');
-const { fresh, hash, projectFile, snapshotAdmits } = require('./evidence');
+const { fileIdentity, fresh, hash, projectFile, snapshotAdmits } = require('./evidence');
 const { differences } = require('./applicability');
 
 const SURFACE_VERDICTS = Object.freeze(['confirmed', 'refuted', 'unverified']);
@@ -244,6 +244,42 @@ function baselineHeld(root, finding) {
   return scopeOf(finding) ?? (baselineAssignment(root, finding)?.contextSnapshot?.files ?? []).map(entry => entry?.path).filter(nonempty);
 }
 
+// What a dispatch that examines the repair of a finding copies, and what it may not exclude. The scope of a spec finding is every deciding
+// input of its review, and the controller chooses the inputs of the next one, so there only the deciding inputs in which the finding
+// locates the problem count. One that the repair removed is left out, because a spec assessment has to read every input that it names.
+// A finding without a scope does not show which file was repaired, so once an assessment has seen its repair, a later one may leave out
+// what the finding's own review did not select explicitly. A path that the repair turned into a directory names no file any more, and the
+// files in that directory are part of the ordinary copy.
+function repairInputs(root, finding, seen) {
+  const files = paths => withoutDirectories(root, paths);
+  if (finding.reviewKind !== 'spec') {
+    const selection = files(baselineSelection(root, finding));
+    return { selection, held: seen ? selection : files(baselineHeld(root, finding)) };
+  }
+  const located = new Set((finding.surfaces ?? []).map(surface => surface.path));
+  const paths = files(scopeOf(finding) ?? []).filter(file => located.has(file) && fs.existsSync(projectFile(root, file)));
+
+  return { selection: paths, held: paths };
+}
+
+// The paths that do not name a directory now. One that cannot be inspected stays, so that the dispatch that uses it can refuse it by name.
+function withoutDirectories(root, paths) {
+  return paths.filter(file => {
+    try {
+      return !fileIdentity(root, file).directory;
+    } catch {
+      return true;
+    }
+  });
+}
+
+// The content that a finding's baseline copy recorded, as a map from path to hash; empty without a readable baseline.
+function recordedContent(root, finding) {
+  const assignment = baselineAssignment(root, finding);
+
+  return new Map([...(assignment?.contextSnapshot?.files ?? []), ...(assignment?.snapshot?.files ?? [])].map(entry => [entry.path, entry.sha256]));
+}
+
 // Whether a continued review's copy covers a finding's current baseline, so that it can stand as the finding's baseline in its place: for a
 // scoped finding it recorded every path the finding names, and for one without a scope it carried every file the baseline selected
 // explicitly and excluded nothing the baseline did not. Judged before the continued review's closure is recorded, so the baseline is still
@@ -329,4 +365,4 @@ function surfaceVerdicts(finding) {
   return Array.isArray(answers) && answers.length > 0 ? answers.map(surface => ({ path: surface?.path, location: surface?.location, verdict: surface?.verdict })) : null;
 }
 
-module.exports = { baselineHeld, baselineSelection, changedSinceRaised, claimSurfaces, lostDecidingInput, consolidatedSurfaces, currencyRefusal, heldPaths, intactSnapshot, raisedDrift, receiptCurrency, recordsNamedPaths, recordedSurfaces, changedFiles, requireRaisedInputs, savedBasis, savedSurfaces, scopeOf, singleFile, surfaceVerdicts, validateLeadSurfaces, validateSurfaceAnswers };
+module.exports = { baselineHeld, baselineSelection, recordedContent, withoutDirectories, changedSinceRaised, claimSurfaces, lostDecidingInput, consolidatedSurfaces, currencyRefusal, heldPaths, intactSnapshot, raisedDrift, receiptCurrency, recordsNamedPaths, recordedSurfaces, repairInputs, changedFiles, requireRaisedInputs, savedBasis, savedSurfaces, scopeOf, singleFile, surfaceVerdicts, validateLeadSurfaces, validateSurfaceAnswers };

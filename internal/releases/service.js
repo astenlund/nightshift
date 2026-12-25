@@ -18,7 +18,7 @@ const { RUN_STORE_WAIT_MS } = require('../runtime/store');
 const reminders = require('../runtime/reminders');
 const { parseRunState, runDatabase } = require('../runtime/run-overview');
 const { referenceId, reviewDatabase, reviewId, requestedReferenceId, readReviewStore, readReviewReference } = require('../runtime/review-inventory');
-const { acceptsRuntimeAction, admitReady } = require('./admission');
+const { acceptsRuntimeAction, admitReady, overlapsRuntimeAction } = require('./admission');
 const { digest, directory, hostProfile, normalizeRuntimeTarget, parseJson, processAlive, projectRoot, readBytes, replaceFile, requireConsistentRunId, requireValue, text, writeNew } = require('./io');
 const { defaultStore } = require('./store-location');
 
@@ -112,6 +112,16 @@ function operationEnded(value) {
 
 function projectOperationActive(registry, project, ignoreEnded = false) {
   return registry.list('operation').some(entry => entry.value.kind === 'entry' && entry.value.project === project && !(entry.value.entry === 'migration' ? isReadOnlyMigrationAction(entry.value.migrationAction) : isReadOnlyAction(entry.value.runtimeAction)) && (!ignoreEnded || !operationEnded(entry.value)));
+}
+
+// Whether every active operation of the project is a review dispatch of the run and session that a further dispatch names. Dispatches only
+// read the project and record their own workers, so a release that says so admits them beside each other; every other mutation still waits.
+function besideDispatches(registry, { bundle, project }, request, key, runId) {
+  if (request.entry !== 'runtime' || request.request.action !== 'dispatch' || !runId || !overlapsRuntimeAction(bundle, 'dispatch')) return false;
+
+  return registry.list('operation').map(entry => entry.value)
+    .filter(value => value.kind === 'entry' && value.project === project && !(value.entry === 'migration' ? isReadOnlyMigrationAction(value.migrationAction) : isReadOnlyAction(value.runtimeAction)))
+    .every(value => value.entry === 'runtime' && value.runtimeAction === 'dispatch' && value.registration === key && value.session === request.session && value.admittedRunId === runId);
 }
 
 // Recording the recipient's reply to the project's completed delivery report is the one mutation another admitted session may make,
@@ -532,7 +542,7 @@ class ReleaseService {
     const context = this.registry(registry => {
       const run = request.entry === 'runtime' ? this.dependencies.readRun(resolved.project, requestedReferenceId(request.request)) : null;
       this.reconcileOperations(registry);
-      requireValue(readOnly || !projectOperationActive(registry, resolved.project, !canonical), 'resource-operation-busy', 'A project operation is active or its termination is uncertain');
+      requireValue(readOnly || !projectOperationActive(registry, resolved.project, !canonical) || besideDispatches(registry, resolved, request, key, run?.id), 'resource-operation-busy', 'A project operation is active or its termination is uncertain');
       if (!readOnly && request.entry === 'runtime' && !isCreationRequest(request.request) && !PROJECT_ACTIONS.has(request.request.action) && request.request.action !== 'adopt' && run && run.status !== 'closed') {
         if (completedReportConfirmation(request, run, resolved.registration.host, request.session)) requireConfirmableReport(run, this.dependencies.readRun(resolved.project), registry.root);
         else {
@@ -543,7 +553,7 @@ class ReleaseService {
       // Taken before the contained launch starts its timer, so the runtime sees a deadline no later than the actual one.
       const operationDeadlineUtc = new Date(Date.now() + (request.timeoutMs ?? processes.MAX_OPERATION_TIMEOUT_MS)).toISOString();
       const value = { schema: 1, mode: 'bound', store: registry.root, registration: key, host: resolved.registration.host, session: request.session, identity: resolved.bundle.identity, bundle: resolved.bundle.key, project: resolved.project, operation, operationDeadlineUtc, release: { version: resolved.bundle.version, identity: resolved.bundle.identity }, ...(resolved.administrative ? { administrative: true } : {}), ...(requesterProcess ? { requesterProcess } : {}) };
-      registry.put('operation', operation, { ...value, kind: 'entry', entry: request.entry, state: 'running', phase: 'prepared', pid: process.pid, implementationBundle: this.context.implementationBundle ?? resolved.bundle.key, maintenance, runtimeAction: request.entry === 'runtime' ? request.request.action : null, migrationAction: request.entry === 'migration' ? request.request.action : null, runId: request.entry === 'runtime' ? requestedReferenceId(request.request) ?? null : null });
+      registry.put('operation', operation, { ...value, kind: 'entry', entry: request.entry, state: 'running', phase: 'prepared', pid: process.pid, implementationBundle: this.context.implementationBundle ?? resolved.bundle.key, maintenance, runtimeAction: request.entry === 'runtime' ? request.request.action : null, migrationAction: request.entry === 'migration' ? request.request.action : null, runId: request.entry === 'runtime' ? requestedReferenceId(request.request) ?? null : null, admittedRunId: run?.id ?? null });
       return value;
     });
     let temporary;

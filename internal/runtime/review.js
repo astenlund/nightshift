@@ -5,21 +5,23 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { isDeepStrictEqual } = require('node:util');
-const { DIMENSIONS, commitmentsFor, latestChecks } = require('./lifecycle');
+const { DIMENSIONS, latestChecks } = require('./lifecycle');
 const { requireCondition, safeDirectory, text } = require('./store');
 const { privateInputsCurrent, fileIdentity, fileSha256, fresh, freshAll, hash, inventorySnapshot, projectFile, snapshot } = require('./evidence');
-const { boundedHostText, codexModelContradiction, runAgent } = require('./hosts');
+const { runAgent } = require('./hosts');
 const { writeJson, writeText } = require('./artifacts');
 const { PROBE_TIMEOUT_CAP_MS, PROBE_TIMEOUT_FLOOR_MS, loadProbeEvidence } = require('./probes');
-const { claimSurfaces, currencyRefusal, receiptCurrency, validateLeadSurfaces, validateSurfaceAnswers } = require('./finding-scope');
+const { claimSurfaces, currencyRefusal, receiptCurrency } = require('./finding-scope');
 const { createPrivateCopyDirectory, isPrivateCopyDirectory } = require('./copies');
-const { continuesRecord, lineageOf } = require('./continuation');
+const { continuesRecord } = require('./continuation');
 const { workerEnvironment } = require('../releases/entry');
 const { timeLeft } = require('./limits');
-const { isAdmittedModel, requireAdmittedModel, requirePermittedEffort, roleFor } = require('./models');
+const { requireAdmittedModel, requirePermittedEffort } = require('./models');
 const vibe = require('./vibe');
-const { validateRelevanceRequest, validateRelevanceReport, relevancePrompt, relevanceBinding } = require('./relevance');
-const { reviewModelBrief, reviewModelDigest } = require('./review-model');
+const { validateRelevanceRequest, relevancePrompt, relevanceBinding } = require('./relevance');
+const { reviewModelBrief } = require('./review-model');
+const { DIALOGUE_POSITIONS, coverageText, parseReport, remainingId, validateReport } = require('./review-receipt');
+const { OTHER_REVIEWER, isFreshAssessment } = require('./workers');
 
 const DEFAULT_REVIEW_TIMEOUT_MS = 900000;
 // Failures that end a dispatch at once rather than passing to the next candidate.
@@ -66,7 +68,7 @@ function git(root, args) {
   return result.stdout;
 }
 
-function resolveExclusions(root, excluded, baseSha) {
+function resolveExclusions(root, excluded, baseSha, inherited = []) {
   if (excluded.length === 0) return [];
   const known = new Set([
     ...git(root, ['ls-files', '-z', '--cached']).split('\0'),
@@ -81,7 +83,8 @@ function resolveExclusions(root, excluded, baseSha) {
   for (const file of excluded) {
     const entry = identity(file);
     requireCondition(!entry.directory, 'invalid-review-paths', 'Exclusions must name individual file entries, not directories');
-    requireCondition(entry.exists || known.has(file), 'unresolved-review-exclusion', 'An absent exclusion requires its exact path from the Git index or immutable review base');
+    // An exclusion inherited from an earlier dispatch was resolved there, and it holds for a file that is absent now and may return.
+    requireCondition(entry.exists || known.has(file) || inherited.includes(file), 'unresolved-review-exclusion', 'An absent exclusion requires its exact path from the Git index or immutable review base');
     resolved.add(file);
     // Git diff uses recorded spelling, including paths absent from the working tree.
     for (const candidate of known) if (identity(candidate).key === entry.key) resolved.add(candidate);
@@ -95,8 +98,6 @@ function validateBase(root, baseSha) {
 }
 
 const REQUEST_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
-const DIALOGUE_POSITIONS = Object.freeze(['maintain', 'revise', 'withdraw']);
-
 // The shape of the continuation fields a controller supplies: resume or replace an earlier dispatch, optionally for a dialogue
 // turn, and acknowledgements for any dispatch. Whether the named dispatch can be continued is decided against the run record.
 function validateContinuationRequest(options) {
@@ -209,98 +210,6 @@ function schemaFor(kind) {
   };
 }
 
-function parseReport(output) {
-  if (output !== null && typeof output === 'object') return output;
-  text(output, 'review output');
-  return JSON.parse(output.replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, ''));
-}
-
-// issued marks a report already admitted by an earlier release, whose findings may predate surfaces; a new report must carry them.
-function validateReport(report, request, { issued = false } = {}) {
-  requireCondition(report?.requestId === request.id && ['complete', 'incomplete'].includes(report.status), 'wrong-result', 'Report is missing its request identity or completion status');
-  requireCondition(typeof report.toolFailure === 'string', 'invalid-result', 'Report lacks its toolFailure statement');
-  // A reviewer whose own tools failed has not assessed, whatever its status says, so this comes before every content check: the
-  // attempt then fails naming the reported failure, and the next candidate is tried.
-  requireCondition(!report.toolFailure.trim(), 'reviewer-tools-unavailable', `The reviewer reported that its tools failed: ${boundedHostText(report.toolFailure)}`);
-  requireCondition(Array.isArray(report.findings) && Array.isArray(report.coverage), 'invalid-result', 'Report lacks findings or coverage');
-  // The schema admits closures and positions on every lead report, so a dispatch that asked for neither refuses any entry.
-  requireCondition((report.closures === undefined || Array.isArray(report.closures)) && (report.positions === undefined || Array.isArray(report.positions)), 'invalid-result', 'Closures and positions are arrays when present');
-  requireCondition(report.applicability === undefined || Array.isArray(report.applicability), 'invalid-result', 'Applicability answers are an array');
-  requireCondition(request.relevance || !(report.applicability ?? []).length, 'invalid-result', 'Applicability answers belong to relevance only');
-  const continuedLead = request.kind !== 'skeptic' && Boolean(request.continues) && !request.dialogue && !request.relevance;
-  const leadDialogue = request.kind !== 'skeptic' && Boolean(request.dialogue);
-  requireCondition(continuedLead || !(report.closures ?? []).length, 'invalid-result', 'Closures belong to a continued lead report only');
-  requireCondition(leadDialogue || !(report.positions ?? []).length, 'invalid-result', 'Positions belong to a dialogue reply only');
-  text(report.summary, 'report.summary');
-  requireCondition(report.probes === undefined || Array.isArray(report.probes), 'invalid-probe', 'Requested probes must be an array');
-  requireCondition(!report.probes?.length || report.status === 'incomplete', 'incomplete-evidence', 'An assessment needing probe evidence must remain incomplete');
-  const probeIds = new Set();
-  for (const probe of report.probes ?? []) {
-    text(probe.id, 'probe.id');
-    text(probe.purpose, 'probe.purpose');
-    requireCondition(!probeIds.has(probe.id), 'duplicate-probe', 'Probe identities must be unique within the assignment');
-    probeIds.add(probe.id);
-  }
-  const ids = new Set();
-  for (const finding of report.findings) {
-    text(finding.id, 'finding.id');
-    text(finding.evidence, 'finding.evidence');
-    requireCondition(!ids.has(finding.id), 'duplicate-finding', 'Report repeats a finding identity');
-    ids.add(finding.id);
-    if (request.kind === 'skeptic') {
-      requireCondition(['confirmed', 'refuted', 'unverified'].includes(finding.verdict), 'invalid-verdict', 'Invalid skeptic verdict');
-      text(finding.value, 'finding.value');
-      // Every confirmed verdict carries the approach a repair would take, whatever the skeptic recommends about implementing it.
-      if (finding.verdict === 'confirmed') text(finding.repairProposal, 'finding.repairProposal');
-      const assigned = request.findings.find(item => item.id === finding.id);
-      if (assigned) validateSurfaceAnswers(assigned.surfaces ?? [], finding);
-    } else {
-      text(finding.consequence, 'finding.consequence');
-      requireCondition(['critical', 'important', 'minor'].includes(finding.severity) && typeof finding.required === 'boolean', 'invalid-finding', 'Finding needs severity and obligation assessment');
-      if (!issued || finding.surfaces !== undefined || finding.basis !== undefined) validateLeadSurfaces(finding);
-    }
-  }
-  if (request.kind === 'skeptic') requireCondition(request.findings.length === ids.size && request.findings.every(finding => ids.has(finding.id)), 'missing-validation', 'Skeptic must evaluate every assigned finding exactly once');
-  else if (request.relevance) validateRelevanceReport(report, request);
-  else if (request.dialogue) validatePositions(report, request);
-  else {
-    if (request.continues) validateClosures(report, request);
-    if (report.status === 'complete') requireCondition(request.dimensions.every(dimension => report.coverage.some(item => item.dimension === dimension && typeof item.evidence === 'string' && item.evidence.trim())), 'partial-coverage', 'Complete review must cover every dimension with evidence');
-  }
-  return report;
-}
-
-// A continued lead reports exactly one closure per finding of its reviewer pending closure when it was dispatched. A finding it
-// does not close is reported again under its local identity in a complete report, so the remaining problem is itself a finding.
-function validateClosures(report, request) {
-  const pending = request.pendingClosures ?? [];
-  requireCondition(Array.isArray(report.closures) && report.closures.length === pending.length, 'missing-closure', 'A continued lead reports exactly one closure per finding pending closure');
-  const named = new Set();
-  for (const closure of report.closures) {
-    const finding = pending.find(item => item.id === closure?.id);
-    requireCondition(finding && !named.has(closure.id), 'missing-closure', 'Closures name each finding pending closure exactly once');
-    named.add(closure.id);
-    requireCondition(typeof closure.closed === 'boolean', 'invalid-closure', 'A closure states whether the finding is closed');
-    text(closure.evidence, 'closure.evidence');
-    // A finding answered because its inputs changed before validation stays the record of its claim, so leaving it open repeats nothing.
-    if (!closure.closed && report.status === 'complete' && !finding.inputsChanged) requireCondition(report.findings.some(item => item.id === finding.localId), 'unmatched-closure', `A finding left open is reported again as finding ${finding.localId}`);
-  }
-}
-
-// A lead's dialogue turn answers each named finding once and raises no new findings; it is evidence, not an assessment.
-function validatePositions(report, request) {
-  const named = request.dialogue.findingIds;
-  requireCondition(report.findings.length === 0, 'invalid-dialogue-reply', 'A dialogue reply raises no findings');
-  requireCondition(Array.isArray(report.positions) && report.positions.length === named.length, 'missing-position', 'A dialogue reply answers every named finding');
-  const answered = new Set();
-  for (const position of report.positions) {
-    requireCondition(named.includes(position?.id) && !answered.has(position.id), 'missing-position', 'A dialogue reply answers each named finding exactly once');
-    answered.add(position.id);
-    requireCondition(DIALOGUE_POSITIONS.includes(position.position), 'invalid-position', `A dialogue position is one of ${DIALOGUE_POSITIONS.join(', ')}`);
-    text(position.evidence, 'position.evidence');
-  }
-}
-
 // How a dispatch begins: a fresh reviewer, one continuing its own session in a new copy or, on Vibe, in its refreshed copy at the same
 // path, or one standing in for a lost session.
 function opening(request, role, workspace, sameCopy) {
@@ -320,9 +229,12 @@ function listing(title, items) {
 // its last report, and for a replacement the whole record of the reviewer it stands in for.
 function continuationBrief(request) {
   const context = request.continuationContext ?? {};
-  const closure = 'For each finding listed as pending closure, return exactly one closures entry {id, closed, evidence}, with id the full id of the finding verbatim: closed true when the repair resolves it or it no longer applies, with the deciding evidence; closed false when it does not, and then report the remaining problem again as a finding whose id is that finding\'s localId. Where a finding lists confirmedSurfaces, close it only when each of them is repaired; a surface listed under refutedSurfaces owes no repair. Besides closures, assess the complete supplied artifact and cumulative change across every dimension, as any lead does.\n';
+  const repaired = context.pendingClosures ?? [];
+  const closure = 'For each finding listed as pending closure, return exactly one closures entry {id, closed, evidence}, with id the full id of the finding verbatim: closed true when the repair resolves it or it no longer applies, with the deciding evidence; closed false when it does not, and then report the remaining problem again as a finding whose id is that finding\'s remainingProblemId verbatim. Where a finding lists confirmedSurfaces, close it only when each of them is repaired; a surface listed under refutedSurfaces owes no repair. Besides closures, assess the complete supplied artifact and cumulative change across every dimension, as any lead does.\n';
   const changed = (context.changedSinceRaised ?? []).length === 0 ? '' : 'For each finding listed as changed since it was raised, whose files listed in changedPaths were edited before a skeptic validated it, return exactly one closures entry {id, closed, evidence}, with id the full id of the finding verbatim, judged on the current inputs: closed true when it no longer holds, closed false when it still does. Do not report such a finding again; your answer makes the current inputs the ones a skeptic validates it against.\n';
-  return listing('Findings pending closure: repaired since they were raised, and not yet verified by their reviewer.', context.pendingClosures ?? [])
+  const finishing = request.continues?.purpose !== 'assessment' ? '' : 'Your earlier report of this assessment was incomplete. Finish that assessment with the evidence supplied since. The findings listed as recorded are kept, so do not report them again; report again any finding of your earlier report that is not listed.\n'
+    + listing('Findings recorded from your earlier report.', context.recordedFindings ?? []);
+  return finishing + listing('Findings pending closure: repaired since they were raised, and not yet verified by their reviewer.', repaired.map(finding => ({ ...finding, remainingProblemId: remainingId(finding, repaired) })))
     + listing('Findings changed since they were raised: edited before validation, and not yet validated or disposed.', context.changedSinceRaised ?? [])
     + changed
     + listing('Dispositions recorded since your last imported report.', context.dispositionsSince ?? [])
@@ -499,11 +411,6 @@ function recordFailure(target, record, error, write = writeJson) {
   }
 }
 
-// The coverage evidence a receipt keeps, one line per assessed dimension.
-function coverageText(report) {
-  return report.coverage.map(item => `${item.dimension}: ${item.evidence}`).join('\n');
-}
-
 // The Vibe version an attempt ran, the project-relative Vibe home it ran under, which a resume seeds its own home from, the
 // configuration keys a later version added that have no known default to compare with, and the model calls its journal records, by
 // which a resumed attempt's cost is judged against a replacement's.
@@ -517,8 +424,8 @@ function prepareWorkspace(canonical, continuation) {
   const reused = continuation?.vibe?.workspace;
   if (!reused) return createPrivateCopyDirectory(canonical);
   const workspace = path.join(canonical, ...reused.split('/'));
-  requireCondition(isPrivateCopyDirectory(canonical, workspace), 'resume-unsupported', 'The resumed Vibe session\'s private copy is not recorded as one; replace the reviewer with review.replaces');
-  requireCondition(!fs.existsSync(path.join(workspace, 'project')), 'resume-unsupported', 'The resumed Vibe session\'s private copy still holds a project folder; replace the reviewer with review.replaces');
+  requireCondition(isPrivateCopyDirectory(canonical, workspace), 'resume-unsupported', `The resumed Vibe session's private copy is not recorded as one; ${OTHER_REVIEWER}`);
+  requireCondition(!fs.existsSync(path.join(workspace, 'project')), 'resume-unsupported', `The resumed Vibe session's private copy still holds a project folder; ${OTHER_REVIEWER}`);
   fs.mkdirSync(workspace, { recursive: true });
   fs.rmSync(path.join(workspace, 'context'), { recursive: true, force: true });
 
@@ -547,7 +454,7 @@ async function dispatchReview(root, options, dependencies = {}) {
   try {
     fs.mkdirSync(project, { recursive: true });
     fs.mkdirSync(context);
-    const excludedPaths = resolveExclusions(canonical, options.excludedPaths ?? [], options.baseSha);
+    const excludedPaths = resolveExclusions(canonical, options.excludedPaths ?? [], options.baseSha, options.inheritedExclusions);
     const includedPaths = [...new Set(options.artifactPaths ?? [])].sort();
     const contextSnapshot = inventorySnapshot(canonical, excludedPaths, includedPaths);
     const files = contextSnapshot.files.map(file => file.path);
@@ -582,8 +489,7 @@ async function dispatchReview(root, options, dependencies = {}) {
       fs.writeFileSync(path.join(directory, 'diff.patch'), diff);
       writeJson(path.join(directory, 'manifest.json'), contextSnapshot);
     }
-    const keepOriginal = options.kind !== 'skeptic' && !continuation && !options.dialogue && !options.relevance;
-    const retention = keepOriginal ? require('./review-inputs').retain(canonical, project, contextSnapshot) : { retainedInputs: false, retainedInputsReason: 'Only fresh lead originals are cached' };
+    const keepOriginal = options.kind !== 'skeptic' && isFreshAssessment({ continues: continuation }) && !options.dialogue && !options.relevance;
     if (options.relevance) require('./relevance').prepareOriginal(canonical, options.relevance, workspace);
     const probeHandoff = loadProbeEvidence(canonical, options.probeEvidence, captured, contextSnapshot);
     const probeFiles = probeHandoff.attached.map(entry => entry.name);
@@ -603,12 +509,15 @@ async function dispatchReview(root, options, dependencies = {}) {
         ...(options.continuationContext?.pendingClosures ?? []).map(finding => ({ id: finding.id, localId: finding.localId })),
         ...(options.continuationContext?.changedSinceRaised ?? []).map(finding => ({ id: finding.id, localId: finding.localId, inputsChanged: true })),
       ],
-      relevance: options.relevance ?? null, ...retention,
+      relevance: options.relevance ?? null,
       ...(options.reviewModel ? { reviewModel: options.reviewModel } : {}),
       dialogue: options.dialogue ?? null, acknowledgements: options.acknowledgements ?? [], continuationContext: options.continuationContext ?? null,
     };
-    writeJson(path.join(target, 'request.json'), request);
     options.onPrepared?.(request);
+    // The caller can still refuse to share the captured content, so nothing caches it before that check.
+    const retention = keepOriginal ? require('./review-inputs').retain(canonical, project, contextSnapshot) : { retainedInputs: false, retainedInputsReason: 'Only the inputs of fresh lead assessments are cached' };
+    Object.assign(request, retention);
+    writeJson(path.join(target, 'request.json'), request);
     const systemFile = path.join(target, 'system.md');
     writeText(systemFile, 'You are an independent read-only engineering assessor. Follow the assignment and applicable user conventions. Use ASCII prose.\n\n' + text(options.rules, 'applicable rules'));
     const attempts = [];
@@ -726,93 +635,4 @@ async function dispatchReview(root, options, dependencies = {}) {
   }
 }
 
-// A Vibe receipt's session, outcome and model rest on exactly the files its attributionEvidence lists: the attempt's export.json and
-// the runtime state of every generation in its session journal, each still holding its recorded hash. Returns the report taken from
-// the events by the launcher's rule.
-function vibeReceiptOutput(root, receipt, events) {
-  const evidence = receipt.attributionEvidence;
-  requireCondition(Array.isArray(evidence) && evidence.length > 0 && evidence.every(item => typeof item?.path === 'string' && typeof item.sha256 === 'string'), 'unattributed-review', 'A Vibe receipt lists the files that attribute it');
-  const exportDirectory = `${path.posix.dirname(receipt.eventFile)}/vibe`;
-  const exportPath = `${exportDirectory}/export.json`;
-  const generationsPrefix = `${exportDirectory}/session/generations/`;
-  const stateSuffix = '/runtime-state.json';
-  const isState = file => file.startsWith(generationsPrefix) && file.endsWith(stateSuffix) && /^[0-9A-Za-z_-]+$/.test(file.slice(generationsPrefix.length, -stateSuffix.length));
-  const listed = evidence.map(item => item.path);
-  requireCondition(new Set(listed).size === listed.length && listed.includes(exportPath) && listed.every(file => file === exportPath || isState(file)), 'unattributed-review', 'A Vibe receipt lists its attempt\'s export.json and journal runtime states, and nothing else');
-  const generations = projectFile(root, `${exportDirectory}/session/generations`);
-  const present = fs.existsSync(generations) ? fs.readdirSync(generations).map(generation => `${exportDirectory}/session/generations/${generation}/runtime-state.json`) : [];
-  const states = listed.filter(file => file !== exportPath);
-  requireCondition(states.length > 0 && present.every(file => states.includes(file)), 'unattributed-review', 'A Vibe receipt lists every generation of its session journal');
-  for (const item of evidence) requireCondition(hash(fs.readFileSync(projectFile(root, item.path))) === item.sha256, 'changed-result', `Vibe attribution evidence changed after collection: ${item.path}`);
-  const summary = JSON.parse(fs.readFileSync(projectFile(root, exportPath), 'utf8'));
-  requireCondition(summary?.session_id === receipt.session && summary.outcome === 'finished', 'unattributed-review', 'Vibe export does not match the reviewer receipt');
-  requireCondition(states.every(file => JSON.parse(fs.readFileSync(projectFile(root, file), 'utf8'))?.session_metadata?.active_model === receipt.model), 'unattributed-review', 'Vibe journal does not name the receipt\'s model in every generation');
-
-  return vibe.reportFromEntries(events);
-}
-
-// scopesFor gives the scopes of the findings this read concerns; null skips the input comparison, as a probe's own currency follows
-// its declared files. The receipt's provenance and commitment checks apply either way.
-function readReceipt(root, relative, state, taskId, { scopesFor = () => [] } = {}) {
-  requireCondition(relative.startsWith('.nightshift/runs/reviews/'), 'invalid-receipt', 'Review receipt must belong to this project run');
-  const receipt = JSON.parse(fs.readFileSync(projectFile(root, relative), 'utf8'));
-  const assignmentFile = path.posix.join(path.posix.dirname(relative), 'request.json');
-  const assignment = JSON.parse(fs.readFileSync(projectFile(root, assignmentFile), 'utf8'));
-  requireCondition(assignment.id === receipt.requestId && assignment.runId === receipt.runId && assignment.taskId === receipt.taskId && assignment.kind === receipt.kind && isDeepStrictEqual(assignment.snapshot, receipt.snapshot) && isDeepStrictEqual(assignment.contextSnapshot, receipt.contextSnapshot) && isDeepStrictEqual(assignment.coveredTaskIds, receipt.coveredTaskIds), 'changed-assignment', 'Receipt no longer matches the saved dispatch assignment and inputs');
-  requireCondition(isDeepStrictEqual(assignment.resources ?? null, receipt.resources ?? null), 'changed-assignment', 'Receipt resource binding does not match its immutable assignment');
-  requireCondition(isDeepStrictEqual(assignment.reviewModel, receipt.reviewModel), 'changed-assignment', 'Receipt review model differs from its assignment');
-  // Assignments from earlier releases carry no continuation fields and read as fresh dispatches of their own lineage.
-  requireCondition(isDeepStrictEqual(assignment.continues ?? null, receipt.continues ?? null) && lineageOf(assignment) === lineageOf(receipt) && isDeepStrictEqual(assignment.dialogue ?? null, receipt.dialogue ?? null), 'changed-assignment', 'Receipt continuation differs from its immutable assignment');
-  requireCondition(receipt.continues?.kind !== 'resumed' || receipt.session === receipt.continues.session, 'unattributed-review', 'A resumed receipt must come from the session it resumed');
-  if (state.workers) {
-    const worker = state.workers.find(candidate => candidate.id === receipt.requestId);
-    requireCondition(worker?.snapshotDigest === receipt.snapshot.digest && worker.taskId === taskId && isDeepStrictEqual(worker.coveredTaskIds, receipt.coveredTaskIds), 'changed-assignment', 'Receipt differs from the controller-owned dispatch record');
-    requireCondition(isDeepStrictEqual(worker.resources ?? null, receipt.resources ?? null), 'changed-assignment', 'Receipt differs from the worker resource binding');
-    requireCondition(worker.reviewModelDigest === (receipt.reviewModel ? reviewModelDigest(receipt.reviewModel) : undefined), 'changed-assignment', 'Receipt review model differs from the registered assignment');
-    requireCondition(isDeepStrictEqual(worker.controller ?? null, assignment.controller ?? null), 'changed-assignment', 'Receipt assignment changed its dispatch controller provenance');
-    requireCondition(isDeepStrictEqual(worker.continues ?? null, receipt.continues ?? null) && lineageOf(worker) === lineageOf(receipt), 'changed-assignment', 'Receipt continuation differs from the controller-owned dispatch record');
-    requireCondition(isDeepStrictEqual(worker.relevance ?? null, receipt.relevance ?? null), 'changed-assignment', 'Receipt relevance differs from its registered assignment');
-    requireCondition(isDeepStrictEqual(worker.commitments, receipt.commitments) && isDeepStrictEqual(assignment.commitments, receipt.commitments), 'changed-assignment', 'Receipt differs from the commitments bound when it was dispatched');
-    requireCondition(receipt.coveredTaskIds.every(id => state.tasks.some(task => task.id === id)), 'wrong-result', 'An assessment covers existing named tasks');
-  }
-  if (state.workers && (receipt.kind === 'skeptic' || receipt.dialogue)) requireCondition(receipt.coveredTaskIds.every(id => {
-    const task = state.tasks.find(candidate => candidate.id === id);
-    return task && isDeepStrictEqual(receipt.commitments?.[id], commitmentsFor([task])[id]);
-  }), 'stale-commitments', 'Validation and dialogue evidence must match current accepted commitments');
-  requireCondition(receipt.runId === state.id && receipt.taskId === taskId && receipt.session !== state.controller.session, 'wrong-result', 'Report belongs to another run, task or controller');
-  requireCondition((receipt.recordKind ?? 'delivery') === require('./records').recordKind(state) && (assignment.recordKind ?? 'delivery') === require('./records').recordKind(state), 'wrong-result-kind', 'Report belongs to another runtime record kind');
-  if (assignment.controller && isDeepStrictEqual(assignment.controller, state.controller)) requireCondition(!require('./ownership').forbiddenReviewSessions(state).has(receipt.session), 'nonindependent-worker', 'A former controller cannot author a new independent assessment');
-  requireCondition(hash(fs.readFileSync(projectFile(root, receipt.eventFile))) === receipt.eventHash, 'changed-result', 'Native host result changed after collection');
-  requireCondition(isAdmittedModel(receipt.host, receipt.model, roleFor(receipt.kind)), 'invalid-receipt', `The receipt's model is not a strong reviewer admitted for the ${roleFor(receipt.kind)} role`);
-  requireCondition(receipt.attributionVerified === true, 'invalid-receipt', 'Review attribution is invalid');
-  if ((receipt.kind === 'skeptic' || receipt.dialogue) && scopesFor !== null) {
-    const currency = receiptCurrency(root, receipt, scopesFor(receipt));
-    requireCondition(currency.current, 'invalid-receipt', currencyRefusal('Validation or dialogue inputs', currency));
-  }
-  requireCondition(isDeepStrictEqual(relevanceBinding(assignment.relevance), receipt.relevance ?? null) && isDeepStrictEqual(assignment.retainedInputs ?? false, receipt.retainedInputs ?? false) && (assignment.retainedInputsReason ?? null) === (receipt.retainedInputsReason ?? null), 'changed-assignment', 'Receipt relevance or retained-input binding changed');
-  if (receipt.retainedInputs === true) requireCondition(privateInputsCurrent(projectFile(root, path.posix.join(path.posix.dirname(relative), 'inputs')), receipt.contextSnapshot), 'changed-assignment', 'Retained original inputs no longer match their assignment');
-  requireCondition(receipt.host === 'vibe' || receipt.attributionEvidence === undefined, 'unattributed-review', 'Only a Vibe receipt carries attributionEvidence');
-  const events = fs.readFileSync(projectFile(root, receipt.eventFile), 'utf8').trim().split('\n').map(line => JSON.parse(line));
-  let output;
-  if (receipt.host === 'vibe') output = vibeReceiptOutput(root, receipt, events);
-  else if (receipt.host === 'claude') {
-    const result = events.findLast(event => event.type === 'result');
-    const authored = events.filter(event => event.type === 'assistant' && event.message?.model && event.message.model !== '<synthetic>');
-    requireCondition(result?.session_id === receipt.session && result.subtype === 'success' && result.is_error === false && authored.length > 0 && authored.every(event => event.message.model === receipt.model && event.session_id === receipt.session), 'unattributed-review', 'Native Claude result does not match the reviewer receipt');
-    output = result.structured_output ?? result.result;
-  } else {
-    requireCondition(events.some(event => event.result?.thread?.id === receipt.session && event.result.model === receipt.model) && events.some(event => event.method === 'turn/completed' && event.params.threadId === receipt.session && event.params.turn.status === 'completed') && !events.some(event => codexModelContradiction(event, receipt.session, receipt.model)), 'unattributed-review', 'Native Codex result does not match the reviewer receipt');
-    output = events.findLast(event => event.method === 'item/completed' && event.params.threadId === receipt.session && event.params.item.type === 'agentMessage')?.params.item.text;
-  }
-  const report = parseReport(output);
-  if (receipt.relevance) validateReport(report, assignment, { issued: true });
-  requireCondition(isDeepStrictEqual(report.applicability ?? [], receipt.applicability ?? []), 'changed-result', 'Collected applicability differs from the native result');
-  // Reports from earlier releases carry no toolFailure; one that names a tool failure never produced a receipt.
-  requireCondition(typeof report.toolFailure !== 'string' || !report.toolFailure.trim(), 'changed-result', 'The native report names a tool failure, so it is not a usable assessment');
-  requireCondition(report.requestId === receipt.requestId && report.status === receipt.status && isDeepStrictEqual(report.findings, receipt.findings) && isDeepStrictEqual(report.probes ?? [], receipt.probes) && isDeepStrictEqual(report.coverage.map(item => item.dimension), receipt.dimensions) && isDeepStrictEqual(report.closures ?? [], receipt.closures ?? []) && isDeepStrictEqual(report.positions ?? [], receipt.positions ?? []), 'changed-result', 'Collected assessment differs from the native host report');
-  // A Vibe receipt's coverage evidence is checked too, as its import contract requires; earlier hosts keep their import rules.
-  requireCondition(receipt.host !== 'vibe' || receipt.coverageEvidence === coverageText(report), 'changed-result', 'Collected coverage evidence differs from the native Vibe report');
-  return receipt;
-}
-
-module.exports = { DEFAULT_REVIEW_TIMEOUT_MS, DIALOGUE_POSITIONS, attachedChecks, buildPrompt, dispatchReview, parseReport, readReceipt, schemaFor, selectionMetadata, validateBase, validateReport, validateRequest };
+module.exports = { DEFAULT_REVIEW_TIMEOUT_MS, attachedChecks, buildPrompt, dispatchReview, schemaFor, selectionMetadata, validateBase, validateRequest };

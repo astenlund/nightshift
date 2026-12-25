@@ -13,7 +13,7 @@ const { createHash } = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { RunError } = require('./errors');
 const { validReportDelivery } = require('./report-delivery');
-const { BACKUP, BUILDING, EARLIER_RUNS, OLD_STORES, RUNS } = require('./store-files');
+const { BACKUP, BUILDING, EARLIER_RUNS, OLD_STORES, RUNS, sleep } = require('./store-files');
 
 // How long one read waits for another process's lock, and how often a busy read is tried before the store is reported busy.
 const WAIT_MS = 5000;
@@ -54,10 +54,6 @@ function itemsOf(storeFile, kind, state, retired) {
 
 function isBusy(error) {
   return BUSY_CODES.has(error?.errcode) || /database is locked|database table is locked/i.test(error?.message ?? '');
-}
-
-function sleep(milliseconds) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
 }
 
 // Reads one old store file read-only. Returns {rows, retired} or throws: a busy error after the retries, anything else as unreadable.

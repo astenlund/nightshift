@@ -14,6 +14,11 @@ function acceptsRuntimeAction(bundle, action) {
   return actions ? actions.isRuntimeAction(action) : false;
 }
 
+// Whether the release that serves a run lets operations of an action overlap; one that names no such action does not.
+function overlapsRuntimeAction(bundle, action) {
+  return runtimeActions(bundle)?.mayOverlap?.(action) === true;
+}
+
 // Ready reads without native trust, but a deliberate opt-out or removed hooks still refuse it.
 async function admitReady(service, registration, project) {
   const hooks = await service.dependencies.inspectHooks(registration, registration.profile, { project, cache: service.settingsCache });
@@ -21,4 +26,4 @@ async function admitReady(service, registration, project) {
   if (!['usable', 'untrusted'].includes(verdict.state)) requireValue(false, verdict.code, verdict.message);
 }
 
-module.exports = { acceptsRuntimeAction, admitReady };
+module.exports = { acceptsRuntimeAction, admitReady, overlapsRuntimeAction };

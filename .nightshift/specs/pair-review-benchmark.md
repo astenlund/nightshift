@@ -4,7 +4,7 @@ Status: run and adjudicated on 2026-12-02 and 2026-12-03, with a supplementary r
 
 ## Question and hypotheses
 
-The benchmark compares two ways of reviewing a change until it is clean: the single-lead loop that Nightshift runs today (arm A) and the pair review recipe that the user has run by hand (arm B). The user's reasoning for pair review gives three hypotheses:
+The benchmark compares two ways of reviewing a change until it is clean: the single-lead loop that Nightshift ran at the time of the benchmark, before 4.0.2 started the fresh reviewer beside the resumed one (arm A), and the pair review recipe that the user has run by hand (arm B). The user's reasoning for pair review gives three hypotheses:
 
 - **Diversity.** Two reviewers from different model families each assess the change on their own, so neither is anchored to the other, and they then work out the fixes together.
 - **Continuity.** The reviewer that raised a finding helps fix it.

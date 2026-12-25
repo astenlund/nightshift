@@ -32,7 +32,7 @@ The refusals at `advance`, `complete`, `retrospective`, `report`, `report-delive
    - `cause`: one sentence naming the actual cause, such as the task, worker or findings involved.
    - `ways`: the ways forward, the recommended one first.
 
-   The list is ordered so that a condition whose way forward must come before another's is listed before it, such as a pending closure before a fresh assessment of the same kind. The first way forward of the first condition is the one that commitment 7 tells a controller to take. Conditions on independent subjects carry no priority by their order.
+   The list is ordered so that a condition whose way forward must come before another's is listed before it, such as a disposition before a repair. The first way forward of the first condition is the one that commitment 7 tells a controller to take. Conditions on independent subjects carry no priority by their order.
 
    A way forward names an `operation` that the runtime accepts, with the `fields` that the state already determines, such as `taskId`, the review kind, the request to continue and the finding ids. The fields that need the controller's judgment, such as requirements, candidates and repair text, are left to the controller. Where a shipped spec already governs a step outside the runtime's action set, such as the administrative close of the migration entry, reverting changed paths or recovering the store, the way forward names that step instead and is marked as lying outside the runtime's operations. A condition that a recorded decision can settle names `record-decision` or, for a `user-decision` blocker, `unblock` among its ways.
 
@@ -72,7 +72,7 @@ Deterministic tests:
 - A complete delivery that a writer of the runtime leaves held lists, on its status read, a condition that holds the next handover, with the same cause and ways as `handoverOutcome`.
 - Tests for the covered entries, each failing first:
   - A repaired kind with a stale assessment names the fresh assessment and no applicability call.
-  - A task that holds a pending closure and a repaired kind due a fresh assessment lists the resume or replacement before the fresh assessment.
+  - A task that holds a pending closure and a repaired kind due a fresh assessment lists the resume or replacement before the fresh assessment. Since 4.0.2 both start at the same time, as [the spec for the fresh reviewer beside the resumed one](fresh-beside-resumed.md) says.
   - A docs repair on one task that makes another task's docs review stale is named on the other task.
   - The `docs-review-required` refusal names an undisposed finding that a resumed lead's copy left.
   - The `closing-before-work` refusal names the task left in documentation.

@@ -7,6 +7,7 @@ const path = require('node:path');
 const { PIN, SOURCES, digest, identityOf, pinProblems, uncovered } = require('../tools/verdict-rule-pin');
 
 const IDENTITY = 'internal/runtime/settled-verdicts.js';
+const PINNED_RUNTIME_SOURCE = 'internal/runtime/lifecycle.js';
 const identityText = (rule, earlier = []) => `const IDENTITY = { rule: '${rule}', earlier: [${earlier.map(value => `'${value}'`).join(', ')}] };\n`;
 
 // A fake Git tree per revision: source blob ids and file texts.
@@ -95,11 +96,25 @@ test('a new rule identity passes only when it lists the one it replaces as earli
   assert.deepEqual(pinProblems(trees({ base, head: listed }), 'base', 'head'), []);
 });
 
+test('the digest covers the admission of the saved receipts that a judgment of a delivery reads', () => {
+  // Arrange
+  const runtime = path.join(__dirname, '../internal/runtime');
+  const lifecycle = fs.readFileSync(path.join(runtime, 'lifecycle.js'), 'utf8');
+
+  // Act
+  const admission = [...new Set([...lifecycle.matchAll(/require\('[.][/]([a-z-]+)'\)[.]readReceipt/g)].map(match => match[1]))];
+  const rules = [...admission.map(name => `internal/runtime/${name}.js`), 'internal/runtime/models.js', 'internal/runtime/limits.js', 'internal/runtime/review-model.js', 'internal/review-model.js'];
+
+  // Assert
+  assert.equal(admission.length, 1);
+  assert.deepEqual(rules.filter(file => !SOURCES.includes(file)), []);
+});
+
 test('a pinned source requiring a module neither pinned nor excluded fails the gate', () => {
   // Arrange
   const base = revision();
   const head = revision();
-  head.files[SOURCES[0]] = "const helper = require('./a-new-judgment-helper');\n";
+  head.files[PINNED_RUNTIME_SOURCE] = "const helper = require('./a-new-judgment-helper');\n";
 
   // Act
   const problems = pinProblems(trees({ base, head }), 'base', 'head');
@@ -112,7 +127,7 @@ test('a pinned source requiring the run store fails the gate, since bindings it 
   // Arrange
   const base = revision();
   const head = revision();
-  head.files[SOURCES[0]] = "const { text } = require('./store');\n";
+  head.files[PINNED_RUNTIME_SOURCE] = "const { text } = require('./store');\n";
 
   // Act
   const problems = pinProblems(trees({ base, head }), 'base', 'head');
@@ -125,7 +140,7 @@ test('every require spelling of an unpinned module fails the gate, and a require
   const problemsFor = source => {
     const base = revision();
     const head = revision();
-    head.files[SOURCES[0]] = source;
+    head.files[PINNED_RUNTIME_SOURCE] = source;
     return pinProblems(trees({ base, head }), 'base', 'head');
   };
   for (const source of ['const helper = require("./a-new-judgment-helper");', "const helper = require( './a-new-judgment-helper' );", 'const helper = require(`./a-new-judgment-helper`);']) {

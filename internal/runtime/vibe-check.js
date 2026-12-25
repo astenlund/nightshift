@@ -13,8 +13,9 @@ const { RunError, requireCondition } = require('./store');
 const { projectFile } = require('./evidence');
 const processes = require('../releases/processes');
 const vibe = require('./vibe');
+const { VIBE_CHECK_WRITES, overDispatchWrites } = require('./dispatch-writes');
 
-const CODE = 'vibe-configuration-refused';
+const CODE = vibe.CONFIGURATION_REFUSED;
 // Never a real credential: Vibe refuses it before any model call, which is the stop the check requires.
 const INVALID_KEY = 'nightshift-pre-launch-check-invalid-key';
 const TIMEOUT_MS = 60000;
@@ -42,14 +43,16 @@ function judge(summary, exitCode, version, model, level) {
 }
 
 // Returns the dependency eligibility calls as vibeCheck. request is the dispatch request, whose actor owns the run; helperProcess is
-// the runtime process the dispatch identified, so reconciliation can tell when the check's owner ended.
+// the runtime process the dispatch identified, so reconciliation can tell when the check's owner ended. The check belongs to its dispatch:
+// its worker names the assessment that the dispatch makes, with continues for a continued one, so status offers that assessment to nobody
+// else, and its writes have kinds of their own that another dispatch continues over.
 // Its writes use the run's current revision, as a reserved operation's do, so a hook or a background dispatch that writes the run
 // while Vibe starts cannot leave the check's record unsettled; check.ran tells the dispatch that its registration must read the
 // revision again.
-function recordedCheck(store, request, helperProcess, dependencies = {}) {
+function recordedCheck(store, request, helperProcess, dependencies = {}, continues = null) {
   const write = (kind, change) => {
     check.ran = true;
-    store.update(request.actor, store.read().revision, kind, change);
+    overDispatchWrites(() => store.update(request.actor, store.read().revision, kind, change));
   };
   const check = async ({ candidate, file, version, level, isolation }) => {
     const id = randomUUID();
@@ -62,8 +65,8 @@ function recordedCheck(store, request, helperProcess, dependencies = {}) {
     try {
       fs.mkdirSync(work);
       fs.writeFileSync(promptFile, 'Eligibility check\n', { flag: 'wx' });
-      write('operation-reserved', state => {
-        state.workers.push({ id, session: null, role: 'operation', assignment: 'vibe-check', action: 'vibe-check', taskId: request.taskId, operationName: `vibe-check ${candidate.model}`, writes: [], status: 'starting', phase: 'reserved', helperProcess, terminationPath, isolation: isolationPath });
+      write(VIBE_CHECK_WRITES.reserved, state => {
+        state.workers.push({ id, session: null, role: 'operation', assignment: 'vibe-check', action: 'vibe-check', dispatchRole: request.review.kind === 'skeptic' ? 'skeptic' : 'reviewer', reviewKind: request.review.kind ?? 'code', continues, taskId: request.taskId, operationName: `vibe-check ${candidate.model}`, writes: [], status: 'starting', phase: 'reserved', helperProcess, terminationPath, isolation: isolationPath });
       });
     } catch (error) {
       // Nothing was launched, so the throwaway isolation is removed where the filesystem allows and the original refusal stands.
@@ -108,11 +111,11 @@ function recordedCheck(store, request, helperProcess, dependencies = {}) {
       failure = error;
     }
     if (termination?.descendantsReclaimed !== true) {
-      finish('operation-failed', { status: 'unverified', terminationEvidence: termination, evidence: failure?.message ?? 'The check did not establish that its process tree ended' });
+      finish(VIBE_CHECK_WRITES.failed, { status: 'unverified', terminationEvidence: termination, evidence: failure?.message ?? 'The check did not establish that its process tree ended' });
       throw new RunError('termination-unverified', `The Vibe pre-launch check of ${candidate.model} could not establish that its process tree ended; its isolation stays at ${isolationPath}, and no other candidate was started`);
     }
     const outcome = failure ? refusal(version, `the check failed: ${failure.message}`) : judge(vibe.readJsonIfPresent(path.join(output, 'export.json')), result.code, version, candidate.model, level);
-    finish('operation-completed', { status: 'complete', phase: 'terminated', terminationEvidence: termination, evidence: outcome.code ? outcome.reason : `Passed on Vibe ${version}` });
+    finish(VIBE_CHECK_WRITES.completed, { status: 'complete', phase: 'terminated', terminationEvidence: termination, evidence: outcome.code ? outcome.reason : `Passed on Vibe ${version}` });
     try {
       fs.rmSync(isolation.directory, { recursive: true, force: true });
     } catch {

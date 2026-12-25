@@ -68,10 +68,6 @@ function assertControllerClaim(state, request, dependencies) {
   requireCondition(observation.process && isDeepStrictEqual(state.controllerClaim?.controller, request.actor) && isDeepStrictEqual(state.controllerClaim?.process, observation.process), 'controller-claim-required', 'Obtain a successful claim-controller in this turn before engineering; a missing, failed or previous process claim grants no work');
 }
 
-function forbiddenReviewSessions(state) {
-  return new Set([state.controller.session, ...(state.adoptions ?? []).map(item => item.previousController.session)]);
-}
-
 function readTermination(root, worker, state) {
   if (!worker.terminationPath) return null;
   try {
@@ -203,4 +199,4 @@ function adoptState(state, request, resources, dependencies = {}) {
   state.stop ??= { kind: 'adopted', reason: 'Ownership adopted; reconcile saved termination evidence and explicitly resume before engineering' };
 }
 
-module.exports = { ADOPTION_PROTOCOL, adoptState, adoptionEligibility, assertControllerClaim, clearedRecord, controllerClaim, forbiddenReviewSessions, identity, observeController, processIdentity, workerTermination };
+module.exports = { ADOPTION_PROTOCOL, adoptState, adoptionEligibility, assertControllerClaim, clearedRecord, controllerClaim, identity, observeController, processIdentity, workerTermination };

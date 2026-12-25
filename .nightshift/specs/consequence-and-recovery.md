@@ -1,5 +1,7 @@
 # Weigh findings by consequence and recovery
 
+For every record that its rule covers, [Start the fresh reviewer beside the resumed one](fresh-beside-resumed.md) ends the routing of closure by severity. The statements in commitment 4 and in the boundaries below that the raising reviewer's severity decides closure are therefore history for those records.
+
 ## Outcome and authority
 
 Reviewers, skeptics and the controller judge a confirmed finding by how serious its consequence is and whether the system or the user recovers from it without help, not only by whether its trigger is reachable. An accepted limitation is recorded as an acknowledgement, not as an edit to the reviewed text. This is the first slice of the feature "Calibrate finding severity by consequence and keep accepted limitations out of the reviewed text" in [FEATURES.md](../FEATURES.md). The user chose this slice on 2026-12-01 because it should survive [Nightshift-hosted pair review](../features/pair-review.md), whose fix-now or defer judgment needs the same criterion, while a runtime change to who owns a finding's severity would serve only the single-lead loop.
