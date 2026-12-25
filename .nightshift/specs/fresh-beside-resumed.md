@@ -12,7 +12,7 @@ In this spec, a pass is the set of reviewers that assess the same state of the w
 
 2. **Every severity.** The rule for resuming applies to repairs of critical, important and minor findings alike. The exception for batches of only minor repairs, which [Close minor repairs at the fresh gate](minor-repair-closure.md) introduced, ends, because the fresh reviewer no longer waits for the resumed one and a resume usually costs few tokens.
 
-3. **Both reports count equally.** The controller waits for both reports, then has every finding from either reviewer validated and disposed as one batch before it repairs anything. The order in which the two reviews were dispatched, finished or imported never changes the result. The gate of the review kind passes when all of these hold:
+3. **Both reports count equally.** The controller waits until every reviewer of the pass has a complete report recorded. It then has every finding from either reviewer validated and disposed as one batch before it repairs anything. The order in which the two reviews were dispatched, finished or imported never changes the result. The gate of the review kind passes when all of these hold:
    - The pass has a complete fresh assessment that examined the latest repair and is still current.
    - The resumed reviewer, when the pass has one, has completed its report, and the report answers for each repair that the reviewer was resumed to check. It either confirms the repair or reports the remaining problem as a finding.
    - Every finding from either reviewer is disposed, and none of them awaits a repair.
@@ -28,7 +28,7 @@ In this spec, a pass is the set of reviewers that assess the same state of the w
 
 7. **A reviewer that cannot continue.** A replacement takes the place of a resumed reviewer that cannot be resumed, and its report counts as that reviewer's one resume. A dispatch that fails without a report does not count.
 
-8. **Status and instructions.** Status offers both dispatches of a pass, also while one of them is running, and it offers no repair until both reports are recorded. Every instruction, status text and reference passage that states the earlier order changes in the same release.
+8. **Status and instructions.** Status offers both dispatches of a pass, also while one of them is running, and it offers no repair until every reviewer of the pass has a complete report recorded. Every instruction, status text and reference passage that states the earlier order changes in the same release.
 
 ## Why there is no limit
 
@@ -39,9 +39,9 @@ Late rounds of a difficult task still find defects that need a repair. A limit w
 - The fresh reviewer receives no findings from the resumed one, and neither reviewer sees the other's report.
 - The rules for skeptics, dispositions, repairs and severity do not change.
 - Starting both reviewers together has a cost. When the resumed reviewer finds a repair incomplete and the controller repairs the remaining problem, the fresh assessment of that pass no longer suffices, and the next pass needs another one.
-- An unfinished run keeps the release that created it, and so keeps the earlier rule. Closing work on a finished run uses the installed release, as [the store v4 cut](store-v4-cut.md) provides, and so follows this spec. A confirmation that such a run already owes stays owed, whichever release recorded it.
+- An unfinished run keeps the release that created it, and so keeps the earlier rule. Closing work on a finished run uses the installed release, as [the store v4 cut](store-v4-cut.md) provides, and so follows this spec. A confirmation that such a run already owes stays owed, whichever release recorded it. The reviewer that owes it, or its replacement, is resumed to give it, even when that reviewer was resumed before under the earlier rule. The limit of one resume applies to repairs recorded under this spec.
 - [Nightshift-hosted pair review](../features/pair-review.md) stays a separate, optional mode.
-- This spec replaces commitments 1 to 3 of [Close minor repairs at the fresh gate](minor-repair-closure.md). Its commitment 4, that the controller disposes every finding on a record before it repairs any of them, stays.
+- This spec replaces [Close minor repairs at the fresh gate](minor-repair-closure.md), except for its commitment 4, that the controller disposes every finding on a record before it repairs any of them.
 
 ## Acceptance evidence
 
@@ -54,8 +54,8 @@ Late rounds of a difficult task still find defects that need a repair. A limit w
   - An assessment that only probe results completed counts as fresh, and it does not when a repair or a change to its reviewed files came in between.
   - After two resumes in a row that only delivered probe results and brought no complete report, status directs the controller to a new reviewer and offers no third resume.
   - A replacement's report counts as the one resume, and a dispatch that fails without a report does not.
-  - Status offers both dispatches of a pass, also while one of them is running, and offers no repair until both reports are recorded.
-  - A confirmation that a finished run already owes stays owed under the new release.
+  - Status offers both dispatches of a pass, also while one of them is running, and offers no repair until every reviewer of the pass has a complete report recorded. This includes the case where one report is complete and its findings are disposed, while the other report is recorded but incomplete.
+  - A confirmation that a finished run already owes stays owed under the new release, and the reviewer that owes it can give it even after an earlier resume.
   - The notice at the sixth fresh assessment holds nothing back.
 - Evidence from an installed host shows that a controller starts both reviewers together and repairs only after both reports. The release notes mark this behavior as provisional if that evidence is missing.
 - After the release, the fortnightly numbers for elapsed time per task, tokens per repair batch and fresh assessments per task show the effect. They inform later decisions and do not hold the release.
