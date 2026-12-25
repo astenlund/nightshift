@@ -2,7 +2,7 @@
 
 Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gives way. Commitment 16 of the cut lets a run keep the release that created it only while the run is unfinished, so a new run, `close`, `close-manifest`, every operation on a finished run, and the closing work and report confirmation of a run marked complete use the installed release, and a run no longer keeps its exact release for life. The rest of this spec stays as history.
 
-When [Start the fresh reviewer beside the resumed one](fresh-beside-resumed.md), which the user agreed on 2026-12-25, is implemented, it replaces commitments 1 to 3 below. Until then they describe the current rule.
+[Start the fresh reviewer beside the resumed one](fresh-beside-resumed.md) replaces commitments 1 to 3 below for every record that its rule covers.
 
 ## Outcome and authority
 
