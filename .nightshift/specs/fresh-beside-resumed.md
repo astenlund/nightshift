@@ -58,24 +58,32 @@ Late rounds of a difficult task still find defects that need a repair. A limit w
 
 ## Acceptance evidence
 
-- Deterministic tests show each of these:
-  - The same reports give the same gate result in every order of dispatch and import. When the clean fresh report is recorded and a finished repair check without findings is not, the gate refuses until the check is recorded.
-  - A finding from either reviewer holds the gate until it is disposed and any repair that the disposition requires is made. The same holds for a recorded finding from the unfinished report of a reviewer that another one replaced.
-  - A resumed report that leaves out an answer for one of its repairs does not pass the gate.
-  - A repair of a finding that a resumed reviewer raised leads to no second resume of that reviewer.
-  - In a chain of passes in which each fresh reviewer raises a finding that is repaired, each of them owes the check of its own finding.
-  - When someone undoes a repair before its reviewer is resumed, the report of the remaining problem ends the owed check, and the new finding can be repaired.
-  - A batch of only minor repairs from the previous reviewer's findings resumes that reviewer beside the fresh one, as any other batch does.
-  - A fresh assessment that only probe results completed counts as fresh, and it does not when a repair or a change to its reviewed files came before the resume that completed it. When a file changes after that resume, a decision can still find that the assessment applies, whether the report was recorded before or after the change. A repair check that only probe results completed does not count as the fresh assessment. When a fresh assessment that probe results completed raised a finding, a repair of that finding resumes its reviewer beside the next fresh one.
-  - After two resumes in a row that only delivered probe results and brought no complete report, status directs the controller to a new reviewer and offers no third resume. The complete report of the new reviewer then lets dispositions, repairs and the gate proceed, both for an unfinished fresh reviewer and for an unfinished resumed one.
-  - A replacement's report counts as the one resume, and a dispatch that fails without a report does not.
-  - Status offers every dispatch of a pass, also while others are running, and offers no repair until every reviewer of the pass has a complete report recorded. This includes the case where one report is complete and its findings are disposed, while the other report is recorded but incomplete. The runtime refuses a repair in the same state.
-  - When an unfinished fresh reviewer and the one that took its place both raised a finding and the controller repairs both, each of the two owes its repair check, and status offers both resumes beside the new fresh reviewer.
-  - The launcher that controllers use admits a further dispatch of a pass while another one is running. A simulated reviewer is enough for this test.
-  - After a reviewed file changes during a pass, a new fresh reviewer on the current state and the answers that are still owed for repairs lead to a passing gate, and no owed answer is lost. Until then the gate refuses, also when the controller has not yet resumed anyone for an owed repair check and the clean fresh report of the new pass is already recorded. The result is the same whether the file changed before or after the controller recorded the resumed report, both when that report confirms a repair and when it reports a remaining problem. The findings of a report from either reviewer are disposed in both cases, and status offers a report that holds a finding for recording after the change. When the controller records the clean report of the new pass first, the gate still waits for the earlier report and for the disposition of its findings. This holds for a complete and for an incomplete earlier report.
-  - After a reviewed file changes during a pass, a decision that the fresh assessment still applies lets the gate pass without another fresh assessment. When the file gets its reviewed content back, the gate needs neither a decision nor another fresh assessment.
-  - A confirmation that a finished run already owes stays owed under the new release, and the reviewer that owes it can give it even after an earlier resume.
-  - Status shows the notice from the sixth complete fresh assessment on, and not before, also when one of the earlier ones was left unfinished and replaced. The notice asks for a shared cause and names the task or closing record and the number of complete fresh assessments. It holds nothing back.
+- Deterministic tests cover the situations below. The commitments alone define the expected result of each. This list only names what the tests must reach.
+  - **Order (commitment 3).** The reports of a pass are dispatched, finished and recorded in every order. One case has a finished repair check without findings that is not recorded yet.
+  - **Findings (commitments 3 and 7).** A finding comes from the fresh reviewer, from a resumed reviewer, or from the unfinished report of a reviewer that another one replaced.
+  - **Who owes a repair check (commitments 1, 2, 4 and 5).**
+    - A batch has only minor repairs.
+    - A resumed reviewer raised the repaired finding.
+    - Each fresh reviewer in a chain of passes raised a repaired finding.
+    - A fresh reviewer raised the repaired finding only after it received probe results.
+    - An unfinished fresh reviewer and the one that took its place both raised a repaired finding.
+  - **Answers (commitments 4 and 8).** A resumed report leaves out an answer for one of its repairs. Someone undoes a repair before its reviewer is resumed.
+  - **Probe results (commitment 5).**
+    - Probe results complete a fresh assessment, or a repair check.
+    - A repair, or a change to a reviewed file, precedes the resume.
+    - A reviewed file changes after the resume, before or after the report is recorded.
+    - Two resumes in a row bring no complete report, for a fresh reviewer and for a reviewer that owes a repair check.
+  - **Replacement (commitment 7).** A replacement gives a repair check. A dispatch fails without a report.
+  - **Changed files (commitments 3 and 8).**
+    - A reviewed file changes before and after a report is recorded. The report confirms a repair, reports a remaining problem, or is an unfinished one that holds a finding.
+    - The controller records the clean fresh report of the new pass before an earlier report, and before it resumes anyone for an owed repair check.
+    - A decision finds that the fresh assessment still applies.
+    - The file gets its reviewed content back.
+  - **Status and the launcher (commitments 3 and 9).**
+    - Status is read while some reviewers of a pass run, and while one report is complete and the other is recorded but incomplete. In the second case, the runtime also receives a request to record a repair.
+    - The launcher that controllers use receives a further dispatch of a pass while another one is running. A simulated reviewer is enough for this test.
+  - **Earlier releases (the boundary on finished runs).** A finished run already owes a confirmation, and its reviewer was resumed before.
+  - **The notice (commitment 6).** A record reaches its fifth and its sixth complete fresh assessment, and an earlier one was left unfinished and replaced.
 - The operating instructions for the morning report, for the final report of a standalone revision and for the final message after closing work each tell the controller to name the task and the number of complete fresh assessments.
 - Evidence from an installed host shows that a controller starts both reviewers together and repairs only after both reports. The release notes mark this behavior as provisional if that evidence is missing.
 - After the release, the fortnightly numbers for elapsed time per task, tokens per repair batch and fresh assessments per task show the effect. They inform later decisions and do not hold the release.
