@@ -19,10 +19,11 @@ This spec uses these terms for one review kind, such as code or docs, on one tas
 3. **Both reports count equally.** The controller handles the findings of all reviewers as one batch. It has them validated and disposed, and it repairs none of them, until all of these hold:
    - No reviewer still runs on the record, apart from one that only decides whether an assessment still applies or takes part in a dialogue about a finding.
    - Every report that holds a finding is recorded, whether or not it is complete. This does not concern a report that the runtime refuses to record.
-   - No repair check is owed, and the latest fresh assessment is complete.
+   - No repair check is owed.
+   - The latest fresh assessment is complete. When the record has an earlier repair batch, this assessment examined the latest one. A fresh dispatch that failed therefore still has to be made again first.
 
    The runtime refuses to record a repair before then. The gate of the review kind passes when those conditions hold and also all of these:
-   - A complete fresh assessment examined the latest repair and is still current.
+   - The latest fresh assessment is still current.
    - Every finding on the record is disposed, and none awaits a repair.
    - The recorded checks pass.
 
@@ -73,7 +74,7 @@ Late rounds of a difficult task still find defects that need a repair. A limit w
     - A repair, or a change to a reviewed file, precedes the resume.
     - A reviewed file changes after the resume, before or after the report is recorded.
     - Two resumes in a row bring no complete report, for a fresh reviewer and for a reviewer that owes a repair check.
-  - **Replacement (commitment 7).** A replacement gives a repair check. A dispatch fails without a report.
+  - **Replacement (commitment 7).** A replacement gives a repair check. A dispatch fails without a report. When that was the fresh dispatch, the resumed reviewer of the same pass reports a remaining problem, and the runtime receives a request to record its repair before another fresh reviewer has reported.
   - **Changed files (commitments 3 and 8).**
     - A reviewed file changes before and after a report is recorded. The report confirms a repair, reports a remaining problem, or is an unfinished one that holds a finding.
     - The controller records the clean fresh report of the new pass before an earlier report, and before it resumes anyone for an owed repair check.
