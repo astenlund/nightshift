@@ -37,6 +37,7 @@ The user settled these on 2026-12-15:
 The user settled the remaining questions while the spec was drafted:
 
 - **Equal treatment.** The controller treats both reviewers equally, and any finding from either of them is disposed.
+- **The question about the design.** On the same day, a hand-run pair review in another project showed that many different findings can come from a mechanism that the design does not need. The user then had the notice about a long loop also ask that question.
 - **Who is resumed.** The rule is simply to resume the previous reviewer after a repair that came from that reviewer's findings. The user dropped the exception for batches of only minor repairs, because the fresh reviewer no longer waits for the resumed one and a resume usually costs few tokens.
 - **Probe results.** A resume that only delivers probe results does not count as the one resume, and two of them in a row without a complete report move the work to a new reviewer.
 - **No limit on rounds.** The user agreed that stopping early would leave either defects in shipped code or follow-ups in the backlog.
