@@ -1,10 +1,8 @@
 # Start the fresh reviewer beside the resumed one
 
-Status: agreed by the user on 2026-12-25. Not implemented.
-
 ## Outcome and authority
 
-A repair cycle takes less time, because the fresh reviewer that must follow a repair no longer waits for the resumed reviewer to finish. The user raised the change and settled its first decisions on 2026-12-15, as [the feature record](../features/fresh-beside-resumed.md) states. On 2026-12-25 the user settled the remaining questions and agreed this spec.
+A repair cycle takes less time, because the fresh reviewer that must follow a repair no longer waits for the resumed reviewer to finish. The user raised the change and settled its first decisions on 2026-12-15, as [the feature record](../features/fresh-beside-resumed.md) states. The remaining decisions are the user's of 2026-12-25.
 
 In this spec, a pass is the set of reviewers that assess the same state of the work for one review kind, such as code or docs, on one task or closing record. The previous reviewer is the fresh reviewer of the pass before.
 
@@ -48,7 +46,7 @@ Only difficult tasks reach the later rounds, so the count does not show that mor
 
 - The fresh reviewer receives no findings from the resumed one, and neither reviewer sees the other's report.
 - The rules for skeptics, dispositions, repairs and severity do not change.
-- The user accepts that a fresh assessment is wasted when a repair in the same pass turns out to be incomplete.
+- The user accepts that a fresh assessment is wasted when the resumed reviewer of its pass finds a repair incomplete.
 - An unfinished run keeps the release that created it, and so keeps today's rule. Closing work on a finished run uses the installed release, as [the store v4 cut](store-v4-cut.md) provides, and so follows this spec.
 - [Nightshift-hosted pair review](../features/pair-review.md) stays a separate, optional mode.
 - This spec replaces commitments 1 to 3 of [Close minor repairs at the fresh gate](minor-repair-closure.md). Its commitment 4, that the controller disposes every finding on a record before it repairs any of them, stays.
