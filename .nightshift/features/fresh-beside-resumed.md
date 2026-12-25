@@ -11,13 +11,13 @@ metadata:
 
 Raised by the user on 2026-12-15, when retiring the repair-conversation experiment of [the assessment worklist](../reports/assessment-worklist-20261018.md#resumed-reviewers): "launch the fresh reviewer alongside the resumed one, and only resume each reviewer once. that should speed things up. we can still implement pair review as an optional alternative." The user settled its open questions and graduated it the same day.
 
-## Today's rule
+## The rule before this change
 
-After every repair batch, the controller runs the relevant verification, then resumes the reviewer that raised each repaired critical or important finding, and the gate of the task's kind also requires a fresh assessment after any repair. Since 3.3.45 a batch that repaired only minor findings owes no resumed closure and goes straight to that fresh assessment. The operating brief states the rule in its repair paragraph, and the runtime enforces it through the closure that `repair` leaves pending on each repaired critical or important finding.
+Until release 4.0.2, after every repair batch, the controller ran the relevant verification, then resumed the reviewer that raised each repaired critical or important finding, and the gate of the task's kind also required a fresh assessment after any repair. From 3.3.45, a batch that repaired only minor findings owed no resumed closure and went straight to that fresh assessment. The operating brief stated the rule in its repair paragraph, and the runtime enforced it through the closure that `repair` left pending on each repaired critical or important finding.
 
 ## Governing spec
 
-[Start the fresh reviewer beside the resumed one](../specs/fresh-beside-resumed.md), which the user agreed on 2026-12-25, governs the change. The sections below hold the direction and the decisions of 2026-12-15 that led to it. The spec applies where it differs from them. The main difference is that the user dropped the exception for batches of only minor repairs, so a repair of any severity that came from the previous reviewer's findings resumes that reviewer.
+[Start the fresh reviewer beside the resumed one](../specs/fresh-beside-resumed.md), which the user agreed on 2026-12-25, governs the change. The change is implemented for release 4.0.2, and [the feature history](../FEATURES_HISTORY.md) gives its status and the limits of its evidence. The sections below hold the direction and the decisions of 2026-12-15 that led to it. The spec applies where it differs from them. The main difference is that the user dropped the exception for batches of only minor repairs, so a repair of any severity that came from the previous reviewer's findings resumes that reviewer.
 
 ## Direction
 

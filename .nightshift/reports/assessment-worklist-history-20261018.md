@@ -55,6 +55,14 @@ Terms: a fresh gate is the review a task passes only on a reviewer in a fresh co
 - 2026-12-16: the user asked for a cheap solution to runs that lose their controller after `/clear`, to be included here or tracked. It is recorded under [The same case after /clear on Claude Code](../features/stalled-owner-recovery.md#the-same-case-after-clear-on-claude-code). It changes the SessionStart hook and one adoption rule. The user agreed the takeover that day, on the condition that a live test confirms it, while the notice ships either way, and decided that it ships in this cut rather than in a release of its own. The live test confirmed it on 2026-12-18.
 - 2026-12-21: the cut is committed on the `store-v4` branch as release 4.0.0, which is not yet published, so this step is ticked under the tick rule of 2026-11-27, together with Remove 1, 2 and 4. Add 12 stays open only for the parts that it names beyond the cut, as its own note of this date says.
 
+### Repair cycle step. Start the fresh reviewer beside the resumed one
+
+**Current:** complete, in release 4.0.2, which is not yet published. After a repair of any severity, the fresh reviewer starts beside each reviewer that owes a check of the repair, as [the governing spec](../specs/fresh-beside-resumed.md) says. No installed host has yet shown the controller's new behavior, so it is provisional.
+
+- Original text: Added by the user on 2026-12-25, to run before step 3b: [Start the fresh reviewer beside the resumed one and resume each reviewer once](../features/fresh-beside-resumed.md), whose record owns the direction and the decisions. It comes first because it shortens the repair cycles of the deliveries that follow, steps 3b and 6 among them, and because step 6 rewrites the repair rule that it changes. At the check of 2026-12-13, 373 of 541 repair batches were not limited to minor findings, and those are the batches it changes. It saves elapsed time rather than tokens. Shipping it this early also leaves the v4 store with few readings from before the change. Its short governing spec also settles whether a resume that only delivers probe results counts toward the one resume that each reviewer gets. Two bugs bear on that question: [A lead can keep asking for narrower probes with no per-lineage bound](../BUGS_HISTORY.md#a-lead-can-keep-asking-for-narrower-probes-with-no-per-lineage-bound) and [An assessment left incomplete only for a probe needs another fresh assessment](../BUGS_HISTORY.md#an-assessment-left-incomplete-only-for-a-probe-needs-another-fresh-assessment). Covers the last Resumed reviewers item.
+- 2026-12-25: the user agreed the governing spec. The user dropped the exception for batches of only minor repairs, because the fresh reviewer no longer waits for the resumed one and a resume usually costs few tokens. The user also agreed that the loop gets no limit on its rounds, since stopping early would leave either defects in shipped code or follow-ups in the backlog.
+- 2026-12-25: implemented for release 4.0.2, which is not yet published, under [the governing spec](../specs/fresh-beside-resumed.md). The two bugs that the step covers were retired with it. No installed host has yet shown the controller's new behavior, so [the release notes](../../CHANGELOG.md) mark it as provisional.
+
 ## Remove
 
 ### Remove 1. Reminder accounting, provenance commits and discharge capabilities
@@ -142,7 +150,15 @@ Terms: a fresh gate is the review a task passes only on a reviewer in a fresh co
 - 2026-11-10: it no longer gates Add 4 and remains for the repair conversation only.
 - 2026-12-02: the pair-review benchmark under Add 2 may replace this experiment, since pair review's alternating turns of fixing and assessing take the place of arm B's repair conversation; whether the experiment still runs stays open until the benchmark reports.
 - 2026-12-04: the benchmark has reported in [its spec](../specs/pair-review-benchmark.md): arm B lost under the criteria, with a confound in its probe tool that the results name, so whether this experiment still runs is for the user to decide.
-- 2026-12-15: the user retired the experiment, and with it arm B and the turn rule above, as superseded by [Nightshift-hosted pair review](../features/pair-review.md), which stays planned as an optional mode whose receipts record cost and catches per role; arm A, today's rule, stays live. The user raised instead the Exploring draft [Start the fresh reviewer beside the resumed one and resume each reviewer once](../FEATURES.md#start-the-fresh-reviewer-beside-the-resumed-one-and-resume-each-reviewer-once), and graduated it the same day.
+- 2026-12-15: the user retired the experiment, and with it arm B and the turn rule above, as superseded by [Nightshift-hosted pair review](../features/pair-review.md), which stays planned as an optional mode whose receipts record cost and catches per role; arm A, today's rule, stays live. The user raised instead the Exploring draft [Start the fresh reviewer beside the resumed one and resume each reviewer once](../features/fresh-beside-resumed.md), and graduated it the same day.
+
+### Start the fresh reviewer beside the resumed one
+
+**Current:** complete with [the repair cycle step](#repair-cycle-step-start-the-fresh-reviewer-beside-the-resumed-one), whose Current gives the outcome.
+
+- Original text: [Start the fresh reviewer beside the resumed one and resume each reviewer once](../features/fresh-beside-resumed.md): added on 2026-12-15 by the user, who graduated it the same day with its open questions settled. It changes today's rule, the arm A that stays live above, by starting the fresh reviewer at the same time as the resumed one after a batch that repaired a critical or important finding, and by resuming each reviewer at most once. Like Add 4, it needs a short governing spec before implementation.
+- 2026-12-25: the repair cycle step schedules it.
+- 2026-12-25: complete with the repair cycle step, implemented for release 4.0.2, which is not yet published.
 
 ## Fortnightly check
 
