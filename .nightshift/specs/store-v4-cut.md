@@ -40,7 +40,7 @@ Two terms recur. An old store is a run store of version 1, 2 or 3, for deliverie
 
 ### The release system
 
-13. **What stays.** The verified copy of each used release, the bootstrap, the locator, the registration of user hooks, the lookup from a session or run to its release, the operation leases that serialize a project's writers, process inspection, and the check that keeps registered hooks inert while the plugin is disabled. The safeguards for writing the user's settings file stay as they are.
+13. **What stays.** The verified copy of each used release, the bootstrap, the locator, the registration of user hooks, the lookup from a session or run to its release, the operation leases that serialize a project's writers (from 4.0.2, review dispatches of one run and session may overlap, as [Start the fresh reviewer beside the resumed one](fresh-beside-resumed.md) says), process inspection, and the check that keeps registered hooks inert while the plugin is disabled. The safeguards for writing the user's settings file stay as they are.
 
 14. **What goes.** Hook generations, activations, the guard in `close` that reads them, re-registration for a changed generation, the adoption compatibility matrix and its references, and the retirement and collection of old copies. Copies are never deleted automatically. The release reference says how to delete old copies, old stores and leftover compaction files by hand.
 
