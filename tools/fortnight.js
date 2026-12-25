@@ -14,7 +14,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { statesOfKinds, transitions: historyTransitions } = require('../internal/runtime/history-store');
+const { lineageOf } = require('../internal/runtime/workers');
 const { overlayWorkerProgress } = require('../internal/runtime/store');
+const { PURPOSES, isFreshAssessment } = require('../internal/runtime/workers');
 
 const DEFAULT_ANCHOR = '2026-10-18';
 const DAY_MS = 86400000;
@@ -51,7 +53,7 @@ function readReceipts(reviews, unreadable = []) {
     try { receipt = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { unreadable.push(entry); continue; }
     if (typeof receipt?.requestId !== 'string') { unreadable.push(entry); continue; }
     receipts.set(receipt.requestId, {
-      requestId: receipt.requestId, runId: receipt.runId ?? null, taskId: receipt.taskId ?? null, kind: receipt.kind ?? null, host: receipt.host ?? null, model: receipt.model ?? null,
+      requestId: receipt.requestId, runId: receipt.runId ?? null, taskId: receipt.taskId ?? null, kind: receipt.kind ?? null, host: receipt.host ?? null, model: receipt.model ?? null, status: receipt.status ?? null,
       continues: receipt.continues ?? null, threadTokens: typeof receipt.threadTokens === 'number' ? receipt.threadTokens : null,
       attempts: (Array.isArray(receipt.attempts) ? receipt.attempts : []).map(attempt => ({ host: attempt.host ?? null, status: attempt.status ?? null, tokens: typeof attempt.tokens === 'number' ? attempt.tokens : null })),
       findings: (Array.isArray(receipt.findings) ? receipt.findings : []).map(finding => ({ id: finding.id, severity: finding.severity ?? null, verdict: finding.verdict ?? null })),
@@ -85,9 +87,9 @@ function rawTokens(receipt) {
   return { known: other.known, unknownAttempts: other.unknown, vibe: vibe.known, vibeUnknownAttempts: vibe.unknown };
 }
 
-function isFresh(review) {
-  return !review.continues;
-}
+// A resume that only delivers probe results finishes the fresh assessment that asked for them, so its report belongs to that assessment,
+// as the runtime counts it. The controller may record both of its reports or only the last one.
+const isFresh = isFreshAssessment;
 
 function isResumed(review) {
   return review.continues?.kind === 'resumed';
@@ -329,27 +331,47 @@ function importedReviews(record) {
   return record.reviews.filter(review => typeof review.revision === 'number').sort((a, b) => a.revision - b.revision);
 }
 
+// The revisions of the repair transitions that repaired a finding of a record, in order.
+function repairsOf(transitions, run, record) {
+  return transitions.filter(transition => transition.kind === 'repair' && transition.runId === run.id && transition.repaired.some(finding => finding.taskId === record.id)).map(transition => transition.revision);
+}
+
+// Whether a reviewer started after a repair and so saw it. A review whose dispatch the history does not show is judged by its import.
+function startedAfter(review, repair, dispatched) {
+  return (dispatched.get(review.requestId) ?? review.revision) > repair;
+}
+
+// The dispatch revision of each request.
+function dispatchRevisions(dispatches) {
+  return new Map(dispatches.map(dispatch => [dispatch.requestId, dispatch.revision]));
+}
+
 // Repair batches: a batch starts at a repair transition and holds every dispatch registered after it up to the import of the
-// next fresh assessment on the same record, that assessment included, or up to the next repair when that comes first. The
+// next finished fresh assessment on the same record that started after it, that assessment included, or up to the next repair when that comes first. The
 // fresh assessment's own skeptics start after its import, so they fall outside, as the skeptics of the first assessment fall
-// before the first batch. A batch no fresh assessment or repair has yet ended is open and left out of the figures.
+// before the first batch. A repair check that is dispatched after that import and before the next repair belongs to the batch too, since
+// the fresh reviewer of a pass does not wait for it. A batch no fresh assessment or repair has yet ended is open and left out of the
+// figures.
 function repairBatches(runs, transitions, byRecord, receipts, failures = new Map()) {
   const batches = [];
   for (const run of runs) {
     for (const record of run.records) {
-      const repairs = transitions.filter(transition => transition.kind === 'repair' && transition.runId === run.id && transition.repaired.some(finding => finding.taskId === record.id)).map(transition => transition.revision);
+      const repairs = repairsOf(transitions, run, record);
       const reviews = importedReviews(record);
       const dispatches = byRecord.get(`${run.id}\n${record.id}`) ?? [];
+      const dispatched = dispatchRevisions(dispatches);
       repairs.forEach((start, index) => {
         const nextRepair = repairs[index + 1] ?? Infinity;
-        const fresh = reviews.find(review => review.revision > start && isFresh(review));
+        const fresh = reviews.find(review => review.revision > start && startedAfter(review, start, dispatched) && isFresh(review) && review.status !== 'incomplete');
         const end = Math.min(nextRepair, fresh?.revision ?? Infinity);
         const batch = { runId: run.id, taskId: record.id, kind: record.kind, repairRevision: start, endRevision: Number.isFinite(end) ? end : null, reachedFreshGate: fresh !== undefined && fresh.revision <= end, fresh: 0, resumed: 0, skeptic: 0, unknownAttempts: 0, vibe: 0, vibeUnknownAttempts: 0, dispatches: 0 };
         if (!Number.isFinite(end)) {
           batches.push({ ...batch, open: true });
           return;
         }
-        for (const dispatch of dispatches.filter(candidate => candidate.revision !== null && candidate.revision > start && candidate.revision <= end)) {
+        const checksRepair = dispatch => (receipts.get(dispatch.requestId) ?? run.workers.get(dispatch.requestId))?.continues?.purpose === PURPOSES.repairs;
+        const belongs = dispatch => dispatch.revision > start && (dispatch.revision <= end || dispatch.revision < nextRepair && checksRepair(dispatch));
+        for (const dispatch of dispatches.filter(candidate => candidate.revision !== null && belongs(candidate))) {
           const tokens = dispatchTokens(dispatch, run, receipts, failures);
           if (tokens.part) batch[tokens.part] += tokens.known;
           batch.unknownAttempts += tokens.unknownAttempts;
@@ -386,28 +408,40 @@ function minorOnlyCycles(transitions) {
   return { repairs: repairs.length, known: known.length, minorOnly: minorOnly.length, share: known.length ? minorOnly.length / known.length : null };
 }
 
-// Fresh assessments per completed task: the imported reviews on each completed record, the closing record included, that continue
-// no earlier session, a replacement continuing a lineage and so not counted; an indicator of review loops that do not converge.
+// Fresh assessments per completed task: the fresh assessments with an imported report on each completed record, the closing record
+// included, each counted once by its lineage. A replacement continues a lineage and is not counted. The number indicates review loops
+// that do not converge.
 function freshPerTask(runs) {
   const complete = completeRecordKeys(runs);
-  return runs.flatMap(run => run.records.filter(record => complete.has(`${run.id}\n${record.id}`)).map(record => ({ runId: run.id, taskId: record.id, kind: record.kind, fresh: importedReviews(record).filter(isFresh).length })));
+  return runs.flatMap(run => run.records.filter(record => complete.has(`${run.id}\n${record.id}`)).map(record => ({ runId: run.id, taskId: record.id, kind: record.kind, fresh: new Set(importedReviews(record).filter(isFresh).map(lineageOf)).size })));
 }
 
-// Fresh-gate catches after resumed closure: each resumed lead whose receipt confirmed at least one closure, and whether the
-// next fresh review of the same kind on the same record, imported after the resumed review was (or, when it never was, after
-// its dispatch), raised a critical or important finding.
-function freshGateCatches(runs, byRecord, receipts) {
+// Fresh-gate catches after resumed closure: each resumed lead whose finished report confirmed at least one closure, and whether the
+// fresh review that assessed the same repair raised a critical or important finding. That review is the first completed one of the
+// same kind on the same record, by another reviewer, that was dispatched after that repair, so it is found whether it ran before
+// the resumed review, beside it or after it. Without a known repair, it is the first completed one
+// imported after the resumed review's dispatch.
+function freshGateCatches(runs, transitions, byRecord, receipts) {
   const closures = [];
   for (const run of runs) {
     for (const record of run.records) {
       const reviews = importedReviews(record);
-      for (const dispatch of byRecord.get(`${run.id}\n${record.id}`) ?? []) {
+      const dispatches = byRecord.get(`${run.id}\n${record.id}`) ?? [];
+      const dispatched = dispatchRevisions(dispatches);
+      const repairs = repairsOf(transitions, run, record);
+      for (const dispatch of dispatches) {
         const receipt = receipts.get(dispatch.requestId);
-        if (!receipt || receipt.kind === 'skeptic' || !isResumed(receipt) || !receipt.closures.some(closure => closure.closed)) continue;
+        if (!receipt || receipt.status === 'incomplete' || receipt.kind === 'skeptic' || !isResumed(receipt) || !receipt.closures.some(closure => closure.closed)) continue;
         const imported = reviews.find(review => review.requestId === receipt.requestId);
-        const after = imported?.revision ?? dispatch.revision;
-        const gate = after === null ? undefined : reviews.find(candidate => candidate.revision > after && isFresh(candidate) && (candidate.kind ?? null) === receipt.kind);
-        closures.push({ runId: run.id, taskId: record.id, requestId: receipt.requestId, imported: imported !== undefined, gateRequestId: gate?.requestId ?? null, severeFindings: gate ? (gate.findings ?? []).filter(finding => SEVERE.has(finding.severity)).length : null });
+        const repair = dispatch.revision === null ? undefined : repairs.filter(revision => revision < dispatch.revision).at(-1);
+        const after = dispatch.revision ?? imported?.revision ?? null;
+        const own = [lineageOf(receipt), receipt.continues.requestId];
+        const follows = repair !== undefined ? review => startedAfter(review, repair, dispatched) : review => after !== null && review.revision > after;
+        // An assessment that waited for probe results has several reports, and its last one completes it.
+        const fresh = reviews.filter(candidate => follows(candidate) && isFresh(candidate) && !own.includes(lineageOf(candidate)) && (candidate.kind ?? null) === receipt.kind);
+        const gate = fresh.find(candidate => candidate.status !== 'incomplete');
+        const caught = gate ? fresh.filter(candidate => lineageOf(candidate) === lineageOf(gate)).flatMap(candidate => candidate.findings ?? []) : null;
+        closures.push({ runId: run.id, taskId: record.id, requestId: receipt.requestId, imported: imported !== undefined, gateRequestId: gate?.requestId ?? null, severeFindings: caught?.filter(finding => SEVERE.has(finding.severity)).length ?? null });
       }
     }
   }
@@ -448,7 +482,7 @@ function compute(store, options = {}) {
     minorOnly: minorOnlyCycles(transitions),
     elapsed: { tasks: elapsed, hours: summary(elapsed.filter(task => task.hours !== null).map(task => task.hours)), unknownStart: elapsed.filter(task => task.hours === null).length, reopened: elapsed.filter(task => task.completions > 1).length, completions: completions.fortnights, completionsAfterAnchor: completions.afterAnchor },
     freshPerTask: { tasks: fresh, ...summary(fresh.map(task => task.fresh)) },
-    freshGate: freshGateCatches(runs, byRecord, receipts),
+    freshGate: freshGateCatches(runs, transitions, byRecord, receipts),
   };
 }
 

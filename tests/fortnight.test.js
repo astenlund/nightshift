@@ -355,6 +355,222 @@ const RESERVED = '55555555-0000-4000-8000-000000000037';
 const FOREIGN = '55555555-0000-4000-8000-000000000038';
 const OTHER_RUN = '22222222-2222-4222-8222-222222222222';
 
+const finishes = { continues: { kind: 'resumed', requestId: STAND_IN, session: 'session', purpose: 'assessment' }, lineage: STAND_IN };
+const severe = { findings: [{ id: 'X2', severity: 'important' }] };
+for (const [name, first, last, expected] of [
+  ['the fresh review that ran beside a resumed one is the one whose catches count, whichever was imported first', severe, {}, { gate: STAND_IN, catches: 1 }],
+  ['a finding that a fresh review raised after its probe results counts as its catch', { status: 'incomplete' }, { ...finishes, ...severe }, { gate: FINAL, catches: 1 }],
+  ['a finding that a fresh review raised before its probe results counts as its catch', { status: 'incomplete', ...severe }, finishes, { gate: FINAL, catches: 1 }],
+  ['a fresh review that never completed does not stand in for the one that replaced it', { status: 'incomplete' }, severe, { gate: FINAL, catches: 1 }],
+]) test(name, () => {
+  // Arrange: after the repair, both reviewers were dispatched before either was imported, and the fresh one was imported first.
+  const X1 = { id: `${LEAD}:X1`, severity: 'important', reviewRevision: 3, raisedBy: { requestId: LEAD }, validation: { verdict: 'confirmed' } };
+  const beside = review(STAND_IN, { revision: 7, ...first });
+  const final = review(FINAL, last);
+  const imported = [review(LEAD, { revision: 3 }), beside, resumed(CLOSER, LEAD, { revision: 8, closures: [{ id: X1.id, closed: true }] }), { ...final, revision: 10 }];
+  const rows = [
+    ['created', '2026-10-01T00:00:00.000Z', state(0, 'pending')],
+    ['start-task', '2026-10-01T01:00:00.000Z', state(1, 'active')],
+    ['dispatch-started', '2026-10-01T01:10:00.000Z', dispatch(LEAD)],
+    ['review', '2026-10-01T02:00:00.000Z', state(3, 'active')],
+    ['repair', '2026-10-01T03:00:00.000Z', state(4, 'active', { task: { findings: [{ ...X1, repairRevision: 4 }] } })],
+    ['dispatch-started', '2026-10-01T03:10:00.000Z', dispatch(CLOSER)],
+    ['dispatch-started', '2026-10-01T03:11:00.000Z', dispatch(STAND_IN)],
+    ['review', '2026-10-01T04:00:00.000Z', state(7, 'active')],
+    ['review', '2026-10-01T04:10:00.000Z', state(8, 'active')],
+    ['dispatch-started', '2026-10-01T05:10:00.000Z', dispatch(FINAL)],
+    ['review', '2026-10-01T06:00:00.000Z', state(10, 'active')],
+  ];
+  const { root, runs, store } = writeStore(rows, JSON.parse(state(10, 'active', { task: { findings: [{ ...X1, repairRevision: 4 }], reviews: imported } })));
+  writeReceipts(runs, { [LEAD]: review(LEAD), [CLOSER]: resumed(CLOSER, LEAD, { closures: [{ id: X1.id, closed: true }] }), [STAND_IN]: beside, [FINAL]: final });
+
+  // Act
+  const { freshGate } = compute(store);
+
+  // Assert
+  assert.deepEqual({ gate: freshGate.entries[0].gateRequestId, catches: freshGate.catches }, expected);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('a repair check that waited for probe results counts as one confirmation and one catch', () => {
+  // Arrange: the resumed reviewer closes the finding in its unfinished report and again in the report that follows the probe results.
+  const X1 = { id: `${LEAD}:X1`, severity: 'important', reviewRevision: 3, raisedBy: { requestId: LEAD }, validation: { verdict: 'confirmed' } };
+  const closing = { closures: [{ id: X1.id, closed: true }] };
+  const unfinished = resumed(CLOSER, LEAD, { status: 'incomplete', ...closing });
+  const complete = resumed(FINAL, CLOSER, { status: 'complete', lineage: LEAD, ...closing });
+  const fresh = review(STAND_IN, severe);
+  const imported = [review(LEAD, { revision: 3 }), { ...unfinished, revision: 7 }, { ...fresh, revision: 8 }, { ...complete, revision: 10 }];
+  const rows = [
+    ['created', '2026-10-01T00:00:00.000Z', state(0, 'pending')],
+    ['start-task', '2026-10-01T01:00:00.000Z', state(1, 'active')],
+    ['dispatch-started', '2026-10-01T01:10:00.000Z', dispatch(LEAD)],
+    ['review', '2026-10-01T02:00:00.000Z', state(3, 'active')],
+    ['repair', '2026-10-01T03:00:00.000Z', state(4, 'active', { task: { findings: [{ ...X1, repairRevision: 4 }] } })],
+    ['dispatch-started', '2026-10-01T03:10:00.000Z', dispatch(CLOSER)],
+    ['dispatch-started', '2026-10-01T03:11:00.000Z', dispatch(STAND_IN)],
+    ['review', '2026-10-01T04:00:00.000Z', state(7, 'active')],
+    ['review', '2026-10-01T04:10:00.000Z', state(8, 'active')],
+    ['dispatch-started', '2026-10-01T05:10:00.000Z', dispatch(FINAL)],
+    ['review', '2026-10-01T06:00:00.000Z', state(10, 'active')],
+  ];
+  const { root, runs, store } = writeStore(rows, JSON.parse(state(10, 'active', { task: { findings: [{ ...X1, repairRevision: 4 }], reviews: imported } })));
+  writeReceipts(runs, { [LEAD]: review(LEAD), [CLOSER]: unfinished, [STAND_IN]: fresh, [FINAL]: complete });
+
+  // Act
+  const { freshGate } = compute(store);
+
+  // Assert
+  assert.deepEqual({ closures: freshGate.closures, withGate: freshGate.withGate, catches: freshGate.catches, requests: freshGate.entries.map(entry => entry.requestId) }, { closures: 1, withGate: 1, catches: 1, requests: [FINAL] });
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('the fresh review of a pass counts also when it was imported before the repair check was dispatched', () => {
+  // Arrange: a later fresh review without findings follows, which must not take its place.
+  const X1 = { id: `${LEAD}:X1`, severity: 'important', reviewRevision: 3, raisedBy: { requestId: LEAD }, validation: { verdict: 'confirmed' } };
+  const fresh = review(STAND_IN, { revision: 6, findings: [{ id: 'X2', severity: 'important' }] });
+  const closing = { closures: [{ id: X1.id, closed: true }] };
+  const imported = [review(LEAD, { revision: 3 }), fresh, resumed(CLOSER, LEAD, { revision: 8, ...closing }), review(FINAL, { revision: 10 })];
+  const rows = [
+    ['created', '2026-10-01T00:00:00.000Z', state(0, 'pending')],
+    ['start-task', '2026-10-01T01:00:00.000Z', state(1, 'active')],
+    ['dispatch-started', '2026-10-01T01:10:00.000Z', dispatch(LEAD)],
+    ['review', '2026-10-01T02:00:00.000Z', state(3, 'active')],
+    ['repair', '2026-10-01T03:00:00.000Z', state(4, 'active', { task: { findings: [{ ...X1, repairRevision: 4 }] } })],
+    ['dispatch-started', '2026-10-01T03:10:00.000Z', dispatch(STAND_IN)],
+    ['review', '2026-10-01T04:00:00.000Z', state(6, 'active')],
+    ['dispatch-started', '2026-10-01T04:10:00.000Z', dispatch(CLOSER)],
+    ['review', '2026-10-01T05:00:00.000Z', state(8, 'active')],
+    ['dispatch-started', '2026-10-01T05:10:00.000Z', dispatch(FINAL)],
+    ['review', '2026-10-01T06:00:00.000Z', state(10, 'active')],
+  ];
+  const { root, runs, store } = writeStore(rows, JSON.parse(state(10, 'active', { task: { findings: [{ ...X1, repairRevision: 4 }], reviews: imported } })));
+  writeReceipts(runs, { [LEAD]: review(LEAD), [CLOSER]: resumed(CLOSER, LEAD, closing), [STAND_IN]: fresh, [FINAL]: review(FINAL) });
+
+  // Act
+  const { freshGate } = compute(store);
+
+  // Assert
+  assert.deepEqual({ gate: freshGate.entries[0].gateRequestId, catches: freshGate.catches }, { gate: STAND_IN, catches: 1 });
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+for (const firstRecorded of [false, true]) {
+  test(`a fresh assessment that probe results completed counts once, with its unfinished report ${firstRecorded ? 'recorded' : 'not recorded'}`, () => {
+    // Arrange
+    const finishing = { ...resumed(CLOSER, LEAD, { revision: 5 }), continues: { kind: 'resumed', requestId: LEAD, session: 'session', purpose: 'assessment' }, lineage: LEAD };
+    const imported = [...(firstRecorded ? [review(LEAD, { revision: 3, status: 'incomplete' })] : []), finishing];
+    const rows = [
+      ['created', '2026-10-01T00:00:00.000Z', state(0, 'pending')],
+      ['start-task', '2026-10-01T01:00:00.000Z', state(1, 'active')],
+      ['dispatch-started', '2026-10-01T01:10:00.000Z', dispatch(LEAD)],
+      [firstRecorded ? 'review' : 'operation-reserved', '2026-10-01T02:00:00.000Z', state(3, 'active')],
+      ['dispatch-started', '2026-10-01T02:10:00.000Z', dispatch(CLOSER)],
+      ['review', '2026-10-01T03:00:00.000Z', state(5, 'complete')],
+    ];
+    const { root, runs, store } = writeStore(rows, JSON.parse(state(5, 'complete', { task: { reviews: imported } })));
+    writeReceipts(runs, { [LEAD]: review(LEAD, { status: 'incomplete' }), [CLOSER]: finishing });
+
+    // Act
+    const { freshPerTask } = compute(store);
+
+    // Assert
+    assert.deepEqual(freshPerTask.tasks.map(entry => entry.fresh), [1]);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+}
+
+for (const recorded of [false, true]) {
+  test(`a batch holds the tokens that finish its fresh assessment, with its unfinished report ${recorded ? 'recorded' : 'not recorded'}`, () => {
+    // Arrange: the fresh reviewer after the repair asks for a probe and is resumed with its result.
+    const X1 = { id: `${LEAD}:X1`, severity: 'important', reviewRevision: 3, raisedBy: { requestId: LEAD }, validation: { verdict: 'confirmed' } };
+    const unfinished = fields => review(STAND_IN, { status: 'incomplete', ...fields });
+    const finishing = fields => review(FINAL, { continues: { kind: 'resumed', requestId: STAND_IN, session: 'session', purpose: 'assessment' }, lineage: STAND_IN, ...fields });
+    const imported = [review(LEAD, { revision: 3 }), ...(recorded ? [unfinished({ revision: 6 })] : []), finishing({ revision: 8 })];
+    const repaired = { task: { findings: [{ ...X1, repairRevision: 4 }] } };
+    const rows = [
+      ['created', '2026-10-01T00:00:00.000Z', state(0, 'pending')],
+      ['start-task', '2026-10-01T01:00:00.000Z', state(1, 'active')],
+      ['dispatch-started', '2026-10-01T01:10:00.000Z', dispatch(LEAD)],
+      ['review', '2026-10-01T02:00:00.000Z', state(3, 'active')],
+      ['repair', '2026-10-01T03:00:00.000Z', state(4, 'active', repaired)],
+      ['dispatch-started', '2026-10-01T03:10:00.000Z', dispatch(STAND_IN)],
+      [recorded ? 'review' : 'operation-reserved', '2026-10-01T04:00:00.000Z', state(6, 'active')],
+      ['dispatch-started', '2026-10-01T04:10:00.000Z', dispatch(FINAL)],
+      ['review', '2026-10-01T05:00:00.000Z', state(8, 'active')],
+    ];
+    const { root, runs, store } = writeStore(rows, JSON.parse(state(9, 'active', { task: { ...repaired.task, reviews: imported } })));
+    writeReceipts(runs, { [LEAD]: review(LEAD), [STAND_IN]: unfinished({ attempts: [{ status: 'incomplete', tokens: 300 }] }), [FINAL]: finishing({ attempts: [{ status: 'complete', tokens: 50 }] }) });
+
+    // Act
+    const [batch] = compute(store).tokensPerBatch.batches;
+
+    // Assert
+    assert.deepEqual({ end: batch.endRevision, dispatches: batch.dispatches, tokens: batch.tokens }, { end: 8, dispatches: 2, tokens: 350 });
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+}
+
+test('a clean report of a reviewer that started before a repair does not end the batch of that repair', () => {
+  // Arrange: the controller imports the earlier clean report only after it recorded the repair.
+  const X1 = { id: `${LEAD}:X1`, severity: 'important', reviewRevision: 3, raisedBy: { requestId: LEAD }, validation: { verdict: 'confirmed' } };
+  const imported = [review(LEAD, { revision: 3 }), review(STAND_IN, { revision: 6 }), review(FINAL, { revision: 8 })];
+  const rows = [
+    ['created', '2026-10-01T00:00:00.000Z', state(0, 'pending')],
+    ['start-task', '2026-10-01T01:00:00.000Z', state(1, 'active')],
+    ['dispatch-started', '2026-10-01T01:10:00.000Z', dispatch(LEAD)],
+    ['review', '2026-10-01T02:00:00.000Z', state(3, 'active')],
+    ['dispatch-started', '2026-10-01T02:10:00.000Z', dispatch(STAND_IN)],
+    ['repair', '2026-10-01T03:00:00.000Z', state(5, 'active', { task: { findings: [{ ...X1, repairRevision: 5 }] } })],
+    ['review', '2026-10-01T03:10:00.000Z', state(6, 'active')],
+    ['dispatch-started', '2026-10-01T03:20:00.000Z', dispatch(FINAL)],
+    ['review', '2026-10-01T04:00:00.000Z', state(8, 'active')],
+  ];
+  const { root, runs, store } = writeStore(rows, JSON.parse(state(9, 'active', { task: { findings: [{ ...X1, repairRevision: 5 }], reviews: imported } })));
+  writeReceipts(runs, { [LEAD]: review(LEAD), [STAND_IN]: review(STAND_IN), [FINAL]: review(FINAL, { attempts: [{ status: 'complete', tokens: 50 }] }) });
+
+  // Act
+  const [batch] = compute(store).tokensPerBatch.batches;
+
+  // Assert
+  assert.deepEqual({ end: batch.endRevision, gate: batch.reachedFreshGate, dispatches: batch.dispatches, tokens: batch.tokens }, { end: 8, gate: true, dispatches: 1, tokens: 50 });
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('a repair check that is resumed after the fresh assessment was imported counts in its batch, and an answer to a dialogue does not', () => {
+  // Arrange: the fresh reviewer ends the batch while the repair check still waits for probe results.
+  const X1 = { id: `${LEAD}:X1`, severity: 'important', reviewRevision: 3, raisedBy: { requestId: LEAD }, validation: { verdict: 'confirmed' } };
+  const checking = { kind: 'resumed', session: 'session', purpose: 'repairs' };
+  const imported = [review(LEAD, { revision: 3 }), review(STAND_IN, { revision: 7 }), resumed(FINAL, CLOSER, { revision: 9 })];
+  const rows = [
+    ['created', '2026-10-01T00:00:00.000Z', state(0, 'pending')],
+    ['start-task', '2026-10-01T01:00:00.000Z', state(1, 'active')],
+    ['dispatch-started', '2026-10-01T01:10:00.000Z', dispatch(LEAD)],
+    ['review', '2026-10-01T02:00:00.000Z', state(3, 'active')],
+    ['repair', '2026-10-01T03:00:00.000Z', state(4, 'active', { task: { findings: [{ ...X1, repairRevision: 4 }] } })],
+    ['dispatch-started', '2026-10-01T03:10:00.000Z', dispatch(CLOSER)],
+    ['dispatch-started', '2026-10-01T03:11:00.000Z', dispatch(STAND_IN)],
+    ['review', '2026-10-01T04:00:00.000Z', state(7, 'active')],
+    ['dispatch-started', '2026-10-01T04:10:00.000Z', dispatch(FINAL)],
+    ['review', '2026-10-01T05:00:00.000Z', state(9, 'active')],
+    ['dispatch-started', '2026-10-01T05:10:00.000Z', dispatch(GATE)],
+  ];
+  const { root, runs, store } = writeStore(rows, JSON.parse(state(10, 'active', { task: { findings: [{ ...X1, repairRevision: 4 }], reviews: imported } })));
+  writeReceipts(runs, {
+    [LEAD]: review(LEAD),
+    [CLOSER]: review(CLOSER, { status: 'incomplete', continues: { ...checking, requestId: LEAD }, attempts: [{ status: 'incomplete', tokens: 300 }] }),
+    [STAND_IN]: review(STAND_IN, { attempts: [{ status: 'complete', tokens: 2000 }] }),
+    [FINAL]: review(FINAL, { continues: { ...checking, requestId: CLOSER }, attempts: [{ status: 'complete', tokens: 50 }] }),
+    [GATE]: resumed(GATE, LEAD, { attempts: [{ status: 'complete', tokens: 7 }] }),
+  });
+
+  // Act
+  const [batch] = compute(store).tokensPerBatch.batches;
+
+  // Assert
+  assert.deepEqual({ open: batch.open, dispatches: batch.dispatches, fresh: batch.fresh, resumed: batch.resumed }, { open: false, dispatches: 3, fresh: 2000, resumed: 350 });
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('a batch splits its parts, a replacement is no fresh gate, thread chains sum at their ends, an unregistered receipt counts, a foreign one does not', () => {
   const X1 = { id: `${LEAD}:X1`, severity: 'important', reviewRevision: 3, raisedBy: { requestId: LEAD }, validation: { verdict: 'confirmed' } };
   const imported = [
