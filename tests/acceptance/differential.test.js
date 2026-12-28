@@ -72,6 +72,30 @@ test('the comparison reports a changed step and an entry whose values do not mat
   assert.equal(differences('codex', plain, plain, [scopedToBriefs]).length, 1, 'an entry still requires its change where the baseline holds that path');
 });
 
+test('an added way is required beside every resume and allowed nowhere else', () => {
+  const resume = id => ({ operation: 'dispatch', fields: { review: { kind: 'code', resume: `<id:${id}>` } } });
+  const fresh = { operation: 'dispatch', fields: { review: { kind: 'code' } } };
+  const check = { operation: 'check', fields: {} };
+  const status = (...conditions) => ({ steps: [{ step: 'status', ok: true, fields: { conditions: conditions.map(ways => ({ code: 'held', ways })) } }] });
+  const entry = { id: 'fresh-way', kind: 'added-way', host: '*', step: 'status', way: fresh, approved: true };
+  const baseline = status([check, resume('aaaa')], [check]);
+  const found = candidate => differences('codex', baseline, candidate, [entry]);
+  assert.deepEqual(found(status([check, resume('bbbb'), fresh], [check])), [], 'the added way beside the resume is accepted');
+  assert.deepEqual(found(status([check, resume('bbbb')], [check])).map(item => [item.path, item.reason]), [['fields.conditions.0.ways.2', 'disallowed by an approved entry']], 'a condition that lacks the way is reported');
+  assert.ok(found(status([check, resume('bbbb'), fresh], [check, fresh])).some(item => item.path.startsWith('fields.conditions.1.ways.1')), 'the way in a condition without a resume differs');
+  assert.ok(found(status([check, resume('bbbb'), fresh, fresh], [check])).some(item => item.path.startsWith('fields.conditions.0.ways.2')), 'a second copy of the way differs');
+  const otherKind = { operation: 'dispatch', fields: { review: { kind: 'docs' } } };
+  assert.ok(found(status([check, resume('bbbb'), otherKind], [check])).some(item => item.reason === 'disallowed by an approved entry'), 'another way in its place is reported');
+});
+
+test('an entry can state which record the candidate names', () => {
+  const steps = (first, later) => ({ steps: [{ step: 'review', ok: true, fields: { request: `<id:${first}>` } }, { step: 'closure', ok: true, fields: { request: `<id:${later}>` } }] });
+  const entry = { id: 'names-first', kind: 'value', host: '*', step: 'closure', path: 'fields', baselineIncludesAnyOf: [{}], candidate: { request: '<record-at:review:fields.request>' }, approved: true };
+  const baseline = steps('aaaa', 'bbbb');
+  assert.deepEqual(differences('codex', baseline, steps('cccc', 'cccc'), [entry]), [], 'the candidate names the record of the earlier step');
+  assert.deepEqual(differences('codex', baseline, steps('cccc', 'dddd'), [entry]).filter(item => item.entry === 'names-first').map(item => item.reason), ['disallowed by an approved entry'], 'another record is reported');
+});
+
 for (const host of ['codex', 'claude']) {
   test(`the delivery sequence on ${host} differs from 3.3.58 only as the approved list says`, async t => {
     const work = workFolder(t, `differential-${host}`);
@@ -80,12 +104,12 @@ for (const host of ['codex', 'claude']) {
     assert.ok(candidate.transcript, `the candidate printed no transcript (exit ${candidate.code}): ${candidate.stderr}`);
     const found = differences(host, reference, candidate.transcript, intended.differences);
     assert.deepEqual(found, [], `Differences that no approved entry of intended-differences.json covers:\n${JSON.stringify(found, null, 2)}`);
-    // Every drafted value entry for this host, approved and compared with the baseline itself, must report the baseline's value as
+    // Every drafted value or added-way entry for this host, approved and compared with the baseline itself, must report the baseline's value as
     // disallowed, unless it lists the baseline's value among its candidate values. The second copy of the baseline gives every identity
     // another value, as an independent run of the same build would, so the check also covers fields that name a build's own run. This
     // shows that each entry's baseline values match the actual 3.3.58 transcript and that a candidate which keeps 3.3.58's behavior
     // cannot pass an approved entry.
-    const drafted = intended.differences.filter(entry => entry.kind === 'value' && [host, '*'].includes(entry.host)).map(entry => ({ ...entry, approved: true }));
+    const drafted = intended.differences.filter(entry => ['value', 'added-way'].includes(entry.kind) && [host, '*'].includes(entry.host)).map(entry => ({ ...entry, approved: true }));
     const permitting = drafted.filter(entry => 'baseline' in entry && (entry.candidateAnyOf ?? [entry.candidate]).some(value => JSON.stringify(value) === JSON.stringify(entry.baseline)));
     const independent = JSON.parse(JSON.stringify(reference).replace(/<(id|short-id):([0-9a-f_]+)>/g, (_tag, kind, value) => `<${kind}:${[...value].reverse().join('')}_0>`));
     const reported = new Set(differences(host, reference, independent, drafted).filter(item => item.reason === 'disallowed by an approved entry').map(item => item.entry));

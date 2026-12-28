@@ -7,10 +7,10 @@
 // An entry names its host ('*' for both) and either one `step` ('*' for every step) or a list of `steps`. An entry may also give
 // `whereBaselineHas`, a path that the baseline step must hold for the entry to apply there, so an entry for a status field applies only
 // to the steps that return a brief.
-// An intended difference has one of two kinds. A `value` entry names a host, a step and a path and states the value each build holds
+// An intended difference has one of three kinds. A `value` entry names a host, a step and a path and states the value each build holds
 // there, as `baseline` and `candidate` or as lists of alternatives in `baselineAnyOf` and `candidateAnyOf`. In place of an exact
 // baseline it may give `baselineIncludesAnyOf`, patterns of which the baseline object must hold every field; the baseline is 3.3.58's
-// known behavior, and a pattern only lets it vary in fields that the cut removes with the path. The candidate is always matched
+// known behavior, and a pattern lets it vary only in the fields that the pattern leaves out. The candidate is always matched
 // exactly, so an entry cannot hide a field that the candidate adds or changes. It removes that path from both sides only when both
 // values match, so it cannot hide another change at the same path. The string "<absent>" stands for a path that does not exist.
 // A value entry also states what the candidate may hold there and nothing else: at every step where the baseline matches an approved
@@ -19,9 +19,14 @@
 // another entry nor a field that names the candidate's own run can make a kept or changed value pass, and a candidate that keeps the
 // baseline's value is reported although the two sides are equal there. An entry that lists the baseline's value among its candidate
 // values permits the change without requiring it.
+// A string "<record-at:STEP:PATH>" inside a value entry's candidate stands for the identity that the candidate holds at that step and
+// path, so an entry can say which record a field names although identities differ from run to run.
 // A `dropped-condition` entry names a condition code that the candidate no longer raises: it removes the baseline's conditions with
 // that code before the comparison and leaves the candidate's conditions as they are, so a candidate that still raises the condition,
 // or drops another one, still differs.
+// An `added-way` entry states a way forward that the candidate offers in addition. In every condition whose baseline ways resume a
+// reviewer, the candidate must offer exactly that way directly after the last of them, and the entry removes only that way. A condition
+// that lacks it is reported as "disallowed by an approved entry", and an added way anywhere else still differs.
 
 const { isDeepStrictEqual } = require('node:util');
 
@@ -106,9 +111,42 @@ function baselineMatches(entry, actual) {
   return matches(actual, entry.baseline, entry.baselineAnyOf);
 }
 
+const RECORD_AT = /^<record-at:([^:]+):([^>]+)>$/;
+
+// Replaces each "<record-at:STEP:PATH>" with the value that the candidate holds there.
+function resolved(expected, steps) {
+  if (typeof expected === 'string') {
+    const reference = RECORD_AT.exec(expected);
+
+    return reference ? at(steps.get(reference[1]), reference[2]) : expected;
+  }
+  if (Array.isArray(expected)) return expected.map(item => resolved(item, steps));
+  if (expected && typeof expected === 'object') return Object.fromEntries(Object.entries(expected).map(([key, item]) => [key, resolved(item, steps)]));
+
+  return expected;
+}
+
 // The candidate is matched exactly, against `candidate` or one of `candidateAnyOf`.
-function candidateMatches(entry, actual) {
-  return matches(actual, entry.candidate, entry.candidateAnyOf);
+function candidateMatches(entry, actual, steps) {
+  return matches(actual, resolved(entry.candidate, steps), resolved(entry.candidateAnyOf, steps));
+}
+
+const resumes = way => way.operation === 'dispatch' && way.fields?.review?.resume !== undefined;
+
+// Removes the entry's way from each candidate condition that must offer it, and lists the conditions that do not.
+function withoutAddedWay(entry, left, right) {
+  const missing = [];
+  if (!Array.isArray(left?.fields?.conditions) || !Array.isArray(right?.fields?.conditions)) return { left, right, missing };
+  const kept = structuredClone(right);
+  left.fields.conditions.forEach((condition, index) => {
+    const position = condition.ways.findLastIndex(resumes) + 1;
+    if (position === 0) return;
+    const ways = kept.fields.conditions[index]?.ways;
+    if (isDeepStrictEqual(ways?.[position], entry.way)) ways.splice(position, 1);
+    else missing.push({ path: `fields.conditions.${index}.ways.${position}`, baseline: condition.ways[position] ?? ABSENT, candidate: ways?.[position] ?? ABSENT });
+  });
+
+  return { left, right: kept, missing };
 }
 
 function scoped(entry, host, step, left) {
@@ -120,7 +158,8 @@ function scoped(entry, host, step, left) {
 
 // Applies one entry to a step's two sides. The result's `governs` is set when a value entry's baseline matches but the candidate's
 // value is not one the entry allows, so that the caller judges the candidate's value once every entry has applied.
-function apply(entry, left, right) {
+function apply(entry, left, right, candidate) {
+  if (entry.kind === 'added-way') return withoutAddedWay(entry, left, right);
   if (entry.kind === 'dropped-condition') {
     if (!Array.isArray(left?.fields?.conditions)) return { left, right };
     const kept = structuredClone(left);
@@ -131,7 +170,7 @@ function apply(entry, left, right) {
   const before = at(left, entry.path);
   const after = at(right, entry.path);
   if (!baselineMatches(entry, before)) return { left, right };
-  if (!candidateMatches(entry, after)) return { left, right, governs: left !== undefined && right !== undefined };
+  if (!candidateMatches(entry, after, candidate)) return { left, right, governs: left !== undefined && right !== undefined };
 
   return { left: without(left, entry.path), right: without(right, entry.path) };
 }
@@ -164,14 +203,15 @@ function differences(host, baselineTranscript, candidateTranscript, intended) {
     const governing = [];
     for (const entry of intended) {
       if (!scoped(entry, host, step, left)) continue;
-      const applied = apply(entry, left, right);
+      const applied = apply(entry, left, right, candidate);
+      for (const place of applied.missing ?? []) disallowed.push({ host, step, ...place, entry: entry.id, reason: 'disallowed by an approved entry' });
       if (applied.governs) governing.push({ entry, baseline: at(left, entry.path) });
       ({ left, right } = applied);
     }
     // Each entry whose baseline matched judges the candidate's value at its path as it stands after every entry has applied.
     for (const { entry, baseline: value } of governing) {
       const held = at(right, entry.path);
-      if (!candidateMatches(entry, held)) disallowed.push({ host, step, path: entry.path, baseline: value, candidate: held, entry: entry.id, reason: 'disallowed by an approved entry' });
+      if (!candidateMatches(entry, held, candidate)) disallowed.push({ host, step, path: entry.path, baseline: value, candidate: held, entry: entry.id, reason: 'disallowed by an approved entry' });
     }
     adjusted.left.set(step, left);
     adjusted.right.set(step, right);

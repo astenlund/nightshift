@@ -1,5 +1,5 @@
 {
-  "about": "Differences between 3.3.58 and the v4 candidate that the governing spec makes intended. The differential test fails on every other difference. An entry counts only when the user has approved it, which sets approved to true. The user approves this list with the suite, before any code is deleted. Each entry's 3.3.58 values were checked against a baseline transcript of the sequence; its candidate values are the draft's reading of the spec. When the cut lands and the differential runs against the v4 candidate, an approved entry whose candidate values the actual transcript contradicts, and any difference that no entry covers, come back to the user for approval; the comparison reports both, and it reports every candidate value that an approved entry disallows at a step where the entry's baseline matches, the baseline's own value included; the entries that the transcript confirms stay approved. tests/acceptance/harness/compare.js defines the two kinds of entry.",
+  "about": "Differences between 3.3.58 and the v4 candidate that the governing spec makes intended: the spec of the store v4 cut, or for an entry whose reason names it, the spec of a later release. The differential test fails on every other difference. An entry counts only when the user has approved it, which sets approved to true. Each entry's 3.3.58 values were checked against a baseline transcript of the sequence; the candidate values of the cut's entries are the draft's reading of the spec, and those of a later release's entries were also checked against a candidate transcript. When the cut lands and the differential runs against the v4 candidate, an approved entry whose candidate values the actual transcript contradicts, and any difference that no entry covers, come back to the user for approval; the comparison reports both, and it reports every candidate value that an approved entry disallows at a step where the entry's baseline matches, the baseline's own value included; the entries that the transcript confirms stay approved. tests/acceptance/harness/compare.js defines the kinds of entry.",
   "differences": [
     {
       "id": "claude-continuation-record",
@@ -131,6 +131,58 @@
       "baseline": "<absent>",
       "candidateAnyOf": [null],
       "reason": "Commitment 10: status shows the latest recorded wait. The delivery sequence records none, so the field holds null at every step that returns a brief, which the entry finds by the brief's next field. The field name is the one that v4-contract.cjs proposes (statusWait); a change there changes this entry.",
+      "approved": true
+    },
+    {
+      "id": "fresh-review-beside-resume",
+      "kind": "added-way",
+      "host": "*",
+      "steps": ["repair", "check after repair", "status before closure"],
+      "way": { "operation": "dispatch", "fields": { "taskId": "work", "review": { "kind": "code", "baseSha": "<digest>" } } },
+      "reason": "Commitments 1 and 9 of .nightshift/specs/fresh-beside-resumed.md, release 4.0.2: a fresh reviewer starts beside the resumed one, so every condition that offers the resume also offers the fresh review. The user approved the change on 2026-12-28.",
+      "approved": true
+    },
+    {
+      "id": "fresh-review-due-beside-resume",
+      "kind": "value",
+      "host": "*",
+      "steps": ["repair", "check after repair", "status before closure"],
+      "path": "fields.next.0.review.freshDue",
+      "baseline": [],
+      "candidate": ["code"],
+      "reason": "Commitments 1 and 9 of .nightshift/specs/fresh-beside-resumed.md, release 4.0.2: the fresh code review is due as soon as the repair is recorded, while the resume is still owed. The user approved the change on 2026-12-28.",
+      "approved": true
+    },
+    {
+      "id": "closure-and-fresh-review-together",
+      "kind": "value",
+      "host": "*",
+      "steps": ["check after repair", "status before closure"],
+      "path": "fields.assessmentApplicability.0.next",
+      "baseline": "Record the closure of the repaired findings first, by resuming or replacing the reviewers that raised them, then obtain a fresh cumulative assessment covering the changes, since no applicability call is available",
+      "candidate": "Record the closure of the repaired findings by resuming or replacing the reviewers that raised them, and at the same time obtain a fresh cumulative assessment covering the changes, since no applicability call is available",
+      "reason": "Commitment 9 of .nightshift/specs/fresh-beside-resumed.md, release 4.0.2: status no longer states the earlier order, in which the fresh review waited for the closure. The user approved the change on 2026-12-28.",
+      "approved": true
+    },
+    {
+      "id": "review-pending-until-fresh-assessment",
+      "kind": "value",
+      "host": "*",
+      "steps": ["import closure", "status after closure"],
+      "path": "fields.assessmentApplicability.0",
+      "baselineIncludesAnyOf": [{ "kind": "code", "changedPaths": [], "status": "applicable", "current": true, "next": null }],
+      "candidate": {
+        "taskId": "work",
+        "completed": false,
+        "requestId": "<record-at:import code review:fields.assessmentApplicability.0.requestId>",
+        "kind": "code",
+        "changedPaths": ["src.js"],
+        "commitmentsChanged": false,
+        "status": "pending",
+        "current": false,
+        "next": "Obtain a fresh cumulative assessment covering the changes, since no applicability call is available"
+      },
+      "reason": "Commitment 8 of .nightshift/specs/fresh-beside-resumed.md, release 4.0.2: the latest complete fresh assessment decides what is current, so a resumed reviewer's closure no longer makes the review current, and the original assessment stays pending until a fresh one is recorded. 3.3.58 names the closure here instead. The user approved the change on 2026-12-28.",
       "approved": true
     }
   ]
