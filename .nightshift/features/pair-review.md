@@ -15,15 +15,15 @@ This feature supersedes [Dual strong review for critical work](dual-strong-revie
 
 ## The recipe as the user runs it by hand
 
-The user's global instructions hold the hand-run recipe, in the rule for the trigger word "pair-review" and in a reference file beside them. One round has five steps:
+The user's global instructions hold the hand-run recipe, in the rule for the trigger word "pair-review" and in a reference file beside them. The user changed the recipe on 2026-12-25, and this section was updated at the user's inbox triage of 2026-12-29 to 30, from the maintainer inbox report `2026-12-25-pair-review-recipe-and-review-suggestions.md`. One round has five steps:
 
-1. **Review.** Two reviewers from different model families review the same change at the same time, each in a fresh context. Each reports findings only, each with a severity and a concrete case, and no fixes.
-2. **Test.** A skeptic from the other model family tests each review's findings. It may refute a finding and may raise or lower a severity, and its severity counts.
-3. **Propose.** When a critical or important finding survives, the two reviewers work out one proposal in alternating turns, after a coin flip picks who starts. Each turn either accepts the current proposal word for word or posts a complete new one with a reason for each difference. The conversation has a limit of eight turns.
-4. **Summarize.** The controller gives the user a summary with a recommendation.
-5. **Apply.** The controller applies what the user decides. Any applied edit starts the next round with new reviewers, and the loop ends when a round applies nothing.
+1. **Review.** Two reviewers from different model families review the same change at the same time, each in a fresh context. Each reports findings only, each with a severity and a concrete case, and no fixes. When a change is too large for one reviewer, it is split by parts of the system, and each part gets its own pair in the same round. The report says that no run had tried such a split by 2026-12-25.
+2. **Test.** A skeptic tests each review's findings. It may refute a finding and may raise or lower a severity, and its severity counts.
+3. **Propose.** When any finding survives, the two reviewers work out one proposal for all surviving findings in alternating turns, after a coin flip picks who starts. The proposal first decides whether to repair anything at all. A finding qualifies for repair only when its concrete case shows that, without a repair, something fails, a reader is misled into a wrong action, or state is left wrong. Each turn either accepts the current proposal word for word or posts a complete new one with a reason for each difference. The conversation has a limit of eight turns, after which the user decides the remaining differences. From the seventh round on, the pair also looks for a cause that the qualifying findings share with earlier ones.
+4. **Check.** The controller reads the agreed proposal and may object to it, and it may raise findings of its own. A skeptic from a model family other than the controller's tests both. A confirmed objection goes back to the pair, which must carry it out in a revised proposal, and a confirmed finding of the controller's joins the findings that the pair weighs.
+5. **Apply.** The controller applies the agreed proposal without waiting for the user. It asks the user first only in listed cases, such as an edit that changes wording that the user accepted word for word, or a proposal that skips or defers a critical or important finding. Any applied edit starts the next round with new reviewers. When a round's only edits are deferrals that a push would publish, the next round reviews only those edits. The loop has no limit on rounds and ends when a round applies nothing and no question is open.
 
-For unattended runs the user decided on 2026-11-27: "for unattended, skip the propose step and just apply the recommendation. record deferred findings as a follow-up. this is how nightshift works today (unattended runs is only really a thing in nightshift)." Decision 4 below revises that for delivery runs.
+In the recipe's first version, the pair wrote a proposal only when a critical or important finding survived, and the controller applied what the user decided after a summary. For unattended runs with that version the user decided on 2026-11-27: "for unattended, skip the propose step and just apply the recommendation. record deferred findings as a follow-up. this is how nightshift works today (unattended runs is only really a thing in nightshift)." Decision 4 below revises that for delivery runs.
 
 ## Evidence
 
@@ -90,6 +90,8 @@ The user recorded these at the inbox triage of 2026-12-06.
 ## Open questions
 
 - **Approval before integration.** Decision 4 sends every kind of review through the worktree. The user has not decided whether the controller asks for approval of the pair's result before it integrates, in a run where the user is present.
+
+- **One reviewer for code and documentation.** On 2026-12-25 the user chose for the hand-run reviews that every reviewer assesses the code and the documentation of a change together, and answers separately whether what changes behavior is right and whether the documentation is accurate. Nightshift gives code and documentation separate reviews. Whether the hosted mode should follow the user's choice is undecided. By the report, no run had tried it on source code by 2026-12-25, and Nightshift's separate documentation review also keeps tracking edits from making a code review stale (maintainer inbox report `2026-12-25-pair-review-recipe-and-review-suggestions.md`).
 
 - **Confinement.** A reviewer in the worktree needs write access and a shell. In the 2026-11-27 case study, a reviewer argued that a copy of the working directory does not confine a shell, because a test can write to an absolute path. Whether Codex's workspace-write sandbox confines writes on Windows is unchecked, and for Claude Code, confinement would rest on permission rules.
 - **Dependencies.** A new worktree has no installed dependencies. The maintainer inbox report `2026-11-20-private-probe-copy-lacks-node-modules.md` records the same gap for a private probe copy.

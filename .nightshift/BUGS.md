@@ -407,6 +407,8 @@ Observed on 2026-10-12 in the Hermes home project, run `451da04e-c242-4e1c-b4d0-
 
 Establish the cause, then compare the checked content rather than a digest that includes environment-dependent fields, as the reference describes, or record why the digests differed, without letting a real content change pass. Runtime changes ship with a version increase. Tracking does not authorize implementation.
 
+A similar case was recorded at the user's inbox triage of 2026-12-29 to 30 from the maintainer inbox report `2026-12-29-repair-before-skeptic-and-early-edit.md`. In disco-elysium-companion delivery `cf73b18a` on 4.0.2, the controller applied the next task's patch to the main checkout too early and reversed it before any runtime request. The recorded check `adapter-vet` was nevertheless stale at the following `advance`, with `inputs-changed`, although by the report none of its listed inputs differed from the commit. A rerun of the check settled it. The report does not establish the cause.
+
 **Requires:** none.
 
 ### The morning report's closing step lets any reply confirm delivery and start triage
@@ -579,6 +581,18 @@ For the junction: when the walk by name finds no marker, walk again from the rea
 For SessionStart: have `ReleaseService.hook` take the installed release for SessionStart when the session owns no unfinished run, through `this.installed`, with the saved base copy as a fallback and a fallback for a busy registry, and add a release test that changes the installed version without `resolve`.
 
 Runtime code, so it ships with a version increase; tracking does not authorize implementation.
+
+**Requires:** none.
+
+### Runtime requests take tens of seconds in long runs
+
+Recorded at the user's inbox triage of 2026-12-29 to 30 from the maintainer inbox reports `2026-12-27-validate-and-dispose-take-half-a-minute-each.md` and `2026-12-29-operations-slow-with-large-run-store.md`. In this repository's delivery `0d0db26d` on 4.0.1, the intervals between the revisions that a batch script recorded on 2026-12-27 were 28 to 76 seconds for `validate` and 25 to 27 seconds for `dispose`. Within a batch, each `validate` took 3 to 8 seconds less than the one before it. In disco-elysium-companion delivery `cf73b18a` on 4.0.2, `validate`, `dispose`, `review`, `advance` and `status` took 20 to 50 seconds during most of the run, and 90 to 260 seconds during about half an hour in which another project on the computer ran its own operations. To settle one finding takes several requests, so the recording alone costs minutes.
+
+A profile of `status` on 2026-12-29 shows where the time goes on a finished run. The requests went through the installed 4.0.2 launcher to delivery `0d0db26d`, and each took 6.4 to 7.1 seconds. The runtime process took 3.9 to 5.1 seconds of that, and starting the launcher and its checks took most of the rest. In the three profiled requests, `obligationBrief` in `internal/runtime/lifecycle.js`, which summarizes what the run still owes, took 71 to 74 percent of the runtime's time. Most of that went to `assessmentApplicability`, which decides whether saved assessments still apply. To do so, `differences` in `internal/runtime/applicability.js` compares the project's files with the snapshot of each assessment, which reads the files and starts Git processes. `compareOnce` in `internal/runtime/evidence.js` reuses a result only for an identical snapshot, so two assessments with different snapshots of the same files each read those files again.
+
+The pattern in the first report fits this, because fewer findings that await validation leave less to evaluate, but nobody has profiled an active run, where requests are several times slower. The second reporter suspected the size of the store and did not measure it. [Each saved state of a long run repeats finished work](#each-saved-state-of-a-long-run-repeats-finished-work) concerns the size of the saved state, which is a separate cost.
+
+First profile a `validate` request on a private copy of a run that has several open findings, and confirm or correct this explanation. If it holds, read and hash each project file at most once in one request and share the result between all comparisons, without reusing it across requests or after a write. Compare the answers before and after the change on the same copy, since a wrong reuse could leave a stale assessment current. Runtime changes ship with a version increase. Tracking does not authorize implementation.
 
 **Requires:** none.
 

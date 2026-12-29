@@ -25,7 +25,7 @@ Reviewers, skeptics and the controller judge a confirmed finding by how serious 
 ## Boundaries
 
 - The finding schema, the verdict schema, closure routing and status do not change. [Close minor repairs at the fresh gate](minor-repair-closure.md) keeps its rule that the raising reviewer's recorded severity decides closure.
-- Whether the skeptic's severity should replace the reviewer's in the runtime stays open in the feature record, to be decided once pair review's default is settled.
+- Whether the skeptic's severity should replace the reviewer's in the runtime was left open here. The user decided at the inbox triage of 2026-12-29 to 30 that the skeptic's severity counts, and the quick win [Let the skeptic's verdict carry the severity that counts](../QUICK_WINS.md#let-the-skeptics-verdict-carry-the-severity-that-counts) tracks the change.
 - The scenario run is guidance that the controller carries out with a helper agent. A runtime probe that launches the agent and counts its tokens, and the rigorous trial that a deferred finding receives, are later work.
 - How much hardening each part of an application needs, and whether a project declares it in its own threat model, stays open in the feature record.
 
