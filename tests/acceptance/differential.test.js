@@ -107,8 +107,8 @@ for (const host of ['codex', 'claude']) {
     // Every drafted value or added-way entry for this host, approved and compared with the baseline itself, must report the baseline's value as
     // disallowed, unless it lists the baseline's value among its candidate values. The second copy of the baseline gives every identity
     // another value, as an independent run of the same build would, so the check also covers fields that name a build's own run. This
-    // shows that each entry's baseline values match the actual 3.3.58 transcript and that a candidate which keeps 3.3.58's behavior
-    // cannot pass an approved entry.
+    // shows that the baseline values of each entry that requires a change match the 3.3.58 transcript at one step at least, and that a
+    // candidate which keeps 3.3.58's behavior there cannot pass that entry.
     const drafted = intended.differences.filter(entry => ['value', 'added-way'].includes(entry.kind) && [host, '*'].includes(entry.host)).map(entry => ({ ...entry, approved: true }));
     const permitting = drafted.filter(entry => 'baseline' in entry && (entry.candidateAnyOf ?? [entry.candidate]).some(value => JSON.stringify(value) === JSON.stringify(entry.baseline)));
     const independent = JSON.parse(JSON.stringify(reference).replace(/<(id|short-id):([0-9a-f_]+)>/g, (_tag, kind, value) => `<${kind}:${[...value].reverse().join('')}_0>`));
