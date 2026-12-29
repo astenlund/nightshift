@@ -12,7 +12,7 @@
       ],
       "severity": "important",
       "consequence": "Every revision stores a full copy of a multi-megabyte state, so tens of thousands of revisions exhaust memory; storing the changes would reconstruct the same history.",
-      "origin": "Run store keeps a full state copy for every revision"
+      "origin": "Each saved state of a long run repeats finished work"
     }
   ],
   "outOfScope": [],
