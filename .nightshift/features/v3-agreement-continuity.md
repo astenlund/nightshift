@@ -23,7 +23,7 @@ The [independent shipped-capability audit](../reports/pre-v3-shipped-capability-
 
 Verify qualified assent, unchanged commitments under representation-only edits, archive movement and actual scope expansion on both hosts. Reconcile with the permission-recovery bug, retain material-decision gates and distinguish product gaps from missing acceptance evidence.
 
-The existing [permission-only recovery bug](../BUGS.md#permission-only-recovery-invalidates-accepted-specs) retains its concrete repair. The [earlier digest-drift diagnosis](../bugs/agreement-digest-revision-detail-drift.md) remains provenance for repeated-revision acceptance; the old digest protocol is retired.
+The [bug on recording a user decision](../BUGS.md#recording-a-user-decision-on-an-agreement-stales-evidence-whose-inputs-did-not-change), into which the permission-only recovery bug was merged, retains its concrete repair. The [earlier digest-drift diagnosis](../bugs/agreement-digest-revision-detail-drift.md) remains provenance for repeated-revision acceptance; the old digest protocol is retired.
 
 ## Instruction gaps found by the migration accounting audit
 
@@ -56,7 +56,7 @@ The user agreed these answers on 2026-10-13, when the entry graduated from Explo
 - The boundary of an index entry. Settled: when an index entry is the governing text, its snapshot covers the entry's own text, with the boundaries the Ready parser already finds.
 - Presenting a material change as an understandable delta. Settled: a material change is presented as a short change list linking to the full spec, the form [Present a governing spec as a link with a change list](../QUICK_WINS.md#present-a-governing-spec-as-a-link-with-a-change-list) describes; whichever of the two ships first defines that form.
 - Evidence. Settled: deterministic fixtures cover the runtime parts, and the behavior the model owns, acting on a qualified yes, judging materiality and presenting changes, keeps this entry's requirement of evidence on both hosts, with its budget decided when the work starts.
-- Relations. Settled: the [permission-only recovery bug](../BUGS.md#permission-only-recovery-invalidates-accepted-specs) keeps its own repair, and the entry requires nothing.
+- Relations. Settled: the [bug on recording a user decision](../BUGS.md#recording-a-user-decision-on-an-agreement-stales-evidence-whose-inputs-did-not-change), into which the permission-only recovery bug was merged, keeps its own repair, and the entry requires nothing.
 
 ## Before implementation
 

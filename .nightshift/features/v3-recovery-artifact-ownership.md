@@ -24,7 +24,7 @@ The [independent shipped-capability audit](../reports/pre-v3-shipped-capability-
 
 Inventory actual artifacts and durable crash states, choose physical identity evidence, and keep validation distinct from its owning mutation. Verify partial creation, same-byte substitution, aliases, stale state, failure and deterministic retry. Preserve unrelated files and existing recovery evidence.
 
-Preserve the delivered [unwrap recovery boundary](../specs/recoverable-unwrap.md) while addressing the separate [partial-template recovery](../bugs/setup-partial-template-recovery.md) and [legacy-residue diagnosis](../bugs/setup-legacy-recovery-residue.md) obligations. No old transaction schema is mandated.
+Preserve the delivered [unwrap recovery boundary](../specs/recoverable-unwrap.md) while addressing the separate [partial-template recovery](../bugs/setup-partial-template-recovery.md) obligation. The [legacy-residue diagnosis](../bugs/setup-legacy-recovery-residue.md) is no longer an obligation here, because the user's pruning pass of 2026-12-28 to 29 retired that bug without a fix. No old transaction schema is mandated.
 
 ## Added at the section-level audit's triage
 

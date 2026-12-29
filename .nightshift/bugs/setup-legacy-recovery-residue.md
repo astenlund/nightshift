@@ -22,4 +22,4 @@ The user selected tracking during migration triage. The source decision and its 
 
 - [Setup does not diagnose actual pre-v3 recovery residue](../reports/v3-migration-followups-20260920.md#setup-does-not-diagnose-actual-pre-v3-recovery-residue).
 
-Tracking is not implementation authority.
+The user's pruning pass of 2026-12-28 to 29 [retired this bug without a fix](../BUGS_HISTORY.md#setup-does-not-diagnose-actual-pre-v3-recovery-residue).

@@ -22,4 +22,4 @@ The user selected tracking during migration triage. The source decision and its 
 
 - [Restore setup in non-Git projects](../reports/v3-migration-followups-20260920.md#restore-setup-in-non-git-projects).
 
-Tracking is not implementation authority.
+The user's pruning pass of 2026-12-28 to 29 [retired this bug without a fix](../BUGS_HISTORY.md#legacy-backlog-migration-fails-in-non-git-projects).

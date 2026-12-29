@@ -4,7 +4,7 @@ Where this spec conflicts with [the store v4 cut](store-v4-cut.md), this spec gi
 
 ## Outcome and boundary
 
-Stop run history from costing a full state copy per revision, for new revisions and for every existing run, retired runs included, without changing any byte a reader, hash or certificate sees. It realizes the storage part of the bug [Run store keeps a full state copy for every revision](../BUGS.md#run-store-keeps-a-full-state-copy-for-every-revision). The bug's other parts, shrinking what a state carries (its repeated `commitments` copies and its finished workers, checks, reviews and findings), change what states hold and are outside this spec.
+Stop run history from costing a full state copy per revision, for new revisions and for every existing run, retired runs included, without changing any byte a reader, hash or certificate sees. It realizes the storage part of the bug that is now titled [Each saved state of a long run repeats finished work](../BUGS.md#each-saved-state-of-a-long-run-repeats-finished-work). The bug's other parts, shrinking what a state carries (its repeated `commitments` copies and its finished workers, checks, reviews and findings), change what states hold and are outside this spec.
 
 Two changes, which ship together: a third store version whose `history` table holds most rows as small structural deltas behind one read helper, and an administrative action that rewrites an existing store into that version. Both apply to the delivery store `state.sqlite` and the review store `review-state.sqlite`, which `RunStore` writes alike. Runtime changes ship with a version increase.
 
@@ -72,7 +72,7 @@ Every swapped result, including one from a resumed or repeated run, reports the 
 
 ## Out of scope and open decisions
 
-The state-size parts of the bug stay tracked there: replacing the `commitments` copies on workers and reviews with a fingerprint, since every reader only compares them for equality, and keeping finished workers and closed task content out of the per-revision state, which first needs every reader of `workers` classified.
+The state-size parts of the bug stay tracked there: replacing the `commitments` copies on workers and reviews with a fingerprint, beside which some readers need more than a comparison for equality, and keeping finished workers and closed task content out of the per-revision state, which first needs every reader of `workers` classified.
 
 Decided here unless the user changes them: a keyframe every 64 revisions; migration only through the explicit action, never automatically at creation; and the backup kept until `finish`. An unmigrated store therefore keeps full rows for new runs until its user runs the action, which the handover and setup documentation should point to once this ships.
 
