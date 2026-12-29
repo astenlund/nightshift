@@ -124,6 +124,24 @@ test('version decreases and unequal manifests are rejected', t => {
   assert.ok(evaluateRelease(root, 'HEAD~2', 'HEAD').problems.some(problem => /Manifest versions differ/.test(problem)));
 });
 
+test('a seeded-defect fixture must cite a bug entry that the pushed commit still holds', t => {
+  const root = fixture(t);
+  const cited = 'tools/seeded-defects/fixtures/alpha/fixture.json';
+  const problems = () => evaluateRelease(root, 'HEAD~1', 'HEAD').problems;
+  write(root, cited, JSON.stringify({ defects: [{ origin: 'Totals subtract the fee' }, { origin: 'synthetic' }, { origin: '9bea7815-8786-409c-9841-458b0a4df837' }] }));
+  write(root, '.nightshift/BUGS.md', '# Bugs\n\n## Current\n\n### Totals subtract the fee\n');
+  commit(root, 'cite an open bug');
+  assert.deepEqual(problems(), []);
+  write(root, '.nightshift/BUGS.md', '# Bugs\n\n## Current\n\n### Totals ignore the fee\n');
+  commit(root, 'rename the bug');
+  const expected = [`${cited}: origin "Totals subtract the fee" names no BUGS.md or BUGS_HISTORY.md entry`];
+  assert.deepEqual(problems(), expected);
+  write(root, '.nightshift/BUGS_HISTORY.md', '# Bugs history\n\n### [Totals subtract the fee](bugs/totals.md)\n');
+  assert.deepEqual(problems(), expected, 'an uncommitted entry is not part of the push');
+  commit(root, 'retire the bug to its history');
+  assert.deepEqual(problems(), []);
+});
+
 test('the README is repository documentation the gate does not read', t => {
   const root = fixture(t);
   write(root, 'README.md', '# Nightshift\n\n**Status:** Nightshift 9.9.9 is in development.\n');

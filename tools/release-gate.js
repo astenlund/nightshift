@@ -8,6 +8,7 @@ const MANIFESTS = ['.claude-plugin/plugin.json', '.codex-plugin/plugin.json'];
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
 const ZERO_SHA = /^0+$/;
 const PUBLISHED_REF = 'refs/heads/main';
+const SEEDED_FIXTURE = /^tools\/seeded-defects\/fixtures\/[^/]+\/fixture\.json$/;
 
 class GateError extends Error {
   constructor(message) {
@@ -112,6 +113,17 @@ function retiredGuidanceProblems(root, baseline, head) {
   return problems;
 }
 
+// A seeded-defect fixture cites the backlog entry that its defect comes from by title, so renaming or removing an entry can break the
+// suite without touching it. Reads the head commit, because uncommitted backlog edits are not part of a push.
+function fixtureOriginProblems(root, head) {
+  const files = git(root, ['ls-tree', '-r', '-z', '--name-only', head, '--', 'tools/seeded-defects/fixtures']).split('\0').filter(file => SEEDED_FIXTURE.test(file));
+  if (files.length === 0) return [];
+  const { BUG_INDEXES, bugEntryTitles, unknownOriginProblems } = require('./seeded-defects');
+  const titles = bugEntryTitles(BUG_INDEXES.map(file => showFile(root, head, file) ?? ''));
+
+  return files.flatMap(file => unknownOriginProblems(readJson(root, head, file).defects ?? [], titles).map(problem => `${file}: ${problem}`));
+}
+
 function evaluateRelease(root, baseline, head) {
   const problems = [];
   const changed = git(root, ['diff', '--name-only', '-z', '--no-renames', baseline, head]).split('\0').filter(Boolean);
@@ -134,6 +146,7 @@ function evaluateRelease(root, baseline, head) {
   problems.push(...retiredGuidanceProblems(root, baseline, head));
   const pin = require('./verdict-rule-pin');
   problems.push(...pin.pinProblems(pin.gitTree(root), baseline, head));
+  problems.push(...fixtureOriginProblems(root, head));
   return { baseline, head, changed, shipped, manifestFieldsChanged, baselineVersion: baselineManifests[0].version, headVersion: headManifests[0].version, problems };
 }
 

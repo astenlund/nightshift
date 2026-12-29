@@ -24,6 +24,7 @@ const ADJUDICATED_ORIGIN = /^adjudicated:[^/\\]+$/;
 const HOST_NAME = /^[A-Za-z0-9]+$/;
 const MODEL_NAME = /^(?!.*__)[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const ADJUDICATION_OUTCOMES = Object.freeze(['false', 'attributed', 'real']);
+const BUG_INDEXES = ['.nightshift/BUGS.md', '.nightshift/BUGS_HISTORY.md'];
 const RECEIPT_ORIGIN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const INITIAL_RESERVE = 2000000;
 const LINE_SLACK = 3;
@@ -257,28 +258,34 @@ function loadFixture(directory) {
   return { name, directory, fixture, truth, clean: fixture.defects.length === 0 && fixture.incidental.length === 0 };
 }
 
-// The entry titles of the checkout's bug index and its history, a linked title read as its text.
-function bugEntryTitles() {
+// The entry titles in the text of the bug index and its history, a linked title read as its text.
+function bugEntryTitles(texts) {
   const titles = new Set();
-  for (const file of ['BUGS.md', 'BUGS_HISTORY.md']) {
-    const location = path.join(PLUGIN_ROOT, '.nightshift', file);
-    if (!fs.existsSync(location)) continue;
-    for (const line of fs.readFileSync(location, 'utf8').split(/\r?\n/)) {
-      // Entries are third-level headings in both files; second-level headings are sections such as Current.
-      const match = /^### (.+)$/.exec(line);
-      if (match) titles.add(match[1].replace(/^\[(.+)\]\([^)]*\)$/, '$1').trim());
-    }
+  for (const line of texts.flatMap(text => text.split(/\r?\n/))) {
+    // Entries are third-level headings in both files; second-level headings are sections such as Current.
+    const match = /^### (.+)$/.exec(line);
+    if (match) titles.add(match[1].replace(/^\[(.+)\]\([^)]*\)$/, '$1').trim());
   }
 
   return titles;
 }
 
+function checkoutBugTitles() {
+  const locations = BUG_INDEXES.map(file => path.join(PLUGIN_ROOT, file)).filter(location => fs.existsSync(location));
+
+  return bugEntryTitles(locations.map(location => fs.readFileSync(location, 'utf8')));
+}
+
+// One problem per planted defect whose bug origin names no entry. The release gate applies the same rule to the pushed commit.
+function unknownOriginProblems(defects, bugTitles) {
+  return defects.filter(defect => originKind(defect.origin) === 'bug' && !bugTitles.has(defect.origin)).map(defect => `origin "${defect.origin}" names no BUGS.md or BUGS_HISTORY.md entry`);
+}
+
 // The composition rules of the spec's Fixtures section, checked when a run selects the whole suite. Returns the unmet rules.
-function compositionProblems(fixtures, bugTitles = bugEntryTitles()) {
-  const problems = [];
+function compositionProblems(fixtures, bugTitles = checkoutBugTitles()) {
   const planted = fixtures.flatMap(item => item.fixture.defects);
   // A bug origin counts toward the real-source quota only when it names an entry, so a mistyped title cannot satisfy it.
-  for (const defect of planted.filter(item => originKind(item.origin) === 'bug' && !bugTitles.has(item.origin))) problems.push(`origin "${defect.origin}" names no BUGS.md or BUGS_HISTORY.md entry`);
+  const problems = unknownOriginProblems(planted, bugTitles);
   const origins = planted.map(defect => originKind(defect.origin));
   const real = origins.filter(kind => kind === 'bug' || kind === 'fresh-gate').length;
   if (real * 2 < planted.length) problems.push('at least half of the planted defects must have a real origin');
@@ -1720,4 +1727,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { CODE_DIMENSIONS, SuiteError, assign, compare, compositionProblems, distance, fixtureRunKey, grade, gradeFixtureRun, loadFixture, loadSuite, materialize, parseArguments, run, runPaths, seedFor, shuffledClaims, spending, writeJson };
+module.exports = { BUG_INDEXES, CODE_DIMENSIONS, SuiteError, assign, bugEntryTitles, compare, compositionProblems, distance, fixtureRunKey, grade, gradeFixtureRun, loadFixture, loadSuite, materialize, parseArguments, run, runPaths, seedFor, shuffledClaims, spending, unknownOriginProblems, writeJson };
