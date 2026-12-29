@@ -12,7 +12,7 @@ node --test "tests/acceptance/*.test.js"
 
 Node reads each argument of `node --test` as a file or a glob pattern, so the folder name alone runs nothing. A single file runs the same way, for example `node --test tests/acceptance/differential.test.js`. The suite needs Git and `tar` on the path. It takes about 11 to 20 minutes or more, because every scenario drives real release-service and runtime processes.
 
-CI runs `node --test "tests/acceptance/*.test.js"` as a step of its own, after the deterministic suite, since `node --test "tests/*.test.js"` does not reach this folder.
+CI spreads these files and the files in `tests` over parallel jobs with `tools/ci-tests.js`. On your own machine, run this folder with the command above, because `node --test "tests/*.test.js"` does not reach it.
 
 ## How it works
 

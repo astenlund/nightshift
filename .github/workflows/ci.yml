@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  deterministic:
+  checks:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -19,7 +19,20 @@ jobs:
       - run: node tools/retired-guidance.js
       - run: node skills/ready/ready.test.js
       - run: node skills/init-backlog/unwrap.test.js
-      - run: node --test "tests/*.test.js"
-      - run: node --test "tests/acceptance/*.test.js"
       - if: github.event_name != 'workflow_dispatch'
         run: node tools/release-gate.js --baseline ${{ github.event.pull_request.base.sha || github.event.before }}
+
+  tests:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: node tools/ci-tests.js ${{ matrix.group }}/${{ strategy.job-total }}
