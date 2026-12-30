@@ -18,7 +18,7 @@ v2's [host-agnostic design](agent-host-agnostic-nightshift.md#review-host-adapte
 
 Today a user follows a run through the controller's text output, the runtime's `status` and the morning report. [Show review progress without being asked](visible-revise-progress.md), agreed but not yet shipped, would add short text updates after each review result and repair batch, and [Graphical run view](run-graph-view.md) and [Claude Code mods for run visibility](claude-code-mods.md) explore richer surfaces. A native task list would sit between them: a checklist the host renders, which the user can glance at without reading the conversation.
 
-Which native tools each host offers for this was not checked. The user's global instructions refer to a TaskCreate queue on Claude Code, which the session that raised this idea did not offer, and whether Codex offers an equivalent is unknown.
+Which native tools each host offers for this was not checked. When this idea was raised, the user's global instructions referred to a TaskCreate queue on Claude Code, which that session did not offer. Since 2026-12-30 they refer only to the host's task list, where it has one. Whether Codex offers an equivalent is unknown.
 
 ## Open questions
 
