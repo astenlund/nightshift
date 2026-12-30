@@ -234,14 +234,14 @@ The benchmark of pair review against the single-lead loop reported on 2026-12-04
 
 ### Add 9. Fold documentation into implementation
 
-**Current:** partly shipped, and no step covers the rest. Since 3.3.35, a code assessment ignores documentation paths on runs with the docs gate. Runs without the docs gate and review contexts keep the older relief. A governing artifact always counts, also at a documentation path. The remaining work that a record describes is [the routing of documentation files and covered paths](../features/tracking-review-cost.md#carried-fixes). The notes do not say whether that work completes this item.
+**Current:** partly shipped, and no step covers the rest. Since 3.3.35, a code assessment ignores documentation paths on runs with the docs gate. Runs without the docs gate and review contexts keep the older relief. A governing artifact always counts, also at a documentation path. The remaining work that a record describes is [the routing of documentation files and covered paths](../features/tracking-review-cost.md#carried-fixes), part of which the quick win [Report instruction files outside the findings of a docs review](../QUICK_WINS.md#report-instruction-files-outside-the-findings-of-a-docs-review) carries. The notes do not say whether that work completes this item.
 
 **Discussion:**
 
 - Original text: Fold documentation into implementation so one cumulative review covers code and docs, and the docs review gates only documentation paths. Since 3.3.4 the runtime already relieves backlog, record and root-Markdown edits; this extends the relief to every documentation path and removes the held backlog move the code lead now raises as a finding.
 - 2026-11-09: step 3, as re-scoped on 2026-11-03, retires this relief rather than extending it, so read this item with that step; the relief is still live in the runtime, and WORKFLOW.md records replacing it as a remaining obligation.
 - 2026-11-13: 3.3.35 retires the relief on runs with the docs gate, where a code assessment ignores documentation paths, while runs without the docs gate and review contexts keep it, as the step 3 note of that date and WORKFLOW.md record.
-- 2026-12-02: [Settle docs-review routing for documentation files and covered paths](../features/tracking-review-cost.md#carried-fixes) bears on this item: docs leads route backlog indexes and READMEs to code review, and raise again files that a current code assessment already covers.
+- 2026-12-02: [Settle docs-review routing for documentation files and covered paths](../QUICK_WINS.md#report-instruction-files-outside-the-findings-of-a-docs-review) bears on this item: docs leads route backlog indexes and READMEs to code review, and raise again files that a current code assessment already covers.
 
 ### Add 10. Backlog hygiene
 
