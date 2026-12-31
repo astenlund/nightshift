@@ -613,7 +613,7 @@ test('a finished run gives a closing confirmation that an earlier release left o
   const [raised] = await repairClosing('# Project\r\n\r\nA reworded entry.\r\n');
   asEarlierRelease(f, state => {
     const saved = state.closing.docs.findings.find(item => item.id === raised.id);
-    saved.pendingClosure = { lineage: lead.receipt.requestId, requestId: resumed.receipt.requestId, revision: saved.repairRevision, progressBinding: structuredClone(saved.progressBinding) };
+    saved.pendingClosure = { lineage: lead.receipt.requestId, requestId: resumed.receipt.requestId, revision: saved.repairRevision, progressBinding: null };
   });
   const earlier = savedPurpose(f, resumed, '#closing');
 

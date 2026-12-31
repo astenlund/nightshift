@@ -162,21 +162,6 @@ test('cache restore preserves a colliding destination and returns unavailable so
   assert.equal(fs.readFileSync(path.join(destination, 'keep.txt'), 'utf8'), 'Keep existing bytes');
 });
 
-test('legacy source materialization uses exclusive creation and preserves an existing destination', t => {
-  // Arrange
-  const f = fixture(t);
-  const { restoreLegacy } = require('../internal/runtime/review-inputs');
-  const captured = f.capture();
-  const destination = path.join(f.root, 'legacy-original');
-
-  // Act and Assert
-  assert.equal(restoreLegacy(f.source, captured, destination).available, true);
-  assert.equal(fs.readFileSync(path.join(destination, 'subject.txt'), 'utf8'), 'original');
-  fs.writeFileSync(path.join(destination, 'keep.txt'), 'Existing destination');
-  assert.equal(restoreLegacy(f.source, captured, destination).available, false);
-  assert.equal(fs.readFileSync(path.join(destination, 'keep.txt'), 'utf8'), 'Existing destination');
-});
-
 test('failed owned source materialization removes only its own partial directory', t => {
   // Arrange
   const f = fixture(t);

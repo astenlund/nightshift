@@ -157,8 +157,7 @@ function currencyRefusal(subject, result) {
 const RAISING_REQUEST = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // The dispatch whose saved assignment holds the inputs a finding was raised on: the raising review, until a later dispatch of its lineage
-// answers the finding on changed inputs, which its closure records, and becomes its baseline. The finding itself gains no field, so its
-// recorded identity, which closing accounting fingerprints, stays as import left it.
+// answers the finding on changed inputs, which its closure records, and becomes its baseline. The finding itself gains no field.
 function raisingRequest(finding) {
   const answered = Array.isArray(finding?.closures) ? finding.closures.findLast(closure => closure?.inputsChanged === true) : undefined;
   const requestId = answered?.requestId ?? finding?.raisedBy?.requestId;

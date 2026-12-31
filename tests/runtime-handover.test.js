@@ -279,7 +279,7 @@ test('resumed engineering clears the report and its delivery with the rest of th
   f.act({ action: 'report', path: f.writeReport() });
   f.act({ action: 'report-delivered', authority: 'User replied: thanks' });
   f.act({ action: 'unblock', taskId: 'later', evidence: 'User answered the decision' });
-  assert.deepEqual(f.store.read().closing, { retrospectiveEvidence: null, reportEvidence: null, reportDelivery: null, triageEvidence: null, progressBindings: { retrospective: null, report: null, delivery: null, triage: null } });
+  assert.deepEqual(f.store.read().closing, { retrospectiveEvidence: null, reportEvidence: null, reportDelivery: null, triageEvidence: null });
 });
 
 test('delivery is recorded on running, stopped and complete runs, is idempotent, and a replaced or stale report is undelivered', t => {

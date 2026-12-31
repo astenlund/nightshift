@@ -56,10 +56,7 @@ async function reservedOperation(store, request, work, dependencies = {}) {
     state.workers.push({ id, session: null, role: 'operation', assignment: request.action, action: request.action, taskId: request.taskId, operationName: request.check?.name ?? request.probeId, writes: [], status: 'starting', phase: 'reserved', helperProcess, terminationPath });
     if (pending) {
       const target = targetById(state, request.taskId);
-      if (target.kind === 'closing') {
-        pending.progressBinding = structuredClone(target.progressBinding);
-        pending.closingOccurrence = target.occurrence ?? null;
-      }
+      if (target.kind === 'closing') pending.closingOccurrence = target.occurrence ?? null;
       target.checks.push(pending);
     }
   });
@@ -114,10 +111,8 @@ async function reservedOperation(store, request, work, dependencies = {}) {
         const index = task.checks.findIndex(check => check.attemptId === id);
         requireCondition(index >= 0, 'operation-not-active', 'The reserved check attempt is missing');
         const pinned = task.checks[index];
-        const origin = pinned.progressBinding;
         requireCondition(task.kind !== 'closing' || sameClosingRecord(task, pinned), 'closing-origin-changed', 'Check belongs to a replaced closing record');
-        requireCondition(task.kind !== 'closing' || require('node:util').isDeepStrictEqual(origin, task.progressBinding), 'closing-origin-changed', 'Check belongs to a different closing cycle');
-        task.checks[index] = { ...evidence, attemptId: id, ...(task.kind === 'closing' ? { progressBinding: structuredClone(origin), closingOccurrence: pinned.closingOccurrence ?? null } : {}) };
+        task.checks[index] = { ...evidence, attemptId: id, ...(task.kind === 'closing' ? { closingOccurrence: pinned.closingOccurrence ?? null } : {}) };
       }
       else task.probeEvidence = [...(task.probeEvidence ?? []), evidence];
       Object.assign(worker, { status: 'complete', phase: 'terminated', terminationEvidence: termination, evidence: 'Command result and terminal worker state committed together' });

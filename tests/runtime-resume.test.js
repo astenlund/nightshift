@@ -431,9 +431,6 @@ async function repairInDocumentation(f, ids, content) {
   await f.check();
 }
 
-// Records a run as an earlier release saved it, without the fresh-gate closure rule.
-const asEarlierRelease = f => f.store.update(actor, f.store.read().revision, 'fixture-earlier-release', state => { delete state.minorClosureAtFreshGate; });
-
 test('a repaired minor finding resumes the reviewer that raised it beside the fresh one, which is resumed in turn for what it raised', async t => {
   // Arrange
   const f = fixture(t);
@@ -462,7 +459,7 @@ test('a repaired minor finding resumes the reviewer that raised it beside the fr
   await f.act({ action: 'review', receipt: f.receipt(last) });
 
   // Assert
-  assert.equal(f.store.read().minorClosureAtFreshGate, true);
+  assert.equal(f.store.read().minorClosureAtFreshGate, true, 'releases before 4.0.3 read the field');
   assert.deepEqual({ repaired: repaired.repaired, pendingClosure: repaired.pendingClosure?.lineage }, { repaired: true, pendingClosure: lead.receipt.requestId });
   // The lead assessment stays current through the documentation-path repair, so only the repair withholds the gate.
   const due = requestId => ({ next: 'resume', resumeTargets: [requestId], freshDue: ['code'], gate: false });
@@ -662,24 +659,6 @@ test('repair is refused while any finding on the record lacks a disposition, and
   assert.ok(refused.message.endsWith(`without a disposition: ${wording.id}`), refused.message);
   assert.equal(f.store.read().revision, revision);
   assert.notEqual(f.task().findings.find(item => item.id === boundary.id).repaired, true);
-});
-
-test('a run saved before the fresh-gate rule resumes the raising reviewer for a repaired minor finding and repairs before every disposition', async t => {
-  // Arrange
-  const f = fixture(t);
-  asEarlierRelease(f);
-  const { lead, findings } = await raise(f, ['wording', 'later'], { wording: 'minor' });
-  const wording = findings.find(item => item.localId === 'wording');
-  await disposeImplement(f, wording.id);
-  fs.writeFileSync(path.join(f.root, 'subject.txt'), 'repaired\r\n');
-
-  // Act
-  await f.act({ action: 'repair', findingIds: [wording.id] });
-
-  // Assert
-  assert.equal('minorClosureAtFreshGate' in f.store.read(), false);
-  assert.equal(f.task().findings.find(item => item.id === wording.id).pendingClosure?.requestId, lead.receipt.requestId);
-  assert.deepEqual(f.brief().review.resumeTargets.map(item => item.requestId), [lead.receipt.requestId]);
 });
 
 test('a resume is refused for unknown, foreign, incomplete, sessionless, superseded, held, malformed and runtime-field requests', async t => {

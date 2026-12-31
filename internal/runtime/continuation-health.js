@@ -8,9 +8,8 @@ const { requireDelivery } = require('./records');
 // for it (.nightshift/specs/store-v4-cut.md, commitment 11).
 const CONTINUATION_KINDS = Object.freeze({ goal: ['codex'] });
 
-function mechanismKind(state, mechanism) {
+function mechanismKind(mechanism) {
   requireCondition(typeof mechanism?.kind === 'string' && Object.hasOwn(CONTINUATION_KINDS, mechanism.kind), 'invalid-continuation-kind', `Continuation mechanism kind must be one of ${Object.keys(CONTINUATION_KINDS).join(', ')}`);
-  requireCondition(CONTINUATION_KINDS[mechanism.kind].includes(state.controller.host), 'unsupported-continuation', `A ${mechanism.kind} mechanism cannot continue a ${state.controller.host} controller; observe its native goal instead`);
   return mechanism.kind;
 }
 
@@ -21,7 +20,7 @@ function scopeObservation(state, observation) {
 function verifiedContinuation(state, mechanism) {
   requireDelivery(state, 'continuation');
   requireCondition(mechanism?.verified === true && typeof mechanism.evidence === 'string' && mechanism.evidence.trim(), 'unverified-continuation', 'Continuation needs observed host evidence');
-  mechanismKind(state, mechanism);
+  mechanismKind(mechanism);
   return scopeObservation(state, mechanism);
 }
 
@@ -39,7 +38,7 @@ function invalidateContinuation(state, reason) {
 
 function failureDetails(state, mechanism) {
   requireDelivery(state, 'continuation');
-  const kind = mechanismKind(state, mechanism);
+  const kind = mechanismKind(mechanism);
   requireCondition(mechanism.verified === false, 'invalid-continuation-failure', 'A continuation failure is explicitly unverified');
   requireCondition(!['paused', 'stopped', 'limited', 'usageLimited', 'budgetLimited'].includes(mechanism.status), 'continuation-held', 'Respect a user hold, stop or resource limit rather than treating it as a technical failure');
   const reason = text(mechanism.reason ?? mechanism.evidence, 'continuation.failure.reason');

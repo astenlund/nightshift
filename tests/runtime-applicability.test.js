@@ -246,7 +246,7 @@ test('private-copy integrity accepts directory casing aliases but refuses duplic
   assert.equal(privateInputsCurrent(f.root, inputs), false);
 });
 
-test('missing legacy original worker metadata permits nonpreserving relevance answers', t => {
+test('an assessment without retained inputs permits only nonpreserving relevance answers', t => {
   // Arrange
   const f = fixture(t);
   const { resolveRelevance, validateRelevanceReport } = require('../internal/runtime/relevance');
@@ -254,17 +254,13 @@ test('missing legacy original worker metadata permits nonpreserving relevance an
   const requested = { requestId: f.review.requestId, taskIds: ['first'] };
 
   // Act and Assert
-  for (const retainedInputs of [undefined, false, true]) {
+  for (const retainedInputs of [undefined, false]) {
     f.review.retainedInputs = retainedInputs;
-    for (const worker of [null, { artifactDirectory: null }, { artifactDirectory: 17 }, { artifactDirectory: '../outside' }]) {
-      state.workers = worker ? [{ id: f.review.requestId, ...worker }] : [];
-      const relevance = resolveRelevance(f.root, state, f.owner, requested);
-      assert.equal(relevance.originalInputsAvailable, false);
-      assert.equal(relevance.source, null);
-      assert.ok(relevance.originalInputsReason);
-      for (const outcome of ['unresolved', 'reassess']) validateRelevanceReport({ status: 'complete', coverage: [], applicability: [{ id: 'first', outcome, evidence: 'Original source unavailable' }] }, { relevance });
-      assert.throws(() => validateRelevanceReport({ status: 'complete', coverage: [], applicability: [{ id: 'first', outcome: 'preserve', evidence: 'Unsupported preservation' }] }, { relevance }), { code: 'missing-assessment-inputs' });
-    }
+    const relevance = resolveRelevance(f.root, state, f.owner, requested);
+    assert.equal(relevance.originalInputsAvailable, false);
+    assert.ok(relevance.originalInputsReason);
+    for (const outcome of ['unresolved', 'reassess']) validateRelevanceReport({ status: 'complete', coverage: [], applicability: [{ id: 'first', outcome, evidence: 'Original source unavailable' }] }, { relevance });
+    assert.throws(() => validateRelevanceReport({ status: 'complete', coverage: [], applicability: [{ id: 'first', outcome: 'preserve', evidence: 'Unsupported preservation' }] }, { relevance }), { code: 'missing-assessment-inputs' });
   }
 });
 
@@ -288,27 +284,7 @@ test('shared cached original source remains usable without its original worker r
 
   // Assert
   assert.equal(relevance.originalInputsAvailable, true);
-  assert.equal(relevance.source, null);
   assert.equal(relevance.originalInputsReason, null);
-});
-
-test('registered legacy source remains available only while its private bytes match', t => {
-  // Arrange
-  const f = fixture(t);
-  const { resolveRelevance } = require('../internal/runtime/relevance');
-  const source = path.join(f.root, '.tmp/legacy/inputs');
-  fs.mkdirSync(source, { recursive: true });
-  for (const file of f.review.contextSnapshot.files) fs.copyFileSync(path.join(f.root, file.path), path.join(source, file.path));
-  f.review.retainedInputs = true;
-  const state = { tasks: f.tasks, workers: [{ id: f.review.requestId, artifactDirectory: '.tmp/legacy' }] };
-  const requested = { requestId: f.review.requestId, taskIds: ['first'] };
-
-  // Act and Assert
-  assert.equal(resolveRelevance(f.root, state, f.owner, requested).originalInputsAvailable, true);
-  fs.writeFileSync(path.join(source, 'source.txt'), 'Changed private input');
-  const unavailable = resolveRelevance(f.root, state, f.owner, requested);
-  assert.equal(unavailable.originalInputsAvailable, false);
-  assert.equal(unavailable.source, null);
 });
 
 for (const outcome of ['preserve', 'reassess', 'unresolved']) {

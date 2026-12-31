@@ -510,7 +510,7 @@ test('closing checks are collected on an unchanged record, never on a replaced o
   assert.equal(collected.passed, true);
   assert.equal(collected.pending, undefined);
 
-  // A closing record replaced while the check runs, under the same context and binding, mints a new occurrence identity.
+  // A closing record replaced while the check runs has a new occurrence identity.
   const replacing = { ...dependencies, runContained: async (executable, args, options) => {
     withStore(root, store => store.update(owner, store.read().revision, 'fixture-closing-replacement', state => { state.closing.docs = { ...state.closing.docs, occurrence: randomUUID() }; }));
     return dependencies.runContained(executable, args, options);

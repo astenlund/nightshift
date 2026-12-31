@@ -138,7 +138,7 @@ function agent(calls, dimensions, findings = []) {
 }
 
 for (const [label, alter, expected] of [
-  ['record replaced under the same binding', f => f.store.update(actor, f.store.read().revision, 'fixture-closing-replacement', state => { state.closing.docs.occurrence = 'replacement-occurrence'; }), 'closing-origin-changed'],
+  ['record replaced since the dispatch', f => f.store.update(actor, f.store.read().revision, 'fixture-closing-replacement', state => { state.closing.docs.occurrence = 'replacement-occurrence'; }), 'closing-origin-changed'],
   ['record without an occurrence identity, which no v4 writer leaves', f => f.store.update(actor, f.store.read().revision, 'fixture-earlier-record', state => { delete state.closing.docs.occurrence; delete state.workers.at(-1).closingOccurrence; }), 'closing-origin-changed'],
 ]) test(`closing review import of the ${label}`, async t => {
   const f = fixture(t);
@@ -160,7 +160,11 @@ for (const [label, alter, expected] of [
   }
 });
 
-for (const historical of [false, true]) test(`an unchanged retry of a closing review returns the recorded state, historical=${historical}`, async t => {
+for (const [label, { historical = false, earlier = false }] of [
+  ['on current inputs', {}],
+  ['on inputs that changed since', { historical: true }],
+  ['that release 4.0.2 recorded', { earlier: true }],
+]) test(`an unchanged retry of a closing review ${label} returns the recorded state`, async t => {
   // Arrange
   const f = fixture(t);
   completeTask(f);
@@ -172,6 +176,8 @@ for (const historical of [false, true]) test(`an unchanged retry of a closing re
   // A tracking edit after the dispatch makes the import historical: its inputs no longer match the record.
   if (historical) f.write(BACKLOG, '# Bugs\n\nTracked after the closing review was dispatched.\n');
   await run({ action: 'review', taskId: CLOSING_TARGET, receipt });
+  // That release saved a null progress binding on each closing review.
+  if (earlier) f.store.update(actor, f.store.read().revision, 'fixture-earlier-release', state => { state.closing.docs.reviews.at(-1).progressBinding = null; });
   const recorded = f.store.read();
 
   // Act
@@ -181,6 +187,31 @@ for (const historical of [false, true]) test(`an unchanged retry of a closing re
   assert.equal(retried instanceof Error ? retried.code : null, null);
   assert.equal(f.store.read().revision, recorded.revision);
   assert.equal(f.store.read().closing.docs.reviews.length, recorded.closing.docs.reviews.length);
+});
+
+for (const [label, saved] of [
+  ['copies the null progress binding of an earlier closing record', { progressBinding: null }],
+  ['omits the progress binding of a closing record without one', {}],
+]) test(`the worker of a closing review on a completed delivery ${label}`, async t => {
+  // Arrange
+  const f = fixture(t);
+  completeTask(f);
+  close(f);
+  f.store.update(actor, f.store.read().revision, 'fixture-closing-binding', state => {
+    Object.assign(state.closing.docs, saved);
+  });
+  assert.equal(f.act({ action: 'complete' }).status, 'complete');
+  const review = { kind: 'docs', baseSha: f.baseSha, requirements: 'Tracking edits after triage', rules: 'Do not edit reviewed inputs.', candidates: [{ host: 'claude', model: 'claude-fable-5-1', effort: 'high' }] };
+
+  // Act
+  await executeWithFixtureController(f.root, { actor, revision: f.store.read().revision, action: 'dispatch', taskId: CLOSING_TARGET, review }, { runAgent: agent([], DIMENSIONS.docs) });
+
+  // Assert
+  const state = f.store.read();
+  const worker = state.workers.at(-1);
+  assert.equal(worker.closingOccurrence, state.closing.docs.occurrence);
+  assert.equal(worker.progressBinding, saved.progressBinding);
+  assert.equal(Object.hasOwn(worker, 'progressBinding'), Object.hasOwn(saved, 'progressBinding'));
 });
 
 test('a closing review receives the closing record\'s own checks beside those of the tasks it covers', async t => {

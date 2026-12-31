@@ -48,10 +48,10 @@ function targetById(state, id) {
   return state.closing.docs;
 }
 
-// Each closing record carries its own occurrence identity, so asynchronous closing work can tell an unchanged record from a
-// replacement, including one under the same context, whether or not progress accounting is available.
-function closingRecord(baseline, progressBinding) {
-  return { id: CLOSING_TARGET, kind: 'closing', occurrence: randomUUID(), baseline, progressBinding: progressBinding ? structuredClone(progressBinding) : null, reviews: [], findings: [], checks: [], probeEvidence: [] };
+// Each closing record carries its own occurrence identity, so asynchronous closing work can tell an unchanged record
+// from a replacement.
+function closingRecord(baseline) {
+  return { id: CLOSING_TARGET, kind: 'closing', occurrence: randomUUID(), baseline, reviews: [], findings: [], checks: [], probeEvidence: [] };
 }
 
 // Whether asynchronous work pinned to a closing record still belongs to it: every closing record carries an occurrence identity.
@@ -69,17 +69,16 @@ function leadKindsFor(target) {
 
 // The checks review import applies to a saved receipt before its transition, shared by the command and by status, which offers a
 // finished receipt for import only when they admit it: the receipt reads back intact, its kind is one the target's lead gate takes, it
-// is not a dialogue reply, and on a delivery's closing record its worker belongs to the current record, or hands over findings from a
-// replaced one. originOf supplies the
-// accounting origin that only a record without an occurrence identity needs; status, which reads none, gets the default null.
-function admitReviewReceipt(root, state, taskId, receipt, originOf = () => null) {
+// is not a dialogue reply, and on a delivery's closing record its worker belongs to the current record, or hands over findings
+// from a replaced one.
+function admitReviewReceipt(root, state, taskId, receipt) {
   const review = require('./review-receipt').readReceipt(root, receipt, state, taskId);
   const task = targetById(state, taskId);
   requireCondition(leadKindsFor(task).includes(review.kind), 'wrong-review-kind', 'Receipt kind does not match the lead-assessment boundary');
   requireCondition(!review.dialogue, 'dialogue-receipt', 'A dialogue reply is evidence, not an assessment: import a reviewer reply with dialogue and a skeptic reply with validate');
   if (task.kind === 'closing' && !isReviewContext(state)) {
     const worker = state.workers.find(candidate => candidate.id === review.requestId);
-    requireCondition(worker && (closingWorkerBelongs(task, worker, task.occurrence ? null : originOf()) || (review.findings.length > 0 || answersCarriedRepair(state, task, review)) && reviewedReplacedRecord(state, task, worker)), 'closing-origin-changed', 'Assessment belongs to a replaced closing record');
+    requireCondition(worker && (sameClosingRecord(task, worker) || (review.findings.length > 0 || answersCarriedRepair(state, task, review)) && reviewedReplacedRecord(state, task, worker)), 'closing-origin-changed', 'Assessment belongs to a replaced closing record');
   }
 
   return review;
@@ -89,7 +88,7 @@ function admitReviewReceipt(root, state, taskId, receipt, originOf = () => null)
 // replaces the record, and the findings of that report still have to be settled on the current one. The worker's mark tells whether its
 // report was recorded, since a replaced record is gone; an earlier release set no mark, so nothing tells it there.
 function reviewedReplacedRecord(state, target, worker) {
-  return target.kind === 'closing' && !isReviewContext(state) && worker?.recorded === false && Boolean(worker.closingOccurrence) && !closingWorkerBelongs(target, worker);
+  return target.kind === 'closing' && !isReviewContext(state) && worker?.recorded === false && Boolean(worker.closingOccurrence) && !sameClosingRecord(target, worker);
 }
 
 // The checks validation import applies to a saved skeptic receipt for one finding before its transition, shared by the command and by
@@ -124,8 +123,8 @@ function historicalImport(state, task, review) {
 
 // A review or validate request as the command prepares it from its saved receipt for the transition: the admitted assessment for review,
 // and for validate the verdict with its provenance; the validate transition refuses a confirmed verdict whose proposal is missing or blank.
-function prepareImport(root, state, request, originOf = () => null) {
-  if (request.action === 'review') return { ...request, review: admitReviewReceipt(root, state, request.taskId, request.receipt, originOf) };
+function prepareImport(root, state, request) {
+  if (request.action === 'review') return { ...request, review: admitReviewReceipt(root, state, request.taskId, request.receipt) };
   const { receipt, verdict } = admitValidationReceipt(root, state, request.taskId, request.receipt, request.findingId);
 
   return { ...request, validation: { ...verdict, repairProposal: verdict.repairProposal?.trim() ? verdict.repairProposal : null, session: receipt.session, requestId: receipt.requestId, lineage: lineageOf(receipt), dialogue: receipt.dialogue?.message ?? null, attributionVerified: true, snapshot: receipt.snapshot, commitmentBinding: commitmentBindingFor(receipt.commitments) } };
@@ -162,13 +161,6 @@ function importState(state, request) {
   transition(copy, prepareImport(state.root, state, request));
 
   return copy;
-}
-
-// Whether a dispatch's worker belongs to the closing record its assessment would be imported into: the same closing cycle and the same
-// record, as review import requires. Status, which reads no accounting origin, passes none, so a legacy record without an occurrence
-// never admits one there, and the dispatch way stands instead.
-function closingWorkerBelongs(record, worker, origin = null) {
-  return isDeepStrictEqual(worker.progressBinding, record.progressBinding) && sameClosingRecord(record, worker, origin);
 }
 
 // The project inventory that a closing baseline records, at a task completion or at triage, against which the changes since the baseline
@@ -276,13 +268,6 @@ function assessedRevision(state, review) {
   return !worker ? review.revision ?? -1 : Number.isSafeInteger(registered) ? Math.min(registered, review.revision ?? registered) : -1;
 }
 
-// The revision from which an assessment can have seen a repair. On a record created with the fresh-gate rule that is when it examined its
-// inputs, so an assessment dispatched before a repair never
-// stands in for one that saw it, however late it is imported; every assessment on an earlier record keeps its import revision.
-function assessedFrom(state, review) {
-  return state?.minorClosureAtFreshGate ? assessedRevision(state, review) : review.revision;
-}
-
 // Whether a repair of the finding is recorded. The marker stands for every settled finding with one: a new verdict clears it and keeps
 // the revision, and a disposition that settles the finding without an edit sets it again, so an earlier release, which reads only the
 // marker, judges a settled finding the same way. Until then the kept revision still records the repair, so that status and the closing
@@ -294,7 +279,7 @@ function repairRecorded(finding) {
 
 // Whether a finding was repaired at or after the revision from which the assessment could have seen the repair.
 function repairedAfter(state, finding, review) {
-  return repairRecorded(finding) && finding.repairRevision >= assessedFrom(state, review);
+  return repairRecorded(finding) && finding.repairRevision >= assessedRevision(state, review);
 }
 
 // Whether repairing a finding, of any severity, sets its pending closure: only while the reviewer that raised it is the previous reviewer,
@@ -311,10 +296,10 @@ function owesResumedClosure(state, target, finding) {
   const own = target.reviews.filter(review => !review.relevance && lineageOf(review) === lineage);
   if (own.some(review => review.continues?.purpose === PURPOSES.repairs && review.status === 'complete')) return false;
   const kind = findingKind(finding, target);
-  const began = Math.min(finding.reviewRevision ?? Infinity, ...own.filter(isFreshAssessment).map(review => assessedFrom(state, review)));
+  const began = Math.min(finding.reviewRevision ?? Infinity, ...own.filter(isFreshAssessment).map(review => assessedRevision(state, review)));
   const repairs = target.findings.filter(other => findingKind(other, target) === kind && repairRecorded(other) && other.repairRevision >= began).map(other => other.repairRevision);
 
-  return !target.reviews.some(review => reviewKind(review, target) === kind && completeAssessment(review) && repairs.some(revision => revision < assessedFrom(state, review)));
+  return !target.reviews.some(review => reviewKind(review, target) === kind && completeAssessment(review) && repairs.some(revision => revision < assessedRevision(state, review)));
 }
 
 // Every finding of the run pending closure: on tasks, on the closing record, and carried across a replaced closing record.
@@ -581,7 +566,7 @@ function resetClosing(state) {
   const carries = Boolean(state.closing?.docs) || state.closing?.carriedBaseline !== undefined;
   const baseline = state.closing?.docs ? state.closing.docs.baseline ?? null : state.closing?.carriedBaseline ?? null;
   const carried = carriedFindings(state);
-  state.closing = { retrospectiveEvidence: null, reportEvidence: null, reportDelivery: null, triageEvidence: null, progressBindings: { retrospective: null, report: null, delivery: null, triage: null }, ...(carries ? { carriedBaseline: baseline } : {}), ...(carried.length ? { carriedFindings: carried } : {}) };
+  state.closing = { retrospectiveEvidence: null, reportEvidence: null, reportDelivery: null, triageEvidence: null, ...(carries ? { carriedBaseline: baseline } : {}), ...(carried.length ? { carriedFindings: carried } : {}) };
 }
 
 // The closing findings a replaced closing record must hand on: every one not yet settled, still pending closure, or repaired where no
@@ -606,7 +591,7 @@ function closingAssessmentUnfinished(state, record) {
 function replacedAssessmentUnfinished(state, record) {
   const latest = state.workers.findLast(worker => !reviewsRecord(worker, record) && freshReviewerOf(worker, { id: record.id, occurrence: worker.closingOccurrence }, 'docs') && (workerIsActive(worker) || launchedHost(worker)));
 
-  return Boolean(latest) && closingAssessmentUnfinished(state, { ...closingRecord(null, null), occurrence: latest.closingOccurrence });
+  return Boolean(latest) && closingAssessmentUnfinished(state, { ...closingRecord(null), occurrence: latest.closingOccurrence });
 }
 
 // Whether findings that a replaced closing record handed on still wait for a complete fresh assessment, since theirs never finished.
@@ -988,13 +973,13 @@ function recordClosures(state, target, review, lineage, revision, historical) {
     // dispatch could ask only of an undisposed finding. Its inputsChanged mark makes the inputs that dispatch copied the ones a skeptic
     // validates the finding against, provided that copy recorded every path the finding names.
     if (!historical && finding && !finding.pendingClosure && !finding.disposition && finding.raisedBy?.lineage === lineage) {
-      finding.closures = [...(finding.closures ?? []), closureRecord(target, finding, review, closure, revision, recordsNamedPaths(root, review, finding) ? { inputsChanged: true } : {})];
+      finding.closures = [...(finding.closures ?? []), closureRecord(review, closure, revision, recordsNamedPaths(root, review, finding) ? { inputsChanged: true } : {})];
       continue;
     }
     if (finding?.pendingClosure?.lineage !== lineage) continue;
     // Without a dispatch record nothing shows when the reviewer began, so its report counts from its import, while its inputs still match.
     if (!answersRepair(state, target, finding, historical ? review : { ...review, revision })) continue;
-    finding.closures = [...(finding.closures ?? []), closureRecord(target, finding, review, closure, revision)];
+    finding.closures = [...(finding.closures ?? []), closureRecord(review, closure, revision)];
     delete finding.pendingClosure;
   }
 }
@@ -1012,9 +997,9 @@ function answersRepair(state, target, finding, review) {
   return committed && assessedRevision(state, review) > finding.pendingClosure.revision;
 }
 
-// A reviewer's closure as a finding records it, with the progress binding closing accounting validates on a closing-record finding.
-function closureRecord(target, finding, review, closure, revision, marks = {}) {
-  return { requestId: review.requestId, closed: closure.closed, evidence: closure.evidence, revision, ...marks, ...(target.kind === 'closing' ? { progressBinding: structuredClone(finding.progressBinding) } : {}) };
+// A reviewer's closure as a finding records it.
+function closureRecord(review, closure, revision, marks = {}) {
+  return { requestId: review.requestId, closed: closure.closed, evidence: closure.evidence, revision, ...marks };
 }
 
 function latestByKind(owner, state) {
@@ -1199,7 +1184,7 @@ function reviewProgress(root, state, target, options = {}) {
   }
   const due = findings.filter(finding => !held.includes(finding));
   // A repair is refused while any finding of the target lacks a disposition, so none is due while a held one does.
-  const undisposed = state.minorClosureAtFreshGate && held.some(finding => !finding.disposition);
+  const undisposed = held.some(finding => !finding.disposition);
   const next = unrecorded.length > 0 ? 'record-report' : due.some(finding => undecided(finding) || repairDue(finding) && !evidenceCommitmentsCurrent(state, target, finding.validation)) ? 'validate-and-dispose'
     : !undisposed && due.some(repairDue) ? 'repair'
       : owing.length > 0 ? 'resume'
@@ -2912,7 +2897,7 @@ function applyTransition(state, request) {
       break;
     case 'check':
       requireCondition(request.evidence && fresh(state.root, request.evidence.snapshot), 'stale-evidence', 'Verification inputs changed or are missing');
-      task.checks.push({ ...request.evidence, ...(task.kind === 'closing' ? { progressBinding: structuredClone(task.progressBinding) } : {}) });
+      task.checks.push({ ...request.evidence });
       break;
     case 'review': {
       const review = request.review;
@@ -2931,7 +2916,6 @@ function applyTransition(state, request) {
       requireCondition(Array.isArray(review.findings) && Array.isArray(review.dimensions), 'invalid-review', 'Review must contain findings and coverage');
       const closing = task.kind === 'closing';
       if (worker) worker.recorded = true;
-      if (closing) review.progressBinding = structuredClone(task.progressBinding);
       if (closing && !replaced) {
         const outside = closingScopeFailure(task, review, state.status === 'complete', state);
         requireCondition(!outside, 'closing-scope', outside);
@@ -2959,7 +2943,7 @@ function applyTransition(state, request) {
         text(finding.evidence, 'finding.evidence');
         const id = review.requestId ? `${review.requestId}:${finding.id}` : `${revision}:${finding.id}`;
         const relatedTo = task.findings.filter(existing => existing.localId === finding.id).map(existing => existing.id);
-        task.findings.push({ ...reportedClaim(finding), ...recordedSurfaces(finding, review, kind === 'spec'), ...(closing ? { progressBinding: structuredClone(task.progressBinding) } : {}), id, localId: finding.id, relatedTo, reviewRevision: revision, reviewKind: kind, reviewer: review.session, raisedBy: { requestId: review.requestId ?? null, lineage }, validation: null, disposition: null, repaired: false, ...(unfinished ? { awaitsAssessment: true } : {}) });
+        task.findings.push({ ...reportedClaim(finding), ...recordedSurfaces(finding, review, kind === 'spec'), id, localId: finding.id, relatedTo, reviewRevision: revision, reviewKind: kind, reviewer: review.session, raisedBy: { requestId: review.requestId ?? null, lineage }, validation: null, disposition: null, repaired: false, ...(unfinished ? { awaitsAssessment: true } : {}) });
       }
       if (!review.relevance) recordClosures(state, task, review, lineage, revision, historical);
       if (closing || keepsClosing || (review.relevance || historical || superseded) && review.findings.length === 0) break;
@@ -2991,7 +2975,6 @@ function applyTransition(state, request) {
       // repair's: the import of an earlier release copied it from a report. The first verdict drops it, as that release did.
       if (!finding.validation) delete finding.repairRevision;
       finding.validation = { ...validation, commitmentBinding };
-      if (task.kind === 'closing') finding.validation.progressBinding = structuredClone(finding.progressBinding);
       finding.disposition = null;
       finding.repaired = false;
       break;
@@ -3042,10 +3025,8 @@ function applyTransition(state, request) {
     }
     case 'repair': {
       requireCondition(Array.isArray(request.findingIds) && request.findingIds.length > 0, 'invalid-repair', 'Repair must name its findings');
-      if (state.minorClosureAtFreshGate) {
-        const undisposed = task.findings.filter(finding => !finding.disposition).map(finding => finding.id);
-        requireCondition(undisposed.length === 0, 'undisposed-findings', `Dispose every finding on ${task.id} before repairing any of them; without a disposition: ${undisposed.join(', ')}`);
-      }
+      const undisposed = task.findings.filter(finding => !finding.disposition).map(finding => finding.id);
+      requireCondition(undisposed.length === 0, 'undisposed-findings', `Dispose every finding on ${task.id} before repairing any of them; without a disposition: ${undisposed.join(', ')}`);
       // A finding that this pass already repairs waits too, so that a repeated request never moves its repair past a running reviewer.
       const named = task.findings.filter(finding => request.findingIds.includes(finding.id));
       const open = new Set([...new Set(named.map(finding => findingKind(finding, task)))].filter(kind => passOpen(state, task, kind)));
@@ -3064,7 +3045,7 @@ function applyTransition(state, request) {
       for (const id of request.findingIds) {
         const finding = task.findings.find(candidate => candidate.id === id);
         Object.assign(finding, { repaired: true, repairRevision: state.revision + 1 });
-        if (owing.has(id)) finding.pendingClosure = { lineage: finding.raisedBy?.lineage ?? null, requestId: finding.raisedBy?.requestId ?? null, revision: state.revision + 1, ...(task.kind === 'closing' ? { progressBinding: structuredClone(finding.progressBinding) } : {}) };
+        if (owing.has(id)) finding.pendingClosure = { lineage: finding.raisedBy?.lineage ?? null, requestId: finding.raisedBy?.requestId ?? null, revision: state.revision + 1 };
       }
       task.lastRepair = { revision: state.revision + 1, kinds: [...new Set(request.findingIds.map(id => findingKind(task.findings.find(candidate => candidate.id === id), task)))] };
       // Closing repairs are tracking edits after triage; they need a further closing review, not reopened tasks or new closing evidence.
@@ -3163,11 +3144,8 @@ function applyTransition(state, request) {
       requireCondition(state.handover, 'report-not-due', 'A morning report is due only after a recorded handover');
       throwFirst(closingStepChecks(state, 'report'));
       state.closing.reportEvidence = reportEvidenceFor(state.root, request.path);
-      state.closing.progressBindings ??= { retrospective: null, report: null, delivery: null, triage: null };
-      state.closing.progressBindings.report = structuredClone(state.closing.progressBindings.retrospective);
       // A replaced report has not been delivered.
       state.closing.reportDelivery = null;
-      state.closing.progressBindings.delivery = null;
       break;
     case 'report-delivered': {
       throwFirst(closingStepChecks(state, 'report-delivered'));
@@ -3177,8 +3155,6 @@ function applyTransition(state, request) {
       if (!validReportDelivery(state, evidence.sha256)) {
         const owner = request.actor === undefined || state.controller.session === request.actor.session && state.controller.host === request.actor.host;
         state.closing.reportDelivery = { authority: request.authority, revision: state.revision + 1, sha256: evidence.sha256, ...(owner ? {} : { recordedBy: { host: request.actor.host, session: request.actor.session } }) };
-        state.closing.progressBindings ??= { retrospective: null, report: null, delivery: null, triage: null };
-        state.closing.progressBindings.delivery = structuredClone(state.closing.progressBindings.report);
       }
       break;
     }
@@ -3196,13 +3172,11 @@ function applyTransition(state, request) {
       throwFirst(closingStepChecks(state, 'triage'));
       text(request.evidence, 'triage.evidence');
       state.closing.triageEvidence = request.evidence;
-      state.closing.progressBindings ??= { retrospective: null, report: null, delivery: null, triage: null };
-      state.closing.progressBindings.triage = structuredClone(state.closing.progressBindings.retrospective);
       // Re-recorded triage starts a new closing record, so a closing review always follows the triage whose tracking edits it covers;
       // closing findings not yet settled or still pending closure move into it and must still be resolved there.
       if (state.docsGate) {
         const carried = carriedFindings(state);
-        state.closing.docs = closingRecord(nextTriageBaseline(state.root, state), state.closing.progressBindings.triage);
+        state.closing.docs = closingRecord(nextTriageBaseline(state.root, state));
         state.closing.docs.findings.push(...carried);
         delete state.closing.carriedBaseline;
         delete state.closing.carriedFindings;
@@ -3335,4 +3309,4 @@ function applyTransition(state, request) {
   }
 }
 
-module.exports = { addedSpecs, probeEvidenceFor, laterAssessmentStarted, savedAnswer, causeText, docsCause, reviewGateCause, staleCause, CLOSING_COVERAGE, DIMENSIONS, acceptableAssessment, closingCoverageText, assertAction, closingStage, commitmentBindingFor, commitmentsFor, completeAssessment, dispatchCoverage, coversDimensions, dischargeCauses, dispositionCurrencyOf, examinesOtherInputs, findingKind, historicalDischarge, historicalImport, isDocumentationPath, latestChecks, latestClosingReview, leadEntry, obligationBrief, reportNotice, reportStatus, requiresReview, reviewGate, assessedRevision, admitReviewReceipt, admitValidationReceipt, assessmentRoute, continuedImport, importAdmitted, prepareImport, closingWorkerBelongs, deriveConditions, freshAssessmentTask, repairUnseen, repairedAfter, reviewGateFailure, reviewKind, reviewProgress, sameClosingRecord, settled, sharesCumulativeAssessment, targetById, taskById, transition, repairsCovered, repeatedFreshReviewer, unresolvedFindings };
+module.exports = { addedSpecs, probeEvidenceFor, laterAssessmentStarted, savedAnswer, causeText, docsCause, reviewGateCause, staleCause, CLOSING_COVERAGE, DIMENSIONS, acceptableAssessment, closingCoverageText, assertAction, closingStage, commitmentBindingFor, commitmentsFor, completeAssessment, dispatchCoverage, coversDimensions, dischargeCauses, dispositionCurrencyOf, examinesOtherInputs, findingKind, historicalDischarge, historicalImport, isDocumentationPath, latestChecks, latestClosingReview, leadEntry, obligationBrief, reportNotice, reportStatus, requiresReview, reviewGate, assessedRevision, admitReviewReceipt, admitValidationReceipt, assessmentRoute, continuedImport, importAdmitted, prepareImport, deriveConditions, freshAssessmentTask, repairUnseen, repairedAfter, reviewGateFailure, reviewKind, reviewProgress, sameClosingRecord, settled, sharesCumulativeAssessment, targetById, taskById, transition, repairsCovered, repeatedFreshReviewer, unresolvedFindings };

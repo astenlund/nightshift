@@ -334,7 +334,7 @@ function applicabilityCall(root, state, owner, review, taskIds, hold) {
     if (lifecycle().repairUnseen(state, task, { review, owner })) continue;
     judged.add(id);
   }
-  if (judged.size === 0 || !originalInputsRetained(root, state, review)) return null;
+  if (judged.size === 0 || !originalInputsRetained(root, review)) return null;
   const { requestId: resume, continue: route } = lineageRoute(root, state, owner, lineageOf(review));
 
   return resume ? { taskId: owner.id, requestId: review.requestId, taskIds: [...judged].sort(), resume, continue: route } : null;

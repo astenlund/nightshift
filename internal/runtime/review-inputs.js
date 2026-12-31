@@ -15,8 +15,7 @@ const APPLICATION_ID = 0x4e534943;
 // mutation atomic. Entries share an exact manifest digest, have fixed byte/count bounds and evict least recently used entries.
 // Missing, evicted, corrupt or unavailable cache state never erases an assessment or grants relevance: original source is then
 // unavailable and preserving applicability is refused. Status only probes this cache read-only, through cached, and never writes it,
-// decodes an entry or waits for a lock. Legacy input folders are read
-// separately and never deleted here. An interrupted cache write rolls back; an orphan after a failed dispatch remains bounded.
+// decodes an entry or waits for a lock. An interrupted cache write rolls back. An orphan after a failed dispatch remains bounded.
 function openCache(root) {
   safeDirectory(root, '.nightshift/runs', true);
   const target = projectFile(root, CACHE_PATH);
@@ -197,11 +196,6 @@ function materialize(snapshot, destination, copy) {
   }
 }
 
-function restoreLegacy(source, snapshot, destination) {
-  if (!privateInputsCurrent(source, snapshot)) return { available: false, reason: 'Original legacy source changed or is unavailable' };
-  return materialize(snapshot, destination, () => fs.cpSync(source, destination, { recursive: true, force: false, errorOnExist: true }));
-}
-
 function restore(root, descriptor, snapshot, destination) {
   const result = load(root, descriptor, snapshot, { touch: true });
   if (!result.available) return result;
@@ -215,4 +209,4 @@ function restore(root, descriptor, snapshot, destination) {
   });
 }
 
-module.exports = { restoreLegacy, CACHE_PATH, LIMITS, cached, load, restore, retain };
+module.exports = { CACHE_PATH, LIMITS, cached, load, restore, retain };

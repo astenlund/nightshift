@@ -8,7 +8,7 @@ const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
 const { commitmentsFor } = require('./lifecycle');
 const { requireCondition, text } = require('./errors');
-const { hash, privateInputsCurrent, projectFile } = require('./evidence');
+const { hash, projectFile } = require('./evidence');
 const { boundedHostText } = require('./hosts');
 const { currencyRefusal, receiptCurrency, validateLeadSurfaces, validateSurfaceAnswers } = require('./finding-scope');
 const { codexModelContradiction, isAdmittedModel, roleFor } = require('./models');
@@ -188,7 +188,6 @@ function readReceipt(root, relative, state, taskId, { scopesFor = () => [] } = {
     requireCondition(currency.current, 'invalid-receipt', currencyRefusal('Validation or dialogue inputs', currency));
   }
   requireCondition(isDeepStrictEqual(relevanceBinding(assignment.relevance), receipt.relevance ?? null) && isDeepStrictEqual(assignment.retainedInputs ?? false, receipt.retainedInputs ?? false) && (assignment.retainedInputsReason ?? null) === (receipt.retainedInputsReason ?? null), 'changed-assignment', 'Receipt relevance or retained-input binding changed');
-  if (receipt.retainedInputs === true) requireCondition(privateInputsCurrent(projectFile(root, path.posix.join(path.posix.dirname(relative), 'inputs')), receipt.contextSnapshot), 'changed-assignment', 'Retained original inputs no longer match their assignment');
   requireCondition(receipt.host === 'vibe' || receipt.attributionEvidence === undefined, 'unattributed-review', 'Only a Vibe receipt carries attributionEvidence');
   const events = fs.readFileSync(projectFile(root, receipt.eventFile), 'utf8').trim().split('\n').map(line => JSON.parse(line));
   let output;

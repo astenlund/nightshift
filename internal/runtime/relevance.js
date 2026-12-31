@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { requireCondition, text } = require('./errors');
-const { compareOnce, privateInputsCurrent, projectFile } = require('./evidence');
+const { compareOnce } = require('./evidence');
 const { assessedChanges, identity, missingSpecInputs, validRelevanceTaskIds } = require('./applicability');
 const { governingArtifacts } = require('./documentation-paths');
 const inputs = require('./review-inputs');
@@ -26,38 +26,19 @@ function validateRelevanceRequest(options) {
 }
 
 // Cached source belongs to its immutable manifest, not the original worker's continuing presence.
-// Legacy per-dispatch copies need their registered location; unavailable or unsafe copies permit no preservation.
-function retainedSource(root, original, worker) {
-  if (original.retainedInputs?.kind === 'cache-v1') return { source: null, ...inputs.load(root, original.retainedInputs, original.contextSnapshot) };
-  const unavailable = reason => ({ source: null, available: false, reason });
-  if (original.retainedInputs !== true) return unavailable(original.retainedInputsReason ?? 'Original inputs are not retained');
-  if (typeof worker?.artifactDirectory !== 'string' || !worker.artifactDirectory.trim()) return unavailable('Original legacy input registration is unavailable');
-  try {
-    const source = path.posix.join(worker.artifactDirectory, 'inputs');
-    const available = privateInputsCurrent(projectFile(root, source), original.contextSnapshot);
-    return { source: available ? source : null, available, reason: available ? null : 'Original legacy source is missing or changed' };
-  } catch (error) {
-    return unavailable('Original legacy source cannot be read: ' + error.message);
-  }
+function retainedSource(root, original) {
+  if (original.retainedInputs?.kind !== 'cache-v1') return { available: false, reason: original.retainedInputsReason ?? 'Original inputs are not retained' };
+
+  return inputs.load(root, original.retainedInputs, original.contextSnapshot);
 }
 
 // Whether an assessment's original inputs appear retained, so a relevance decision on it could preserve its applicability. Status
-// asks this, so it never writes, decodes or hashes retained source: a cached entry is probed read-only, and a legacy copy must hold
-// every recorded file. Each answer is computed once per evaluation; resolveRelevance verifies the bytes before a dispatch relies on them.
-function originalInputsRetained(root, state, original) {
-  const worker = (state.workers ?? []).find(candidate => candidate.id === original.requestId);
-  const key = JSON.stringify(['retained-inputs', root, original.requestId ?? null, original.retainedInputs ?? null, original.contextSnapshot?.digest ?? null, worker?.artifactDirectory ?? null]);
-  return compareOnce(key, () => {
-    if (original.retainedInputs?.kind === 'cache-v1') return inputs.cached(root, original.retainedInputs, original.contextSnapshot);
-    if (original.retainedInputs !== true || typeof worker?.artifactDirectory !== 'string' || !worker.artifactDirectory.trim()) return false;
-    try {
-      const source = projectFile(root, path.posix.join(worker.artifactDirectory, 'inputs'));
-      return original.contextSnapshot.files.filter(file => file.sha256 !== null).every(file => fs.statSync(projectFile(source, file.path), { throwIfNoEntry: false })?.isFile() === true);
-    } catch {
-      // A copy that cannot be read is no positive evidence of retained inputs.
-      return false;
-    }
-  });
+// asks this, so it never writes, decodes or hashes retained source: a cached entry is probed read-only. Each
+// answer is computed once per evaluation; resolveRelevance verifies the bytes before a dispatch relies on them.
+function originalInputsRetained(root, original) {
+  const key = JSON.stringify(['retained-inputs', root, original.requestId ?? null, original.retainedInputs ?? null, original.contextSnapshot?.digest ?? null]);
+
+  return compareOnce(key, () => original.retainedInputs?.kind === 'cache-v1' && inputs.cached(root, original.retainedInputs, original.contextSnapshot));
 }
 
 // All fields besides the original identity and selected tasks are controller-owned and rederived before dispatch.
@@ -74,24 +55,15 @@ function resolveRelevance(root, state, owner, requested) {
     const missing = missingSpecInputs(root, original);
     requireCondition(!missing.length, 'missing-spec', 'Restore the missing declared spec inputs, or reconcile the governing agreement and obtain a fresh assessment with revised deciding scope: ' + missing.join(', '));
   }
-  const worker = state.workers.find(candidate => candidate.id === original.requestId);
-  const available = retainedSource(root, original, worker);
-  const source = available.source;
-  return { requestId: original.requestId, originalHash: identity(original), taskIds: [...requested.taskIds], original: structuredClone(original), changes, source, originalInputsAvailable: available.available, originalInputsReason: available.available ? null : available.reason };
+  const available = retainedSource(root, original);
+  return { requestId: original.requestId, originalHash: identity(original), taskIds: [...requested.taskIds], original: structuredClone(original), changes, originalInputsAvailable: available.available, originalInputsReason: available.available ? null : available.reason };
 }
 
 function prepareOriginal(root, relevance, workspace) {
   const context = path.join(workspace, 'context');
   fs.writeFileSync(path.join(context, 'original-assessment.json'), JSON.stringify(relevance.original));
   if (!relevance.originalInputsAvailable) return;
-  if (relevance.original.retainedInputs?.kind === 'cache-v1') {
-    const restored = inputs.restore(root, relevance.original.retainedInputs, relevance.original.contextSnapshot, path.join(workspace, 'original'));
-    relevance.originalInputsAvailable = restored.available;
-    relevance.originalInputsReason = restored.reason;
-    return;
-  }
-  const source = projectFile(root, relevance.source);
-  const restored = inputs.restoreLegacy(source, relevance.original.contextSnapshot, path.join(workspace, 'original'));
+  const restored = inputs.restore(root, relevance.original.retainedInputs, relevance.original.contextSnapshot, path.join(workspace, 'original'));
   relevance.originalInputsAvailable = restored.available;
   relevance.originalInputsReason = restored.reason;
 }

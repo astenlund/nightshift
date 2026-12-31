@@ -141,7 +141,7 @@ async function execute(root, request, dependencies = {}) {
       }
       // Every run created through the runtime carries the docs gate; only fixtures reproducing earlier releases create one without it.
       requireCondition(request.runId === undefined || store.read()?.id === request.runId, 'wrong-run', 'An acceptance selector must name the actual current delivery');
-      const created = store.create({ ...request, resources, resourceMode: resources ? 'bound' : 'development', controllerClaim: controllerClaim(request.controller, observation, 0), docsGate: true, minorClosureAtFreshGate: true });
+      const created = store.create({ ...request, resources, resourceMode: resources ? 'bound' : 'development', controllerClaim: controllerClaim(request.controller, observation, 0), docsGate: true });
       // A Claude Code handover tells the user when no SessionStart event shows that the hooks run (commitment 11), and every handover names
       // the release its run uses, so a session that loaded another release's skills learns which instructions apply.
       const hookEvidence = created.kind === 'delivery' ? require('./reminders').hookEvidence(store.root, created) : null;
@@ -355,8 +355,11 @@ async function execute(root, request, dependencies = {}) {
           else if (request.review.kind !== 'skeptic') current.workers.at(-1).recorded = false;
           if (relevance) current.workers.at(-1).relevance = require('./relevance').relevanceBinding(relevance);
           if (closing && !isReviewContext(current)) {
-            current.workers.at(-1).progressBinding = structuredClone(task.progressBinding);
-            current.workers.at(-1).closingOccurrence = task.occurrence ?? null;
+            const worker = current.workers.at(-1);
+            worker.closingOccurrence = task.occurrence ?? null;
+            // Earlier 4.0 releases compare the worker's binding with the closing record's. A mismatch on the same occurrence
+            // can make 4.0.2 save a verdict that wrongly holds the delivery.
+            if (task.progressBinding === null) worker.progressBinding = null;
           }
         });
       });
@@ -447,12 +450,13 @@ async function execute(root, request, dependencies = {}) {
     }
     let prepared = request;
     if (request.action === 'review') {
-      const review = admitReviewReceipt(store.root, state, request.taskId, request.receipt, () => null);
+      const review = admitReviewReceipt(store.root, state, request.taskId, request.receipt);
       const task = targetById(state, request.taskId);
       const existing = task.reviews.find(candidate => candidate.requestId === review.requestId);
       if (existing) {
         const accepted = { ...existing };
         delete accepted.revision;
+        // Releases 4.0.0 to 4.0.2 saved this field, always null, on the reviews of a closing record.
         delete accepted.progressBinding;
         requireCondition(isDeepStrictEqual(accepted, review), 'changed-review', 'This receipt identity was already imported with different contents');
         return obligationBrief(state);
