@@ -1002,6 +1002,22 @@ test('a Git failure never waives closing coverage, and outside Git any documenta
     assert.equal(obligationBrief(unchanged.store.read()).closing.docsReview.outsideDocumentation, undefined);
     assert.equal(unchanged.act({ action: 'complete' }).status, 'complete');
 
+    const scanned = outside('scanned');
+    const originalList = fs.readdirSync;
+    let scans = 0;
+    fs.readdirSync = function (directory, ...args) {
+      if (path.resolve(String(directory)) === scanned.root) scans++;
+      return originalList.call(this, directory, ...args);
+    };
+    try {
+      assert.equal(obligationBrief(scanned.store.read()).closing.docsReview.satisfied, true);
+      assert.equal(scans, 1, 'one evaluation lists the documentation once for all its comparisons');
+      fs.writeFileSync(path.join(scanned.root, 'README.md'), '# Added after triage\n');
+      assert.equal(obligationBrief(scanned.store.read()).closing.docsReview.satisfied, false, 'the next evaluation lists it again');
+    } finally {
+      fs.readdirSync = originalList;
+    }
+
     const tracked = outside('tracked');
     fs.writeFileSync(path.join(tracked.root, '.nightshift', 'features', 'idea.md'), '# Idea\n\nTracked after triage.\n');
     assert.equal(obligationBrief(tracked.store.read()).closing.docsReview.satisfied, false);

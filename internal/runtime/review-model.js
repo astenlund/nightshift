@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const { REVIEW_MODEL_PATH, bundledModel, normalizeModelText, projectModel } = require('../review-model');
 const { preservedPolicy, readPublicationJournal } = require('../review-model-publication');
-const { hash, projectFile } = require('./evidence');
+const { compareOnce, hash, projectFile } = require('./evidence');
 const { requireCondition, RunError, text } = require('./errors');
 
 function reviewModelOverride(agreement) {
@@ -34,7 +34,7 @@ function readEffectiveProjectModel(root) {
 
 function captureReviewModel(root, tasks) {
   try {
-    const project = readEffectiveProjectModel(root);
+    const project = compareOnce(JSON.stringify(['review-model', root]), () => readEffectiveProjectModel(root));
     const model = project ?? bundledModel();
 
     return {

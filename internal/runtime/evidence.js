@@ -79,11 +79,15 @@ function snapshotAdmits(root, relative) {
 }
 
 function fileSha256(root, relative) {
-  return readIdentities(root, [relative])[0].sha256;
+  return compareOnce(JSON.stringify(['sha256', root, relative]), () => readIdentities(root, [relative])[0].sha256);
 }
 
 // The worktree's object format, or null outside a Git worktree or when Git cannot report it.
 function gitObjectFormat(root) {
+  return compareOnce(JSON.stringify(['object-format', root]), () => readObjectFormat(root), format => format !== null);
+}
+
+function readObjectFormat(root) {
   const result = spawnSync('git', ['rev-parse', '--is-inside-work-tree', '--show-object-format'], { ...GIT_OPTIONS, cwd: root });
   if (result.error || result.status !== 0) return null;
   const [inside, format] = result.stdout.split('\n').map(line => line.trim());
@@ -92,16 +96,29 @@ function gitObjectFormat(root) {
 
 const OBJECT_ID = { sha1: /^[0-9a-f]{40}$/, sha256: /^[0-9a-f]{64}$/ };
 
-// Hash the captured bytes through the path's attributes. Omit the id if Git cannot report one.
+// Hash the observed bytes through the path's attributes. Omit the id if Git cannot report one, or if those bytes have to be read again and
+// the file cannot be read or no longer holds them.
 function transformedBlob(root, file, format) {
-  const result = spawnSync('git', ['hash-object', '--stdin', `--path=${file.path}`], { ...GIT_OPTIONS, cwd: root, encoding: 'buffer', input: file.bytes });
+  const bytes = file.bytes ?? observedAgain(file);
+  if (bytes === null) return null;
+  const result = spawnSync('git', ['hash-object', '--stdin', `--path=${file.path}`], { ...GIT_OPTIONS, cwd: root, encoding: 'buffer', input: bytes });
   if (result.error || result.status !== 0) return null;
   const id = result.stdout.toString('utf8').trim();
   return OBJECT_ID[format].test(id) ? id : null;
 }
 
+function observedAgain(file) {
+  try {
+    const bytes = fs.readFileSync(file.target);
+    return hash(bytes) === file.sha256 ? bytes : null;
+  } catch {
+    // The failure concerns this file only, so the other files of its batch keep their ids.
+    return null;
+  }
+}
+
 // Git reads the files from disk in the batch. When an id matches a candidate, keep it only if the write stamp still matches.
-// When the id falls outside the candidates, hash the captured bytes through the path's attributes in a separate Git process.
+// When the id falls outside the candidates, hash the observed bytes through the path's attributes in a separate Git process.
 function verifiedBlobs(root, files, format) {
   const verified = new Map();
   if (files.length === 0 || files.some(file => file.path.includes('\n'))) return verified;
@@ -120,35 +137,63 @@ function verifiedBlobs(root, files, format) {
   return verified;
 }
 
+// Each distinct path's raw sha256 and, when Git can verify it, its blob id, as a map in path order. Git processes a batch as a whole, so
+// the other files in a batch can change what it reports for one file. A comparison scope therefore shares ids only between requests for
+// the same files, and only when every present file has one. With tolerate, a file that cannot be read is left out, so that the other files
+// keep their ids.
+function blobIdentities(root, paths, format, tolerate = false) {
+  const files = [...new Set(paths)].sort();
+  const established = identities => identities.size === files.length && [...identities.values()].every(({ sha256, blob }) => !format || sha256 === null || blob !== undefined);
+  return compareOnce(JSON.stringify(['blobs', root, format, files]), () => readBlobIdentities(root, files, format, tolerate), established);
+}
+
 // Read each path's raw identity and verify blob ids in batches. Release each batch's buffers before reading the next batch.
-function blobIdentities(root, paths, format) {
-  if (!format) return { read: readIdentities(root, paths), blobs: new Map() };
-  const read = [];
-  const blobs = new Map();
+function readBlobIdentities(root, paths, format, tolerate) {
+  if (!format) return new Map(readIdentities(root, paths).map(file => [file.path, { sha256: file.sha256 }]));
+  const identities = new Map();
   let batch = [];
   let size = 0;
   const verify = () => {
-    for (const [file, id] of verifiedBlobs(root, batch, format)) blobs.set(file, id);
+    for (const [file, id] of verifiedBlobs(root, batch, format)) identities.get(file).blob = id;
     batch = [];
     size = 0;
   };
-  for (const relative of [...new Set(paths)].sort()) {
-    const [file] = readIdentities(root, [relative], format);
-    read.push({ path: file.path, sha256: file.sha256 });
+  for (const relative of paths) {
+    let file;
+    try {
+      file = observedFile(root, relative, format);
+    } catch (error) {
+      if (!tolerate) throw error;
+      continue;
+    }
+    identities.set(file.path, { sha256: file.sha256 });
     if (file.sha256 === null) continue;
     batch.push(file);
-    size += file.bytes.length;
+    size += file.size;
     if (size >= LIMITS.batchBytes) verify();
   }
   verify();
-  return { read, blobs };
+  return identities;
+}
+
+// One file's identity for a batch. A comparison scope shares it between batches without its bytes, so only the batch that read the file
+// holds them. A later batch opens the file again without reading it, because one file that Git cannot open fails the whole batch.
+function observedFile(root, relative, format) {
+  let read = null;
+  const observed = compareOnce(JSON.stringify(['observed', root, format, relative]), () => {
+    const [{ bytes, ...identity }] = readIdentities(root, [relative], format);
+    read = { ...identity, size: bytes?.length ?? 0, bytes };
+    return { ...identity, size: read.size };
+  });
+  if (read) return read;
+  if (observed.sha256 !== null) fs.closeSync(fs.openSync(observed.target, 'r'));
+  return observed;
 }
 
 // The digest covers each recorded blob id, so evidence cannot gain a normalized identity that its dispatch did not record.
 function snapshot(root, paths) {
   requireCondition(Array.isArray(paths) && paths.length > 0, 'empty-evidence', 'Snapshot requires artifact paths');
-  const { read, blobs } = blobIdentities(root, paths, gitObjectFormat(root));
-  const files = read.map(file => (blobs.has(file.path) ? { ...file, blob: blobs.get(file.path) } : file));
+  const files = [...blobIdentities(root, paths, gitObjectFormat(root))].map(([file, identity]) => ({ path: file, ...identity }));
   return { digest: hash(JSON.stringify(files)), files };
 }
 
@@ -158,12 +203,11 @@ const UNREADABLE = Symbol('unreadable');
 // The current sha256 of each distinct recorded path, null for a missing file. With tolerate, an unreadable entry maps to
 // UNREADABLE instead of throwing, so it counts as changed without stopping the comparison of other paths.
 function currentSha256(root, files, tolerate = false) {
-  const paths = [...new Set(files.map(file => file.path))];
-  if (!tolerate) return new Map(readIdentities(root, paths).map(file => [file.path, file.sha256]));
-  return new Map(paths.map(relative => {
+  return new Map([...new Set(files.map(file => file.path))].sort().map(relative => {
     try {
-      return [relative, readIdentities(root, [relative])[0].sha256];
-    } catch {
+      return [relative, fileSha256(root, relative)];
+    } catch (error) {
+      if (!tolerate) throw error;
       // Whatever stops the read, the recorded identity cannot be matched.
       return [relative, UNREADABLE];
     }
@@ -178,12 +222,12 @@ function byteChanges(root, files, current = currentSha256(root, files)) {
 }
 
 // Verify the blob ids for the changed files with one object-format query and one hash per batch. Run a separate hash for each file
-// whose batched id falls outside its candidates. A file whose id cannot be verified stays out of the result.
-function currentBlobs(root, candidates) {
+// whose batched id falls outside its candidates. A file whose id cannot be verified has no id in the result, nor, with tolerate, one that cannot be read.
+function currentBlobs(root, candidates, tolerate = false) {
   if (candidates.length === 0) return new Map();
   const format = gitObjectFormat(root);
   if (!format) return new Map();
-  return blobIdentities(root, candidates.map(file => file.path), format).blobs;
+  return new Map([...blobIdentities(root, candidates.map(file => file.path), format, tolerate)].map(([file, { blob }]) => [file, blob]));
 }
 
 // The candidates Git would commit with their recorded content, as after a line-ending renormalization or a rewrite a clean filter removes.
@@ -255,26 +299,29 @@ function freshAll(root, evidences) {
   });
   let blobs = new Map();
   try {
-    blobs = currentBlobs(root, decided.filter(Array.isArray).flat());
+    blobs = currentBlobs(root, decided.filter(Array.isArray).flat(), true);
   } catch {
     // A candidate that became unreadable after the byte comparison stays unverified, which never counts as unchanged.
   }
   return decided.map(result => (Array.isArray(result) ? result.every(file => blobs.get(file.path) === file.blob) : result));
 }
 
-// Comparison results live only for one synchronous status evaluation. Never reuse them across operations or writes.
+// Comparison results, and the file and Git reads behind them, live only for one synchronous status evaluation. Never reuse them across
+// operations or writes.
 const comparisonScope = new AsyncLocalStorage();
 
 function withEvidenceComparisons(callback) {
   return comparisonScope.run(new Map(), callback);
 }
 
-// One evaluation's result for a key, computed once within the comparison scope and every time outside it.
-function compareOnce(key, compute) {
+// One evaluation's result for a key, computed once within the comparison scope and every time outside it. A result that is not
+// established, such as that of a Git process that failed, is not kept, so the next comparison computes its own.
+function compareOnce(key, compute, established = () => true) {
   const cache = comparisonScope.getStore();
-  if (!cache) return compute();
-  if (!cache.has(key)) cache.set(key, compute());
-  return cache.get(key);
+  if (cache?.has(key)) return cache.get(key);
+  const result = compute();
+  if (established(result)) cache?.set(key, result);
+  return result;
 }
 
 // A snapshot of the whole reviewable project inventory, in the form a review's context snapshot takes.
@@ -347,8 +394,18 @@ function inventoryVisible(root, file) {
 }
 
 function projectInventory(root, excluded = [], included = []) {
+  return [...compareOnce(JSON.stringify(['inventory', root, excluded, included]), () => readInventory(root, excluded, included))];
+}
+
+// The files that Git lists in the project, tracked or not, before any review's exclusions and inclusions.
+function listedFiles(root) {
   const result = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, windowsHide: true, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 30000 });
   requireCondition(!result.error && result.status === 0, 'inventory-failed', result.error?.message ?? result.stderr);
+  return result.stdout.split('\0').filter(file => file && !UNINVENTORIED_DIRECTORIES.some(directory => file.startsWith(directory)));
+}
+
+function readInventory(root, excluded, included) {
+  const visible = compareOnce(JSON.stringify(['listed-files', root]), () => listedFiles(root));
   const identities = new Map();
   const identity = file => {
     if (!identities.has(file)) identities.set(file, fileIdentity(root, file));
@@ -360,7 +417,6 @@ function projectInventory(root, excluded = [], included = []) {
     return entry.key;
   }));
   const selected = new Map();
-  const visible = result.stdout.split('\0').filter(file => file && !UNINVENTORIED_DIRECTORIES.some(directory => file.startsWith(directory)));
   for (const file of visible) {
     const key = identity(file).key;
     if (!exclusions.has(key) && !selected.has(key)) selected.set(key, file);

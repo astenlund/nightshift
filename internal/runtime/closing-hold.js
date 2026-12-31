@@ -71,7 +71,7 @@ function assessmentSawPath(root, review, file) {
     return false;
   }
   if (evidence.some(item => (item.includedPaths ?? []).includes(file))) return true;
-  return compareOnce(JSON.stringify(['inventory-visible', root, file]), () => inventoryVisible(root, file)) === true;
+  return compareOnce(JSON.stringify(['inventory-visible', root, file]), () => inventoryVisible(root, file), visible => visible !== null) === true;
 }
 
 // Whether one assessment of a task settles the outside-documentation set: a complete, fresh code assessment covering its dimensions, whose

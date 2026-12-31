@@ -3,10 +3,11 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const childProcess = require('node:child_process');
+const { createHash } = require('node:crypto');
 const test = require('node:test');
 const { applicability, differences, identity } = require('../internal/runtime/applicability');
-const { inventorySnapshot, snapshot } = require('../internal/runtime/evidence');
+const { hash, inventorySnapshot, snapshot } = require('../internal/runtime/evidence');
 const { validateReport } = require('../internal/runtime/review-receipt');
 
 function fixture(t) {
@@ -14,7 +15,7 @@ function fixture(t) {
   fs.mkdirSync(parent, { recursive: true });
   const root = fs.mkdtempSync(path.join(parent, 'case-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const git = spawnSync('git', ['init', '--quiet'], { cwd: root, windowsHide: true });
+  const git = childProcess.spawnSync('git', ['init', '--quiet'], { cwd: root, windowsHide: true });
   assert.equal(git.status, 0);
   fs.writeFileSync(path.join(root, 'source.txt'), 'original source');
   fs.writeFileSync(path.join(root, 'context.txt'), 'original context');
@@ -216,6 +217,369 @@ test('comparison reuse is bounded to one evaluation and cannot hide subsequent f
   assert.equal(reads, 1);
   fs.writeFileSync(path.join(f.root, 'source.txt'), 'later');
   assert.deepEqual(withEvidenceComparisons(() => changedPaths(f.root, f.review.snapshot)), ['source.txt']);
+});
+
+test('the assessments of one evaluation share one read of the review policy, and the next one notices a changed policy', t => {
+  // Arrange: snapshots that leave the policy file out, so that only the comparison of review models reads it.
+  const f = fixture(t);
+  const { withEvidenceComparisons } = require('../internal/runtime/evidence');
+  const { captureReviewModel } = require('../internal/runtime/review-model');
+  const policyPath = '.nightshift/REVIEW.md';
+  const policy = path.join(f.root, policyPath);
+  fs.mkdirSync(path.dirname(policy));
+  fs.writeFileSync(policy, 'project policy');
+  const assess = (kind, requestId) => {
+    const captured = () => inventorySnapshot(f.root, ['context.txt', policyPath]);
+    return { ...f.review, kind, requestId, snapshot: captured(), contextSnapshot: captured(), reviewModel: { current: captureReviewModel(f.root, []) } };
+  };
+  const assessments = [assess('code', 'lead'), assess('docs', 'documentation')];
+  const compare = () => assessments.map(review => applicability(f.root, review, f.tasks[0], { kind: 'code', reviews: assessments }).changedPaths);
+  const originalRead = fs.readFileSync;
+  let reads = 0;
+  t.after(() => { fs.readFileSync = originalRead; });
+  fs.readFileSync = function (file, ...args) {
+    if (path.resolve(String(file)) === policy) reads++;
+    return originalRead.call(this, file, ...args);
+  };
+
+  // Act
+  const shared = withEvidenceComparisons(compare);
+
+  // Assert
+  assert.deepEqual(shared, [[], []]);
+  assert.equal(reads, 1);
+  fs.writeFileSync(policy, 'changed policy');
+  assert.deepEqual(withEvidenceComparisons(compare), [[policyPath], [policyPath]]);
+});
+
+test('a Git process that fails for one assessment of a deleted file leaves the next assessment its own answer', t => {
+  // Arrange: no inventory lists the file, so only Git can say whether an assessment saw that it is absent.
+  const f = fixture(t);
+  const { withEvidenceComparisons } = require('../internal/runtime/evidence');
+  const { settlesHold } = require('../internal/runtime/closing-hold');
+  const { DIMENSIONS } = require('../internal/runtime/lifecycle');
+  Object.assign(f.review, { revision: 1, status: 'complete', strength: 'strong', independent: true, broad: true, coverageEvidence: 'Whole change', attributionVerified: true, dimensions: DIMENSIONS.code });
+  const task = Object.assign(f.tasks[0], { kind: 'code', reviews: [f.review], findings: [] });
+  const state = { root: f.root, status: 'running', tasks: [task], workers: [] };
+  const settles = () => settlesHold(f.root, state, task, f.review, ['deleted.txt']);
+  const previous = process.env.GIT_CONFIG_COUNT;
+  const restore = () => {
+    if (previous === undefined) delete process.env.GIT_CONFIG_COUNT;
+    else process.env.GIT_CONFIG_COUNT = previous;
+  };
+  t.after(restore);
+
+  // Act
+  const answers = withEvidenceComparisons(() => {
+    process.env.GIT_CONFIG_COUNT = 'invalid-count';
+    const failed = settles();
+    restore();
+    return [failed, settles()];
+  });
+
+  // Assert
+  assert.deepEqual(answers, [false, true]);
+});
+
+const gitBlobId = content => createHash('sha1').update(`blob ${Buffer.byteLength(content)}\0`).update(content).digest('hex');
+
+const TIMED_OUT = { status: null, stdout: '', stderr: '', error: Object.assign(new Error('Git timed out'), { code: 'ETIMEDOUT' }) };
+
+// A project whose two files had only their line endings rewritten since three snapshots, so that every comparison asks Git for blob ids,
+// and a fresh copy of the evidence module that records its Git processes. A test sets `git.intercept` to answer a process itself.
+function rewrittenProject(t) {
+  const f = fixture(t);
+  const modulePath = require.resolve('../internal/runtime/evidence');
+  const loaded = require.cache[modulePath];
+  const originalSpawn = childProcess.spawnSync;
+  const git = { commands: [], intercept: () => undefined };
+  childProcess.spawnSync = (file, args, options) => {
+    git.commands.push([args[0], ...args.filter(value => value === '--stdin-paths')].join(' '));
+    return git.intercept(args, options) ?? originalSpawn(file, args, options);
+  };
+  delete require.cache[modulePath];
+  const evidence = require(modulePath);
+  t.after(() => {
+    childProcess.spawnSync = originalSpawn;
+    require.cache[modulePath] = loaded;
+  });
+  assert.equal(originalSpawn('git', ['config', 'core.autocrlf', 'input'], { cwd: f.root, windowsHide: true }).status, 0);
+  for (const name of ['source.txt', 'context.txt']) fs.writeFileSync(path.join(f.root, name), name + '\nsecond line\n');
+  const whole = inventorySnapshot(f.root);
+  const partial = inventorySnapshot(f.root, ['context.txt']);
+  const [source, context] = ['source.txt', 'context.txt'].map(name => snapshot(f.root, [name]));
+  for (const name of ['source.txt', 'context.txt']) fs.writeFileSync(path.join(f.root, name), name + '\r\nsecond line\r\n');
+  return { root: f.root, evidence, git, whole, partial, source, context };
+}
+
+test('different snapshots share each file read and Git process of one evaluation, and the next one reads the files again', t => {
+  // Arrange
+  const f = rewrittenProject(t);
+  const { withEvidenceComparisons, changedPaths, freshAll } = f.evidence;
+  const { whole, partial, source: declared } = f;
+  const originalRead = fs.readFileSync;
+  const reads = new Map();
+  t.after(() => { fs.readFileSync = originalRead; });
+  fs.readFileSync = function (file, ...args) {
+    if (path.dirname(String(file)) === f.root) reads.set(path.basename(file), (reads.get(path.basename(file)) ?? 0) + 1);
+    return originalRead.call(this, file, ...args);
+  };
+  const compare = () => [changedPaths(f.root, whole), changedPaths(f.root, partial), changedPaths(f.root, whole), freshAll(f.root, [declared, whole])];
+  f.git.commands.length = 0;
+
+  // Act
+  const shared = withEvidenceComparisons(compare);
+
+  // Assert: one read for the raw bytes and one for the blob id of each file, one object-format query, one file list for both selections of
+  // files, and one hash batch for each distinct set of changed files.
+  assert.deepEqual(shared, [[], [], [], [true, true]]);
+  assert.deepEqual(Object.fromEntries(reads), { 'source.txt': 2, 'context.txt': 2 });
+  assert.deepEqual([...f.git.commands].sort(), ['hash-object --stdin-paths', 'hash-object --stdin-paths', 'ls-files', 'rev-parse']);
+  assert.deepEqual(compare(), shared, 'the same comparisons without sharing give the same answers');
+  fs.writeFileSync(path.join(f.root, 'source.txt'), 'later');
+  fs.writeFileSync(path.join(f.root, 'added.txt'), 'added');
+  assert.deepEqual(withEvidenceComparisons(compare), [['added.txt', 'source.txt'], ['added.txt', 'source.txt'], ['added.txt', 'source.txt'], [false, false]]);
+});
+
+test('unchanged spec inputs share the read of an inventory comparison and start no hash process, and an unreadable one has no answer', t => {
+  // Arrange
+  const f = rewrittenProject(t);
+  const modulePath = require.resolve('../internal/runtime/applicability');
+  const loaded = require.cache[modulePath];
+  delete require.cache[modulePath];
+  const { differences: compareInputs } = require(modulePath);
+  const source = path.join(f.root, 'source.txt');
+  const originalRead = fs.readFileSync;
+  let reads = 0;
+  t.after(() => {
+    fs.readFileSync = originalRead;
+    require.cache[modulePath] = loaded;
+  });
+  for (const name of ['source.txt', 'context.txt']) fs.writeFileSync(path.join(f.root, name), name + '\nsecond line\n');
+  fs.readFileSync = function (file, ...args) {
+    if (path.resolve(String(file)) === source) reads++;
+    return originalRead.call(this, file, ...args);
+  };
+  f.git.commands.length = 0;
+
+  // Act
+  const compared = f.evidence.withEvidenceComparisons(() => [f.whole, f.source, structuredClone(f.source)].map(evidence => compareInputs(f.root, evidence)));
+
+  // Assert
+  assert.deepEqual(compared, [[], [], []]);
+  assert.equal(reads, 1);
+  assert.deepEqual(f.git.commands, ['ls-files']);
+  fs.rmSync(source);
+  assert.deepEqual(compareInputs(f.root, f.source), ['source.txt']);
+  fs.mkdirSync(source);
+  assert.equal(compareInputs(f.root, f.source), null);
+});
+
+test('a file that Git cannot hash changes no other answer of the evaluation, in any order of comparisons', t => {
+  // Arrange: both files have recorded blob ids, then a line-ending rewrite changes only the bytes of one, and the filter of the other fails.
+  const f = fixture(t);
+  const { withEvidenceComparisons, changedPaths, fresh } = require('../internal/runtime/evidence');
+  const git = (args, input) => childProcess.spawnSync('git', args, { cwd: f.root, windowsHide: true, encoding: 'utf8', input });
+  const configure = (...args) => assert.equal(git(['config', ...args]).status, 0);
+  fs.writeFileSync(path.join(f.root, '.gitattributes'), 'source.txt text eol=lf\ncontext.txt -text filter=failing\n');
+  fs.writeFileSync(path.join(f.root, 'source.txt'), 'line\n');
+  const whole = inventorySnapshot(f.root);
+  const single = snapshot(f.root, ['source.txt']);
+  assert.ok(whole.files.every(file => file.blob));
+  fs.writeFileSync(path.join(f.root, 'source.txt'), 'line\r\n');
+  fs.writeFileSync(path.join(f.root, 'context.txt'), 'edited context');
+  configure('filter.failing.clean', 'exit 1');
+  configure('filter.failing.required', 'true');
+  const batch = git(['hash-object', '--stdin-paths'], 'context.txt\nsource.txt\n');
+  assert.match(batch.stderr, /context[.]txt: clean filter 'failing' failed/);
+  const broad = () => changedPaths(f.root, whole);
+  const narrow = () => fresh(f.root, single);
+  const separate = { broad: broad(), narrow: narrow() };
+
+  // Act
+  const broadFirst = withEvidenceComparisons(() => ({ broad: broad(), narrow: narrow() }));
+  const narrowFirst = withEvidenceComparisons(() => ({ narrow: narrow(), broad: broad() }));
+
+  // Assert
+  assert.deepEqual(separate, { broad: ['context.txt', 'source.txt'], narrow: true });
+  assert.deepEqual(broadFirst, separate);
+  assert.deepEqual(narrowFirst, separate);
+});
+
+const batchedFiles = (args, options) => (args.includes('--stdin-paths') ? options.input.trim().split('\n') : []);
+
+for (const [problem, answer] of [
+  ['cannot complete', () => TIMED_OUT],
+  // As when an optional filter gives up on one file and Git hashes the rest of the batch unfiltered.
+  ['hashes without a filter', files => ({ status: 0, stdout: files.map(file => gitBlobId(file + '\r\nsecond line\r\n') + '\n').join('') })],
+]) {
+  test(`a batch that Git ${problem} neither changes nor takes the answer for one of its files alone`, t => {
+    // Arrange: only a batch of both files has the problem.
+    const f = rewrittenProject(t);
+    const { withEvidenceComparisons, fresh, freshAll } = f.evidence;
+    f.git.intercept = (args, options) => {
+      const files = batchedFiles(args, options);
+      return files.length > 1 ? answer(files) : undefined;
+    };
+    const narrow = () => [fresh(f.root, f.source), fresh(f.root, f.context)];
+    const grouped = () => freshAll(f.root, [f.source, f.context]);
+    const separate = { narrow: narrow(), grouped: grouped() };
+
+    // Act
+    const narrowFirst = withEvidenceComparisons(() => ({ narrow: narrow(), grouped: grouped() }));
+    const groupedFirst = withEvidenceComparisons(() => ({ grouped: grouped(), narrow: narrow() }));
+
+    // Assert
+    assert.deepEqual(separate, { narrow: [true, true], grouped: [false, false] });
+    assert.deepEqual(narrowFirst, separate);
+    assert.deepEqual(groupedFirst, separate);
+  });
+}
+
+for (const [failure, matches, result] of [
+  ['an object-format query that times out', args => args[0] === 'rev-parse', TIMED_OUT],
+  ['an object-format query that Git refuses', args => args[0] === 'rev-parse', { status: 128, stdout: '', stderr: 'fatal: unknown error occurred while reading the configuration files' }],
+  ['a hash batch that times out', args => args.includes('--stdin-paths'), TIMED_OUT],
+]) {
+  test(`${failure} once decides no later comparison of the evaluation`, t => {
+    // Arrange
+    const f = rewrittenProject(t);
+    const { withEvidenceComparisons, fresh } = f.evidence;
+    const compare = () => {
+      let failed = false;
+      f.git.intercept = args => {
+        if (failed || !matches(args)) return undefined;
+        failed = true;
+        return result;
+      };
+      return [fresh(f.root, f.source), fresh(f.root, f.source), fresh(f.root, f.context)];
+    };
+    const separate = compare();
+
+    // Act
+    const shared = withEvidenceComparisons(compare);
+
+    // Assert
+    assert.deepEqual(separate, [false, true, true]);
+    assert.deepEqual(shared, separate);
+  });
+}
+
+// The project of rewrittenProject with a clean filter that removes spaces from both files, so that their ids lie outside the ids of their
+// own bytes and Git hashes each file separately after the batch.
+function filteredProject(t) {
+  const f = rewrittenProject(t);
+  const configured = childProcess.spawnSync('git', ['config', 'filter.spaces.clean', "tr -d ' '"], { cwd: f.root, windowsHide: true });
+  assert.equal(configured.status, 0);
+  fs.writeFileSync(path.join(f.root, '.gitattributes'), 'source.txt -text filter=spaces\ncontext.txt -text filter=spaces\n');
+  const names = ['source.txt', 'context.txt'];
+  for (const name of names) fs.writeFileSync(path.join(f.root, name), 'a b\n');
+  const [source, context] = names.map(name => f.evidence.snapshot(f.root, [name]));
+  for (const name of names) fs.writeFileSync(path.join(f.root, name), 'a  b\n');
+  return { ...f, source, context };
+}
+
+test('a file that Git could not hash separately leaves no part of that comparison to a later one', t => {
+  // Arrange: the first comparison fails for source.txt, and the second one fails for context.txt.
+  const f = filteredProject(t);
+  const { withEvidenceComparisons, freshAll } = f.evidence;
+  const compare = () => {
+    const failing = ['--path=source.txt', '--path=context.txt'];
+    f.git.intercept = args => {
+      if (!args.includes(failing[0])) return undefined;
+      failing.shift();
+      return TIMED_OUT;
+    };
+    const grouped = () => freshAll(f.root, [f.source, f.context]);
+    return [grouped(), grouped(), grouped()];
+  };
+  const separate = compare();
+
+  // Act
+  const shared = withEvidenceComparisons(compare);
+
+  // Assert
+  assert.deepEqual(separate, [[false, true], [true, false], [true, true]]);
+  assert.deepEqual(shared, separate);
+});
+
+test('a file that cannot be read again after a failed batch leaves the other files of the next batch their ids', t => {
+  // Arrange: the first batch times out after both files were read, and source.txt cannot be read again for its separate hash.
+  const f = filteredProject(t);
+  const { withEvidenceComparisons, freshAll } = f.evidence;
+  const originalRead = fs.readFileSync;
+  t.after(() => { fs.readFileSync = originalRead; });
+  let failed = false;
+  f.git.intercept = args => {
+    if (failed || !args.includes('--stdin-paths')) return undefined;
+    failed = true;
+    fs.readFileSync = function (file, ...args) {
+      if (path.basename(String(file)) === 'source.txt') throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+      return originalRead.call(this, file, ...args);
+    };
+    return TIMED_OUT;
+  };
+  const grouped = () => freshAll(f.root, [f.source, f.context]);
+
+  // Act
+  const results = withEvidenceComparisons(() => {
+    const locked = [grouped(), grouped()];
+    fs.readFileSync = originalRead;
+    return [...locked, grouped()];
+  });
+
+  // Assert
+  assert.deepEqual(results, [[false, false], [false, true], [true, true]]);
+});
+
+for (const [observation, observe] of [
+  ['compared the bytes of', f => f.evidence.fresh(f.root, f.current)],
+  ['asked Git about', f => f.evidence.fresh(f.root, f.source)],
+]) {
+  test(`a file that gets locked after the evaluation ${observation} it changes the answer for no other file`, t => {
+    // Arrange: the lock stops reads by this process and by Git.
+    const f = rewrittenProject(t);
+    const { withEvidenceComparisons, changedPaths, freshAll } = f.evidence;
+    f.current = f.evidence.snapshot(f.root, ['source.txt']);
+    const original = { readFileSync: fs.readFileSync, openSync: fs.openSync };
+    t.after(() => Object.assign(fs, original));
+    const lock = () => {
+      for (const name of Object.keys(original)) {
+        fs[name] = function (file, ...args) {
+          if (path.basename(String(file)) === 'source.txt') throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+          return original[name].call(this, file, ...args);
+        };
+      }
+      f.git.intercept = (args, options) => (batchedFiles(args, options).includes('source.txt') ? { status: 128, stdout: '', stderr: 'fatal: could not open' } : undefined);
+    };
+    const compare = () => ({ grouped: freshAll(f.root, [f.source, f.context]), inventory: changedPaths(f.root, f.whole) });
+
+    // Act
+    const shared = withEvidenceComparisons(() => {
+      const before = observe(f);
+      lock();
+      return { before, ...compare() };
+    });
+
+    // Assert
+    assert.deepEqual(shared, { before: true, grouped: [false, true], inventory: null });
+    assert.deepEqual(compare(), { grouped: [false, true], inventory: null }, 'the same comparisons without sharing give the same answers');
+  });
+}
+
+test('an unreadable entry stays changed however many comparisons of one evaluation read it', t => {
+  // Arrange
+  const f = fixture(t);
+  const { withEvidenceComparisons, changedPaths, freshAll } = require('../internal/runtime/evidence');
+  const whole = inventorySnapshot(f.root);
+  fs.unlinkSync(path.join(f.root, 'source.txt'));
+  fs.mkdirSync(path.join(f.root, 'source.txt'));
+
+  // Act
+  const results = withEvidenceComparisons(() => [freshAll(f.root, [f.review.snapshot]), changedPaths(f.root, whole), changedPaths(f.root, whole), freshAll(f.root, [whole])]);
+
+  // Assert
+  assert.deepEqual(results, [[false], null, null, [false]]);
 });
 
 test('private-copy integrity accepts directory casing aliases but refuses duplicate identities and additions', t => {

@@ -2,7 +2,7 @@
 
 const { isDeepStrictEqual } = require('node:util');
 const { requireCondition } = require('./errors');
-const { changedPaths, fileIdentity, fresh, hash, projectFile, snapshot } = require('./evidence');
+const { changedPaths, fileIdentity, fileSha256, fresh, hash, projectFile } = require('./evidence');
 const { governingArtifacts, ignoresDocumentationPaths, partitionDocumentationChanges } = require('./documentation-paths');
 const { reviewModelChange, reviewModelInputChange } = require('./review-model');
 const { isFreshAssessment } = require('./workers');
@@ -100,7 +100,8 @@ function differences(root, evidence) {
   if (new Set(evidence.files.map(file => file?.path)).size !== evidence.files.length || evidence.files.some(file => typeof file?.path !== 'string' || file.sha256 !== null && !/^[a-f0-9]{64}$/.test(file.sha256))) return null;
   if (evidence.inventory === true) return changedPaths(root, evidence);
   try {
-    snapshot(root, evidence.files.map(file => file.path));
+    // An input that cannot be read leaves no answer, while fresh would only count it as changed.
+    for (const file of evidence.files) fileSha256(root, file.path);
     return evidence.files.filter(file => !fresh(root, { files: [file], digest: hash(JSON.stringify([file])) })).map(file => file.path).sort();
   } catch {
     return null;

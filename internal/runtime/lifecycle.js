@@ -7,7 +7,7 @@ const { PURPOSES, assessmentRole, inFlightAssessment, isFreshAssessment, lineage
 const { isDeepStrictEqual } = require('node:util');
 
 const { RunError, requireCondition, text } = require('./errors');
-const { withEvidenceComparisons, changedPaths, fileSha256, fresh, freshAll, hash, inventorySnapshot, outsideGitWorktree, projectFile, projectInventory, snapshot, snapshotAdmits } = require('./evidence');
+const { withEvidenceComparisons, compareOnce, changedPaths, fileSha256, fresh, freshAll, hash, inventorySnapshot, outsideGitWorktree, projectFile, projectInventory, snapshot, snapshotAdmits } = require('./evidence');
 const { exhaustedLimit } = require('./limits');
 const { CLOSING_TARGET, unknownActionMessage } = require('./actions');
 const { closureRoute, finishesAssessment, latestOnSession, lineageRoute } = require('./continuation');
@@ -220,7 +220,7 @@ function documentationBaseline(root) {
 function changedDocumentationPaths(root, baseline) {
   try {
     const recorded = new Map(baseline.files.map(file => [file.path, file.sha256]));
-    const present = new Map(identitiesOnDisk(root, documentationFilesOnDisk(root)).map(file => [file.path, file.sha256]));
+    const present = new Map(identitiesOnDisk(root, compareOnce(JSON.stringify(['documentation-files', root]), () => documentationFilesOnDisk(root))).map(file => [file.path, file.sha256]));
     return [...new Set([...recorded.keys(), ...present.keys()])].filter(file => recorded.get(file) !== present.get(file)).sort();
   } catch {
     return null;
