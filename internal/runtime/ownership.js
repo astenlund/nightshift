@@ -22,7 +22,7 @@ function processIdentity(value) {
   return value && Number.isSafeInteger(value.pid) && value.pid > 0 && typeof value.created === 'string' && value.created.length > 0 && typeof value.name === 'string' && value.name.length > 0;
 }
 
-// Returns the observed controller process, or a null process with the reason; inspectionFailed tells a failed inspection from an established absence.
+// Returns the observed controller process, or a null process with the reason it was not observed.
 function observeController(root, actor, dependencies = {}) {
   requireCondition(identity(actor), 'invalid-controller', 'A supported host and actual nonempty session identity are required');
   let observed = null;
@@ -32,12 +32,12 @@ function observeController(root, actor, dependencies = {}) {
     // The observation is an owner record, a not-found observation that may name where the ancestry broke, or null.
     observed = (dependencies.nativeOwner ?? processes.observeNativeOwner)(actor.host, root, options);
     const alive = processIdentity(observed) && (dependencies.ownerAlive ?? processes.ownerAlive)(observed, root, options);
-    if (alive === true) return { process: { pid: observed.pid, created: observed.created, name: observed.name }, reason: null, inspectionFailed: false };
+    if (alive === true) return { process: { pid: observed.pid, created: observed.created, name: observed.name }, reason: null };
   } catch {
     // A failed native observation never grants controller authority.
   }
 
-  return { process: null, reason: unobservedReason(observed, inspectionFailure), inspectionFailed: inspectionFailure !== null };
+  return { process: null, reason: unobservedReason(observed, inspectionFailure) };
 }
 
 function unobservedReason(observed, inspectionFailure) {
@@ -63,9 +63,9 @@ function assertControllerClaim(state, request, dependencies) {
     requireCondition(observation.process, 'review-owner-unavailable', observation.reason);
     return controllerClaim(request.actor, observation, state.revision + 1);
   }
-  // A saved claim may still be valid when only the inspection failed, so that refusal names the failure instead of asking for a new claim.
-  requireCondition(!observation.inspectionFailed, 'controller-claim-required', observation.reason);
-  requireCondition(observation.process && isDeepStrictEqual(state.controllerClaim?.controller, request.actor) && isDeepStrictEqual(state.controllerClaim?.process, observation.process), 'controller-claim-required', 'Obtain a successful claim-controller in this turn before engineering; a missing, failed or previous process claim grants no work');
+  // Without an observed process a new claim fails for the same reason, so the refusal names that reason instead of asking for one.
+  requireCondition(observation.process, 'controller-claim-required', observation.reason);
+  requireCondition(isDeepStrictEqual(state.controllerClaim?.controller, request.actor) && isDeepStrictEqual(state.controllerClaim?.process, observation.process), 'controller-claim-required', 'Obtain a successful claim-controller in this turn before engineering; a missing, failed or previous process claim grants no work');
 }
 
 function readTermination(root, worker, state) {

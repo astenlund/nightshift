@@ -150,6 +150,7 @@ test('a claim whose ancestry reaches an exited parent names the cause and grants
   assert.equal(plain.controllerReady, false);
   assert.equal(plainReason, 'The current native controller process could not be positively identified and observed alive');
   assert.equal(refused.code, 'controller-claim-required');
+  assert.equal(refused.message, claim.reason);
   assert.equal(created.code, 'controller-claim-unavailable');
   assert.match(created.message, /exited parent above sh\.exe/);
 });
@@ -168,7 +169,7 @@ test('a failed process inspection names its cause in claims and refusals and gra
   assert.match(claim.reason, /process inspection failed \(timed out after 30000 ms\); a failed inspection grants no work, and the request can be retried$/);
   assert.equal((await f.call({ action: 'claim-controller' }, source)).controllerReady, true);
 
-  // A saved claim may still be valid when only the inspection failed, so the refusal names the failure instead of asking for a new claim.
+  // A saved claim may still be valid when no process was observed, so the refusal names the reason instead of asking for a new claim.
   const revision = f.store.read().revision;
   for (const dependencies of [lookupFails, livenessFails]) {
     const refused = await f.call({ action: 'start-task', taskId: 'change' }, source, dependencies).catch(error => error);
@@ -176,10 +177,13 @@ test('a failed process inspection names its cause in claims and refusals and gra
     assert.match(refused.message, /^The current native controller process could not be observed because process inspection failed \((timed out after 30000 ms|PowerShell exited with code 1: Get-CimInstance failed)\)/);
     assert.doesNotMatch(refused.message, /Obtain a successful claim-controller/);
   }
-  // Without a reported cause the refusal keeps asking for a claim.
   const unexplained = await f.call({ action: 'start-task', taskId: 'change' }, source, { ownerAlive: () => null }).catch(error => error);
   assert.equal(unexplained.code, 'controller-claim-required');
-  assert.match(unexplained.message, /^Obtain a successful claim-controller/);
+  assert.equal(unexplained.message, 'The current native controller process could not be positively identified and observed alive');
+  // An observed process that the saved claim does not name needs a new claim.
+  const replaced = await f.call({ action: 'start-task', taskId: 'change' }, source, { nativeOwner: () => ({ ...originalProcess, created: 'replacement-incarnation' }) }).catch(error => error);
+  assert.equal(replaced.code, 'controller-claim-required');
+  assert.match(replaced.message, /^Obtain a successful claim-controller/);
   assert.equal(f.store.read().revision, revision);
 
   await f.call({ action: 'start-task', taskId: 'change' });
