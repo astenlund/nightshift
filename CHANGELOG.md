@@ -4,6 +4,15 @@ Release notes for the Nightshift plugin, newest first. The plugin manifests carr
 
 The entries through 3.3.3 were moved here from the README on 2026-10-05 and split by version. A version without an entry had no notes recorded there.
 
+## 4.0.3
+
+- This release removes the functions in `progress.js` that 4.0.0 left unused when it deleted the reminder accounting of 3.3.x. The runtime stops adding progress bindings to new closing records and to the closing reviews, findings and checks that it records. The update leaves null bindings already saved on earlier closing records and their evidence in place. The check that refuses work on a replaced closing record stays. The runtime also no longer reads original review inputs from a folder of each dispatch, a form that no release 4 writes, and it no longer holds the refusal `unsupported-continuation`, which an earlier check made unreachable.
+- The repair rules that apply to every record of release 4 no longer depend on the field `minorClosureAtFreshGate`. New records still carry the field, because releases 4.0.0 to 4.0.2 judge a record without it by an earlier rule.
+- When 4.0.3 dispatches a review on a closing record created by release 4.0.0, 4.0.1 or 4.0.2, it copies the record's null progress binding to the worker. Earlier releases compare those values when they import the review. The copy prevents a mismatch on the current closing record that could make 4.0.2 save a false hold.
+- The release keeps the closing occurrence check and preserves the binding that earlier releases compare on the current closing record. What the checks of a settled record accept and refuse is unchanged. The rule identity therefore stays `settled-record-verdict-5`, and an update judges no settled record again for this reason.
+- Instruction words decreased from 58,410 to 58,342 by the [fortnightly count](.nightshift/reports/assessment-worklist-20261018.md#fortnightly-check).
+- Deterministic tests cover closing, repair, relevance and continuation. They also cover retrying an import that 4.0.2 recorded and preserving the closing record's binding on the worker when the record has one.
+
 ## 4.0.2
 
 - After a repair, the controller now starts the fresh reviewer at the same time as each reviewer that owes a check of the repair. Until now the fresh reviewer waited until the resumed one had finished, so a repair cycle that resumed a reviewer took the time of both. Because reviewers can now run at the same time, the runtime refuses a second fresh reviewer of one kind for the same work with the new code `fresh-review-started` while the first one runs, or when the dispatch of the first one was registered after the revision that the request names. The new order holds for repairs of every severity: the exception of 3.3.45, by which a batch of only minor repairs resumed nobody, ends. Each reviewer is resumed at most once to check repairs.

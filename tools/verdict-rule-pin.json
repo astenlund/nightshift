@@ -1,5 +1,5 @@
 {
   "rule": "settled-record-verdict-5",
-  "digest": "44893414810fb8353ccf59c7c32bb04d9590cd413456ab0bb9fce4de2eb3f428",
-  "statement": null
+  "digest": "c74443def7b8b3e1d6d6daeb8722bd024fede34110774dd10c25964da6af31ef",
+  "statement": "The release keeps the closing occurrence check and preserves the binding that earlier releases compare on the current closing record. What the checks of a settled record accept and refuse is unchanged."
 }
