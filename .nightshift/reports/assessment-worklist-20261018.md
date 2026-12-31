@@ -12,9 +12,8 @@ Working list from the [Nightshift Assessment](assessment-20261018.md) of 2026-10
 
 **Current:** the open steps run in this order:
 
-1. [Remove the progress and legacy-input code that the store v4 cut left unreachable](../QUICK_WINS.md#remove-the-progress-and-legacy-input-code-that-the-store-v4-cut-left-unreachable).
-2. Step 3b.
-3. Step 6.
+1. Step 3b.
+2. Step 6.
 
 Step 2 has only measurement and one part of the review prompt left. It runs beside the sequence, and no other step waits for it. Step 7 comes last, and only if its condition is met. Some work has no place in the order:
 
@@ -42,6 +41,7 @@ A note that places a backlog entry under a step or an item does not schedule tha
 - On 2026-12-02 the user had the backlog entries added since 2026-11-18 placed under the steps and items they bear on, in notes of that date, together with one older entry that bears on Remove 5. The user said that the placements may change once the pair-review benchmark under Add 2 reports. The notes record where each entry fits and do not schedule it.
 - On 2026-12-06 the user had seven more entries placed in notes of that date: entries added since 2026-11-22 that no note named and that bear directly on an open step or item.
 - On 2026-12-25 the user added the repair cycle step below, which runs before step 3b, and had entries added since 2026-12-02 placed under the steps and items they bear on, in notes of that date. As with the earlier placements, those notes do not schedule the entries unless they say so.
+- 2026-12-31: the quick win that led this list, [Remove the progress and legacy-input code that the store v4 cut left unreachable](../QUICK_WINS_HISTORY.md#remove-the-progress-and-legacy-input-code-that-the-store-v4-cut-left-unreachable), is implemented for release 4.0.3, which is not yet published. Step 3b is now first.
 
 ### Step 2. Measure the repair step and finish the review prompt
 
@@ -57,7 +57,7 @@ A note that places a backlog entry under a step or an item does not schedule tha
 
 ### Step 3b. The closing and exception lifecycle
 
-**Current:** not started. The store cut that it waited for has shipped, so the work is built on the v4 store. It follows the removal of the code that the store cut left unreachable. It has three parts, each with its owner:
+**Current:** not started. The store cut that it waited for has shipped, so the work is built on the v4 store. The code that the store cut left unreachable is removed for release 4.0.3, which is not yet published. The step has three parts, each with its owner:
 
 - The session-close sequence, which starts with the morning report while the run stays open, and continues through the disposition of follow-ups, cleanup, final validation and the publication choice to the completion stamp: [Keep a handed-over run open for triage after delivery](../features/handover-open-for-triage.md). This owner still needs a governing spec. Its record holds the agreed rules, such as that an unanswered publication choice keeps the close pending.
 - Acceptance of unmet obligations at the final gate, with the independently verified reply that VISION.md requires: [Manual gate bypass on the user's responsibility](../features/manual-gate-bypass.md). This owner still needs a governing spec.
@@ -78,7 +78,8 @@ These entries bear on the step:
 - 2026-11-23: the user moved this step behind step 5, so its work is built on the v4 store. Each of the first two owners still needs a governing spec before implementation, the open-for-triage entry already leaves reopening to the store redesign, and the step 3 notes of 2026-11-16 record what part (6) cost on the current store: most review findings came from threading one settled value through the runtime's many readers, and the unresolvable link was dropped from that part because a run keeps its exact release for life, so the runs that can hold such a link never gain the operation. The same day the user had the two owners whose remaining work is this step, the open-for-triage and manual gate bypass features, declare the store cut under `Requires` in FEATURES.md, so Ready lists them as blocked until the cut ships.
 - 2026-12-02: four entries bear on this step: [Decide whether hold, stop and block are admitted on a complete record](../QUICK_WINS.md#decide-whether-hold-stop-and-block-are-admitted-on-a-complete-record) and [Resolve the post-completion closing hold spec review notes](../QUICK_WINS_HISTORY.md#resolve-the-post-completion-closing-hold-spec-review-notes) on the closing lifecycle, [Withdraw a recorded check that a user decision made moot](../QUICK_WINS.md#withdraw-a-recorded-check-that-a-user-decision-made-moot) on accepting unmet obligations, and [Find why the morning report shows only its second half](../QUICK_WINS.md#find-why-the-morning-report-shows-only-its-second-half) on the session-close sequence.
 - 2026-12-06: two more entries bear on the session-close sequence: [Leave notes for the next controller at delivery close](../FEATURES.md#leave-notes-for-the-next-controller-at-delivery-close), whose notes each close rewrites and the morning report lists, and [Add an optional "What you should know" section to the morning report](../QUICK_WINS.md#add-an-optional-what-you-should-know-section-to-the-morning-report).
-- 2026-12-25: this step follows the repair cycle step above. The user had [Remove the progress and legacy-input code that the store v4 cut left unreachable](../QUICK_WINS.md#remove-the-progress-and-legacy-input-code-that-the-store-v4-cut-left-unreachable) scheduled between the two, because that dead code runs through the closing logic that this step reworks. Two more entries bear on this step. The morning report part of [Bring possible unintended consequences to the user](../features/surface-unintended-consequences.md) belongs with the "What you should know" section named above. The Exploring draft [Ask the user without stopping the run](../FEATURES.md#ask-the-user-without-stopping-the-run) covers how a run closes while the user is away. The governing spec of this step settles that part, and the rest of the draft stays in Exploring.
+- 2026-12-25: this step follows the repair cycle step above. The user had [Remove the progress and legacy-input code that the store v4 cut left unreachable](../QUICK_WINS_HISTORY.md#remove-the-progress-and-legacy-input-code-that-the-store-v4-cut-left-unreachable) scheduled between the two, because that dead code runs through the closing logic that this step reworks. Two more entries bear on this step. The morning report part of [Bring possible unintended consequences to the user](../features/surface-unintended-consequences.md) belongs with the "What you should know" section named above. The Exploring draft [Ask the user without stopping the run](../FEATURES.md#ask-the-user-without-stopping-the-run) covers how a run closes while the user is away. The governing spec of this step settles that part, and the rest of the draft stays in Exploring.
+- 2026-12-31: the removal that was scheduled before this step is implemented for release 4.0.3. Release 4.0.3 compares the occurrence to decide whether a check or review belongs to the current closing record. A review dispatch preserves a null binding from an earlier closing record for releases that still compare it.
 
 ### Step 6. Rewrite the operating brief, the skills and the runtime reference
 
