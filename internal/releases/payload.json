@@ -1,17 +1,17 @@
 {
   "schema": 1,
   "name": "nightshift",
-  "version": "4.0.4",
+  "version": "4.0.5",
   "files": [
     {
       "path": ".claude-plugin/plugin.json",
       "bytes": 640,
-      "sha256": "24a2087a589179bc46a4f1224e87c2d4ba1038f89f9f3f855db4959736b3e9f1"
+      "sha256": "52a5c54c4df47e44c3e9f40d37dcab86cc0e057504732a6ba4797ea65142b81f"
     },
     {
       "path": ".codex-plugin/plugin.json",
       "bytes": 1160,
-      "sha256": "4ddf2f66b32cf12ba0bbf227f47bce8a0217861c0226bb8fe69e5e314e9da989"
+      "sha256": "1b0d5b5fc5ecb8eba933cbb315536dd6e8c5e78c895c163bee0e2d165fec4800"
     },
     {
       "path": "LICENSE",
@@ -185,8 +185,8 @@
     },
     {
       "path": "internal/runtime/REFERENCE.md",
-      "bytes": 223102,
-      "sha256": "61405751bb4951b952cc236744c071db3618979785dfe8be396c0299e8e18f93"
+      "bytes": 225501,
+      "sha256": "7a3949a6dc9cf78b00b8eb5d01f127b0acbc867a341dbcc3c15ece441ec0d731"
     },
     {
       "path": "internal/runtime/actions.js",
@@ -214,9 +214,14 @@
       "sha256": "af1f2b8a90974602d5ecde8e4eb9ff3fce304133d821db523b958ae87d0d9435"
     },
     {
+      "path": "internal/runtime/check-history.js",
+      "bytes": 2265,
+      "sha256": "62e8991e9a71c9c44cbe09221d0cf4754c134bb306806a7d48cf53a9800a1154"
+    },
+    {
       "path": "internal/runtime/cli.js",
-      "bytes": 43132,
-      "sha256": "bce29ada3d761cfff9c89ed227d5cf0d155ebb8b51a7ee71745d205e8a3b7abd"
+      "bytes": 42711,
+      "sha256": "e1f53010389ec59646ccf5fd63c8500181bb07296d0448492aa4f0471d3e8a76"
     },
     {
       "path": "internal/runtime/close.js",
@@ -240,8 +245,8 @@
     },
     {
       "path": "internal/runtime/continuation.js",
-      "bytes": 21632,
-      "sha256": "d925f1a27986c29cf62e2ce6e76be07ace6af59444f5d42375acda7f188163b4"
+      "bytes": 23046,
+      "sha256": "924892c2e744e69a710f04a46ebf9a3051ed57834f0ec582b7fe8d33ddaa5cc4"
     },
     {
       "path": "internal/runtime/copies.js",
@@ -305,8 +310,8 @@
     },
     {
       "path": "internal/runtime/lifecycle.js",
-      "bytes": 252304,
-      "sha256": "32d8a82b01ed59979db01644494bd7870befb53ee5fe5d0e001e18dd669a19eb"
+      "bytes": 253827,
+      "sha256": "5b222fe3397a7fb703e786ad938dc1b7e4fd1630e79ec16b660add912f9551fa"
     },
     {
       "path": "internal/runtime/limits.js",
@@ -350,8 +355,8 @@
     },
     {
       "path": "internal/runtime/operations.js",
-      "bytes": 9526,
-      "sha256": "53c1a092741f66d38220cd2dc1543c85de0c3953324b7f4af68924b200d61bba"
+      "bytes": 10672,
+      "sha256": "130f5ae601cd401719712a1f46c10ee0eba1e784b9bb7f5bb148900d56c23760"
     },
     {
       "path": "internal/runtime/output-loop.js",
@@ -435,8 +440,8 @@
     },
     {
       "path": "internal/runtime/review.js",
-      "bytes": 63804,
-      "sha256": "1abc36c6864046fe42257dabb7d9d9de766899f072280a9dfd64646c7b7f94e6"
+      "bytes": 64614,
+      "sha256": "568c1b93649cd847aca36d6dff07ae432a0770fee5f441b0d3945f6ccd556be1"
     },
     {
       "path": "internal/runtime/run-overview.js",
