@@ -225,6 +225,18 @@ function findingSummary(finding) {
   };
 }
 
+// Refuses the resume of a reviewer that has nothing left to answer: its latest report, applicability calls and dialogue turns aside, is
+// complete. The caller has established that no repair and no changed finding awaits its answer.
+function requireUnfinished(root, state, target, lineage) {
+  const latest = state.workers.filter(worker => worker.taskId === target.id && lineageOf(worker) === lineage)
+    .map(worker => dispatchReceipt(root, worker)).filter(receipt => receipt && !receipt.relevance && !receipt.dialogue).at(-1);
+  const unrepaired = target.findings.filter(finding => finding.raisedBy?.lineage === lineage && require('./lifecycle').repairDue(finding)).map(finding => finding.id);
+  const reason = unrepaired.length > 0
+    ? `record the repair of ${unrepaired.join(', ')} with repair first, since a reviewer checks only recorded repairs`
+    : 'it owes no check of a repair; dispatch a fresh reviewer for another assessment';
+  requireCondition(latest?.status !== 'complete', 'nothing-to-answer', `The last report of this reviewer is complete and nothing awaits its answer: ${reason}`);
+}
+
 // Resolves review.resume or review.replaces against the run record. Returns null for a fresh dispatch; otherwise the candidates to
 // run, the continuation the receipt records, the context the prompt carries, and for a skeptic's dialogue turn its assigned findings.
 function resolveContinuation(root, state, target, review) {
@@ -255,8 +267,9 @@ function resolveContinuation(root, state, target, review) {
     return { candidates, continuation, continuationContext: null, findings: [] };
   }
   if (review.dialogue) {
+    const unknown = review.dialogue.findingIds.filter(id => !target.findings.some(finding => finding.id === id));
+    requireCondition(unknown.length === 0, 'unknown-finding', `A dialogue turn names recorded findings, and task ${target.id} holds none with these ids: ${unknown.join(', ')}`);
     const named = review.dialogue.findingIds.map(id => target.findings.find(finding => finding.id === id));
-    requireCondition(named.every(Boolean), 'unknown-finding', 'A dialogue turn names recorded findings');
     const owned = kind === 'skeptic' ? named.every(finding => finding.validation?.lineage === lineage) : named.every(raised);
     requireCondition(owned, 'foreign-finding', kind === 'skeptic' ? 'A skeptic discusses only findings its lineage validated' : 'A reviewer discusses only findings its lineage raised');
     return { candidates, continuation, continuationContext: { dialogueFindings: named.map(findingSummary) }, findings: kind === 'skeptic' ? named : [] };
@@ -274,6 +287,7 @@ function resolveContinuation(root, state, target, review) {
   else if (resumed && finishesAssessment(state, target, receipt)) continuation.purpose = PURPOSES.assessment;
   // A spec finding that lost a deciding input recovers only by its restoration, so no answer is asked of it.
   const changed = target.findings.filter(raised).map(finding => ({ finding, drift: changedSinceRaised(root, finding) })).filter(entry => entry.drift && !lostDecidingInput(root, entry.finding));
+  if (resumed && pendingClosures.length === 0 && changed.length === 0) requireUnfinished(root, state, target, lineage);
   return {
     candidates, continuation, findings: [],
     // The report counts as the assessment it finishes, so the resume keeps every path that the assessment selected or excluded.

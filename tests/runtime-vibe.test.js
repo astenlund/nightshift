@@ -943,7 +943,7 @@ test('a Vibe lineage resumes in its refreshed copy from the retained stores, clo
   const dialogue = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', resume: resumed.receipt.requestId, dialogue: { findingIds: [findings[0].id], message: 'Does the finding still hold?' } } }, { runAgent: resumedVibe });
   const turn = dispatched(f, dialogue);
   await f.act({ action: 'dialogue', receipt: f.receipt(dialogue) });
-  const lost = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', resume: dialogue.receipt.requestId } }, { runAgent: options => { options.onProcess(1); throw Object.assign(new Error('Fixture session context exhausted'), { code: 'unusable-review', descendantsReclaimed: true }); } }).then(() => null, error => error);
+  const lost = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', resume: dialogue.receipt.requestId, dialogue: { findingIds: [findings[0].id], message: 'Does the repair hold?' } } }, { runAgent: options => { options.onProcess(1); throw Object.assign(new Error('Fixture session context exhausted'), { code: 'unusable-review', descendantsReclaimed: true }); } }).then(() => null, error => error);
   const routeAfterLoss = closureRoute(f.root, f.store.read(), dialogue.receipt.requestId);
   const replacement = await f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', replaces: dialogue.receipt.requestId, candidates: [GLM] } }, { runAgent: options => launchedVibe(options, '3.2.1') });
 

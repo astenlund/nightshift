@@ -664,7 +664,8 @@ test('repair is refused while any finding on the record lacks a disposition, and
 test('a resume is refused for unknown, foreign, incomplete, sessionless, superseded, held, malformed and runtime-field requests', async t => {
   // Arrange
   const f = fixture(t, ['task', 'other'].map(id => ({ id, title: id, agreement: { source: 'User', outcome: 'Change both paths correctly' } })));
-  const lead = await f.dispatch({ kind: 'code', candidates: [LEAD] });
+  // An unfinished report lets its reviewer be resumed, so each refusal comes from its own cause.
+  const lead = await f.dispatch({ kind: 'code', candidates: [LEAD] }, { status: 'incomplete' });
   const failed = await f.dispatch({ kind: 'code', candidates: [LEAD] }, { during: () => { throw new Error('Host failed'); } }).then(() => null, error => error);
   const failedId = f.store.read().workers.findLast(worker => worker.status === 'failed').id;
   const resume = (review, agent) => f.dispatch({ kind: 'code', resume: lead.receipt.requestId, ...review }, agent);
@@ -688,7 +689,7 @@ test('a resume is refused for unknown, foreign, incomplete, sessionless, superse
   const inFlight = f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', resume: lead.receipt.requestId } }, { runAgent: async options => {
     started();
     await paused;
-    return fakeAgent(options);
+    return fakeAgent(options, { status: 'incomplete' });
   } });
   await running;
   await attempt('held', () => resume({}));
@@ -712,7 +713,8 @@ test('a resume is refused for unknown, foreign, incomplete, sessionless, superse
 test('a session failure is resume-failed without fallback, other failures keep their codes, and unproven termination holds the session', async t => {
   // Arrange
   const f = fixture(t);
-  const lead = await f.dispatch({ kind: 'code', candidates: [LEAD] });
+  // An unfinished report lets its reviewer be resumed, so each refusal comes from its own cause.
+  const lead = await f.dispatch({ kind: 'code', candidates: [LEAD] }, { status: 'incomplete' });
   const resume = agent => f.dispatch({ kind: 'code', resume: lead.receipt.requestId }, agent).then(() => null, error => error);
   let calls = 0;
 
@@ -880,7 +882,8 @@ test('closure routes to a replacement when an ended resume launched its host but
 test('an artifact write failure in a real runner keeps its operating-system error through a resumed dispatch on both hosts', { skip: process.platform !== 'win32' }, async t => {
   // Arrange
   const f = fixture(t);
-  const leads = { claude: await f.dispatch({ kind: 'code', candidates: [LEAD] }), codex: await f.dispatch({ kind: 'code', candidates: [COUNTERPART] }) };
+  const unfinished = host => f.dispatch({ kind: 'code', candidates: [host] }, { status: 'incomplete' });
+  const leads = { claude: await unfinished(LEAD), codex: await unfinished(COUNTERPART) };
   const inject = artifactFailure(t, 'stderr.txt');
   // The fixture host stays running until the stderr artifact fails as a full disk would, inside an actual Windows job.
   const failingRunner = options => runAgent({
@@ -921,7 +924,7 @@ test('controller bookkeeping failures during a resumed dispatch keep their own c
 test('a resume reuses the receipt\'s thread total until a later attempt launches a host on the session', async t => {
   // Arrange
   const f = fixture(t);
-  const lead = await f.dispatch({ kind: 'code', candidates: [COUNTERPART] }, { threadTokens: 500 });
+  const lead = await f.dispatch({ kind: 'code', candidates: [COUNTERPART] }, { status: 'incomplete', threadTokens: 500 });
   const priors = [];
   const resume = runner => f.act({ action: 'dispatch', review: { ...f.base, kind: 'code', resume: lead.receipt.requestId } }, { runAgent: options => { priors.push(options.priorThreadTokens); return runner(options); } }).then(() => null, error => error.code);
 
@@ -941,7 +944,7 @@ test('a resumed Claude reviewer, chained or not, and a resumed Claude skeptic st
   const f = fixture(t);
   const priors = [];
   const resume = (review, agent) => f.act({ action: 'dispatch', review: { ...f.base, ...review } }, { runAgent: options => { priors.push(options.priorThreadTokens); return fakeAgent(options, agent); } });
-  const lead = await f.dispatch({ kind: 'code', candidates: [LEAD] }, { findings: [finding('boundary')], threadTokens: 200 });
+  const lead = await f.dispatch({ kind: 'code', candidates: [LEAD] }, { status: 'incomplete', findings: [finding('boundary')], threadTokens: 200 });
   await f.act({ action: 'review', receipt: f.receipt(lead) });
   const saved = f.task().findings[0];
   const skeptic = await f.dispatch({ kind: 'skeptic', candidates: [LEAD], findings: [saved] }, { findings: [verdict(saved.id)], threadTokens: 300 });

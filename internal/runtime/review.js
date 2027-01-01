@@ -156,6 +156,7 @@ function validateRequest(options) {
     // A fallback records why it replaced the preferred reviewer, so the reason must exist before any attempt starts.
     if (candidates.length > 1) text(options.substitutionReason, 'review.substitutionReason');
   }
+  requireCondition(options.kind === 'skeptic' || options.findings === undefined, 'unexpected-findings', `review.findings assigns findings to a skeptic, and a ${options.kind ?? 'code'} dispatch does not read it; remove the field, or dispatch kind skeptic`);
   if (options.kind === 'skeptic') {
     const findings = options.findings ?? [];
     requireCondition(Array.isArray(findings), 'invalid-skeptic-assignment', 'Skeptic findings must be an array');
@@ -163,6 +164,9 @@ function validateRequest(options) {
     requireCondition(!findings.some(finding => typeof finding === 'string'), 'invalid-request', 'review.findings holds finding ids; a skeptic assignment needs the saved finding records, taken whole from the task\'s findings array');
     const ids = findings.map(finding => text(finding?.id, 'assigned finding.id'));
     requireCondition(new Set(ids).size === ids.length, 'invalid-skeptic-assignment', 'Assigned finding identities must be unique');
+    // A continued skeptic takes a dialogue turn, which names its findings itself; any other continuation is refused for that reason.
+    const continued = options.resume !== undefined || options.replaces !== undefined;
+    requireCondition(continued || ids.length > 0, 'invalid-skeptic-assignment', 'A skeptic needs at least one assigned finding; supply the saved finding records in review.findings');
   }
 }
 

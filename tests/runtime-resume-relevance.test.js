@@ -568,14 +568,12 @@ for (const scenario of [{ drift: false, finding: false }, { drift: true, finding
 
 test('only fresh lead originals use shared bounded input retention and relevance state stays compact', async t => {
   const f = fixture(t);
-  const lead = await f.dispatch({ kind: 'code', candidates: [LEAD] });
-  await f.act({ action: 'review', receipt: f.receipt(lead) });
+  const { lead, skeptic, findings } = await raise(f);
   assert.equal(lead.receipt.retainedInputs.kind, 'cache-v1');
   assert.equal(fs.existsSync(path.join(path.dirname(lead.receiptFile), 'inputs')), false);
   const second = await f.dispatch({ kind: 'code', candidates: [LEAD] });
   assert.deepEqual(second.receipt.retainedInputs, lead.receipt.retainedInputs);
-  const resumed = await f.dispatch({ kind: 'code', resume: lead.receipt.requestId });
-  const skeptic = await f.dispatch({ kind: 'skeptic', candidates: [COUNTERPART], findings: [] });
+  const resumed = await f.dispatch({ kind: 'code', resume: lead.receipt.requestId, dialogue: { findingIds: [findings[0].id], message: 'Does the boundary hold?' } });
   assert.equal(resumed.receipt.retainedInputs, false);
   assert.equal(skeptic.receipt.retainedInputs, false);
   writeNestedDoc(f, 'Later description');
@@ -783,10 +781,9 @@ test('repair routing uses dispatch registration rather than a later import revis
 test('a surviving lineage can obtain relevance after the original worker registration is unavailable', async t => {
   // Arrange
   const f = fixture(t);
-  const lead = await f.dispatch({ kind: 'code', candidates: [LEAD] });
-  await f.act({ action: 'review', receipt: f.receipt(lead) });
-  const continued = await f.dispatch({ kind: 'code', resume: lead.receipt.requestId });
-  await f.act({ action: 'review', receipt: f.receipt(continued) });
+  const { lead, findings } = await raise(f);
+  const continued = await f.dispatch({ kind: 'code', resume: lead.receipt.requestId, dialogue: { findingIds: [findings[0].id], message: 'Does the boundary hold?' } });
+  await f.act({ action: 'dialogue', receipt: f.receipt(continued) });
   f.store.update(actor, f.store.read().revision, 'fixture-original-worker-unavailable', state => {
     state.workers = state.workers.filter(worker => worker.id !== lead.receipt.requestId);
   });

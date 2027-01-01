@@ -94,28 +94,22 @@ function confirmCompletedReport(store, state, request, resources) {
 
 // What a dispatch's findings hold until they are recorded, named with its result: importing, validating and disposing them compare their
 // inputs with current files, so an edit made first stales them. A lead's findings hold the scopes import will resolve for them; a skeptic's
-// verdicts hold the scopes of the recorded findings they judge, and for a finding not yet recorded the paths of the claim it was assigned,
-// whose lead receipt must be imported first. Null for a receipt that carries no findings.
-function beforeEditing(task, receipt, claims = []) {
+// verdicts hold the scopes of the recorded findings they judge. Null for a receipt that carries no findings.
+function beforeEditing(task, receipt) {
   if (!Array.isArray(receipt.findings) || receipt.findings.length === 0) return null;
   const skeptic = receipt.kind === 'skeptic';
   let held;
-  let unrecorded = [];
   if (skeptic) {
-    const judged = receipt.findings.map(verdict => task.findings.find(saved => saved.id === verdict.id)).filter(Boolean);
-    unrecorded = receipt.findings.map(verdict => verdict.id).filter(id => !task.findings.some(saved => saved.id === id));
-    const assigned = unrecorded.map(id => claims.find(claim => claim?.id === id)).filter(Boolean);
+    const judged = receipt.findings.map(verdict => task.findings.find(saved => saved.id === verdict.id));
     held = heldPaths([{ findings: judged.map(finding => ({ ...finding, disposition: null })) }]);
-    held.paths = [...new Set([...held.paths, ...assigned.flatMap(claim => [...(claim.surfaces ?? []).map(surface => surface.path), ...(claim.basis ?? [])])])].sort();
   } else {
     const resolved = receipt.findings.map(finding => ({ id: finding.id, reviewKind: receipt.kind, surfaces: finding.surfaces, basis: finding.basis, ...recordedSurfaces(finding, receipt, receipt.kind === 'spec') }));
     held = heldPaths([{ findings: resolved }]);
   }
   const steps = skeptic ? 'Record each verdict with validate and each disposition with dispose' : 'Import this receipt with review, then validate and dispose its findings,';
   const anywhere = held.unscopedFindings.length > 0 ? `; findings without a resolved scope hold every file until then: ${held.unscopedFindings.join(', ')}` : '';
-  const first = unrecorded.length > 0 ? `; import the lead receipt with review first for findings not yet recorded: ${unrecorded.join(', ')}` : '';
 
-  return { ...held, message: `${steps} before editing ${held.paths.length > 0 ? held.paths.join(', ') : 'the files they concern'}${anywhere}${first}` };
+  return { ...held, message: `${steps} before editing ${held.paths.length > 0 ? held.paths.join(', ') : 'the files they concern'}${anywhere}` };
 }
 
 async function execute(root, request, dependencies = {}) {
@@ -238,7 +232,9 @@ async function execute(root, request, dependencies = {}) {
         // The recorded findings this dispatch judges: a skeptic's, fresh or in a dialogue turn, and those a continuation answers because they
         // changed since they were raised.
         const judgedIds = request.review.kind === 'skeptic' ? request.review.dialogue?.findingIds ?? (request.review.findings ?? []).map(finding => finding?.id) : (resolved?.continuationContext?.changedSinceRaised ?? []).map(summary => summary.id);
-        const judged = judgedIds.map(id => target.findings.find(saved => saved.id === id)).filter(Boolean);
+        const unknown = request.review.kind === 'skeptic' ? judgedIds.filter(id => !target.findings.some(saved => saved.id === id)) : [];
+        requireCondition(unknown.length === 0, 'unknown-finding', `Task ${target.id} holds no finding with these assigned ids: ${unknown.join(', ')}. A skeptic validates recorded findings; record the report that raised them with review first, and take the records from the task's findings`);
+        const judged = judgedIds.map(id => target.findings.find(saved => saved.id === id));
         // And the repaired findings whose repair it examines: those that a continued reviewer answers for, or for a new assessment all of its
         // kind on the records that it covers.
         const answersOnly = request.review.kind === 'skeptic' || request.review.dialogue || relevant;
@@ -320,7 +316,7 @@ async function execute(root, request, dependencies = {}) {
         if (governing.length) artifactPaths = [...new Set([...(artifactPaths ?? []), ...governing])];
       }
       const suppliedFindings = continued?.findings.length ? continued.findings : request.review.findings;
-      const assigned = request.review.kind === 'skeptic' ? (suppliedFindings ?? []).map(finding => task.findings.find(saved => saved.id === finding?.id)) : [];
+      const assigned = request.review.kind === 'skeptic' ? suppliedFindings.map(finding => task.findings.find(saved => saved.id === finding.id)) : [];
       const relevantFindingIds = [...(request.review.dialogue?.findingIds ?? []), ...[...(continued?.continuationContext?.pendingClosures ?? []), ...(continued?.continuationContext?.changedSinceRaised ?? [])].map(finding => finding.id)];
       const decidingFindings = [...assigned, ...task.findings.filter(finding => relevantFindingIds.includes(finding.id))];
       const originals = reviewModelsForFindings(store.root, state, decidingFindings);
@@ -330,9 +326,9 @@ async function execute(root, request, dependencies = {}) {
       const governedRequirements = governed.length ? String.fromCharCode(10, 10) + 'Interpret the governed scopes using these task agreements.' +
         String.fromCharCode(10) + JSON.stringify(governed.map(candidate => ({ id: candidate.id, title: candidate.title, agreement: candidate.agreement }))) : '';
       // A recorded finding's surfaces are the ones a skeptic answers, whatever the request supplied.
-      const skepticFindings = request.review.kind === 'skeptic' ? (suppliedFindings ?? []).map((finding, index) => (assigned[index] ? { ...finding, surfaces: savedSurfaces(assigned[index]), basis: savedBasis(assigned[index]) } : finding)) : suppliedFindings;
-      const currencyScopes = request.review.dialogue && request.review.kind !== 'skeptic' ? request.review.dialogue.findingIds.map(id => scopeOf(task.findings.find(saved => saved.id === id))) : assigned.map(finding => (finding ? scopeOf(finding) : null));
-      const lens = assigned.length > 0 && assigned.every(finding => finding && findingKind(finding, task) === 'docs') ? 'docs' : undefined;
+      const skepticFindings = request.review.kind === 'skeptic' ? suppliedFindings.map((finding, index) => ({ ...finding, surfaces: savedSurfaces(assigned[index]), basis: savedBasis(assigned[index]) })) : suppliedFindings;
+      const currencyScopes = request.review.dialogue && request.review.kind !== 'skeptic' ? request.review.dialogue.findingIds.map(id => scopeOf(task.findings.find(saved => saved.id === id))) : assigned.map(scopeOf);
+      const lens = assigned.length > 0 && assigned.every(finding => findingKind(finding, task) === 'docs') ? 'docs' : undefined;
       const continuation = continued?.continuation;
       // Another dispatch of the run can register or end while this one was derived. Registration then moves to its revision, and the
       // continuation refusals are judged again there, since that dispatch may hold the same session.
@@ -424,7 +420,7 @@ async function execute(root, request, dependencies = {}) {
           timeoutMs: attemptTimeoutMs,
         }, dependencies);
         finishWorker({ host: result.receipt.host, model: result.receipt.model, effort: result.receipt.effort, session: result.receipt.session, status: 'complete', receipt: result.receiptFile });
-        const held = beforeEditing(task, result.receipt, skepticFindings ?? []);
+        const held = beforeEditing(task, result.receipt);
 
         return held ? { ...result, beforeEditing: held } : result;
       } catch (error) {

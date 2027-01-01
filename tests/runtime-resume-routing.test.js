@@ -35,7 +35,7 @@ test('a replacement receives the reviewer\'s record, inherits its pending closur
   const skepticRefused = await f.dispatch({ kind: 'skeptic', replaces: f.store.read().workers.find(worker => worker.role === 'skeptic').id, candidates: [COUNTERPART] }).then(() => null, error => error.code);
   const replacement = await f.dispatch({ kind: 'code', replaces: lead.receipt.requestId, candidates: [COUNTERPART] }, { calls });
   await f.act({ action: 'review', receipt: f.receipt(replacement) });
-  const resumedReplacement = await f.dispatch({ kind: 'code', resume: replacement.receipt.requestId });
+  const resumedReplacement = await f.dispatch({ kind: 'code', resume: replacement.receipt.requestId, dialogue: { findingIds: [findings[0].id], message: 'Does the repair hold?' } });
 
   // Assert
   assert.equal(skepticRefused, 'invalid-continuation');
@@ -402,7 +402,7 @@ test('a later code repair makes a fresh docs assessment due where it changed a c
   const docs = await f.dispatch({ kind: 'docs', candidates: [COUNTERPART] }, { dimensions: DIMENSIONS.docs });
   await f.act({ action: 'review', receipt: f.receipt(docs) });
   const raised = await raiseAndRepair(f);
-  const docsResumed = await f.dispatch({ kind: 'docs', resume: docs.receipt.requestId }, { dimensions: DIMENSIONS.docs });
+  const docsResumed = await f.dispatch({ kind: 'docs', resume: docs.receipt.requestId, relevance: { requestId: docs.receipt.requestId, taskIds: ['task'] } });
   await f.act({ action: 'review', receipt: f.receipt(docsResumed) });
   const leadResumed = await f.dispatch({ kind: 'code', resume: raised.lead.receipt.requestId }, { findings: [finding('adjacent')] });
   await f.act({ action: 'review', receipt: f.receipt(leadResumed) });
@@ -499,7 +499,7 @@ test('a docs repair makes a fresh code assessment due where it outdated an incom
 test('a resumed dispatch keeps its reserved session when its host fails with unproven termination', async t => {
   // Arrange
   const f = fixture(t);
-  const lead = await f.dispatch({ kind: 'code', candidates: [LEAD] });
+  const { lead } = await raiseAndRepair(f);
   let offered;
 
   // Act
@@ -749,8 +749,7 @@ test('a confirmed verdict without a repair proposal, as an earlier release recor
 test('a resumed receipt whose native result comes from another session is refused at import', async t => {
   // Arrange
   const f = fixture(t);
-  const lead = await f.dispatch({ kind: 'code', candidates: [LEAD] });
-  await f.act({ action: 'review', receipt: f.receipt(lead) });
+  const { lead } = await raiseAndRepair(f);
   const resumed = await f.dispatch({ kind: 'code', resume: lead.receipt.requestId });
   rewriteReceipt(f, resumed, (receipt, events) => {
     receipt.session = 'another-session';

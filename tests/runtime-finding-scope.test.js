@@ -319,16 +319,16 @@ test('a skeptic takes its surfaces from the record, and importing a verdict need
   await f.act({ action: 'validate', receipt: f.receiptPath(honest), findingId: finding.id });
 });
 
-test('a skeptic dispatched before its finding was imported cannot supply a verdict for other surfaces', async t => {
+test('a skeptic gives no verdict on a finding that it was not assigned', async t => {
   const f = delivery(t);
-  const reviewed = await f.dispatch('code', [lead()], 'lead');
-  const id = `${reviewed.receipt.requestId}:claim`;
-  const early = await f.dispatch('skeptic', assigned => assigned.findings.map(claim => ({ id: claim.id, verdict: 'refuted', evidence: 'Checked', value: 'None', repairProposal: '', surfaces: [] })), 'skeptic', { findings: [{ id, evidence: 'x', consequence: 'y', surfaces: [], basis: [] }] });
+  const reviewed = await f.dispatch('code', [lead(), { ...lead(), id: 'other' }], 'lead');
   await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
+  const [assigned, other] = f.store.read().tasks[0].findings;
+  const skeptic = await f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [assigned] });
   // Status never offers the receipt the validate command refuses.
   const ways = require('../internal/runtime/lifecycle').obligationBrief(f.store.read()).conditions.flatMap(entry => entry.ways);
-  assert.ok(!ways.some(way => way.operation === 'validate' && way.fields.receipt === f.receiptPath(early)), JSON.stringify(ways));
-  await assert.rejects(f.act({ action: 'validate', receipt: f.receiptPath(early), findingId: id }), { code: 'missing-validation' });
+  assert.ok(!ways.some(way => way.operation === 'validate' && way.fields.findingId === other.id), JSON.stringify(ways));
+  await assert.rejects(f.act({ action: 'validate', receipt: f.receiptPath(skeptic), findingId: other.id }), { code: 'missing-validation' });
 });
 
 test('in a delivery an edit to the governing spec refuses dispose after a reassessment, and an unrelated edit leaves validate and dispose usable', async t => {
@@ -716,20 +716,6 @@ test('a skeptic is refused for a finding whose own files changed after it was ra
   await f.act({ action: 'validate', receipt: f.receiptPath(skeptic), findingId: one.id });
 });
 
-test('validate refuses a verdict for a finding whose files changed after it was raised, even from a skeptic current on them', async t => {
-  const f = delivery(t);
-  const reviewed = await f.dispatch('code', [lead()], 'lead');
-  const id = `${reviewed.receipt.requestId}:claim`;
-  fs.writeFileSync(path.join(f.root, 'a.txt'), 'alpha repaired before import\n');
-  // A skeptic dispatched before its finding was recorded is not checked at dispatch, and it saw the edited file.
-  const early = await f.dispatch('skeptic', f.verdicts, 'skeptic', { findings: [{ id, evidence: 'x', consequence: 'y', surfaces: [surface('a.txt')], basis: [] }] });
-  await f.act({ action: 'review', receipt: f.receiptPath(reviewed) });
-  await assert.rejects(f.act({ action: 'validate', receipt: f.receiptPath(early), findingId: id }), { code: 'raised-inputs-changed', message: /a\.txt/ });
-  assert.ok(!briefWays(f.store.read()).some(way => way.operation === 'validate'), 'status never offers the import the command refuses');
-  assert.deepEqual(early.beforeEditing.paths, ['a.txt'], 'a verdict for a finding not yet recorded names the claim it was assigned');
-  assert.match(early.beforeEditing.message, /import the lead receipt with review first for findings not yet recorded/);
-});
-
 test('validate names both recovery routes when a skeptic dispatched before an edit to the finding\'s file is imported after it', async t => {
   const f = delivery(t);
   const reviewed = await f.dispatch('code', [lead()], 'lead');
@@ -867,7 +853,8 @@ test('a dispatch judging an unscoped finding may not exclude a file its whole ba
 
 test('status offers a resume for a lineage when only some of its changed spec findings lost a deciding input', async t => {
   const f = delivery(t, [{ id: 'work', title: 'Spec', kind: 'spec', agreement: { source: 'User', outcome: 'Governed', spec: 'spec.md' } }]);
-  const first = await f.dispatch('spec', [lead({ id: 'first', surfaces: [surface('spec.md')] })], 'lead', { artifactPaths: ['spec.md'] });
+  // The first report is unfinished, so the reviewer may be resumed to finish it.
+  const first = await f.dispatch('spec', [lead({ id: 'first', surfaces: [surface('spec.md')] })], 'lead', { artifactPaths: ['spec.md'] }, [nodeProbe([], { id: 'host' })]);
   await f.act({ action: 'review', receipt: f.receiptPath(first) });
   fs.writeFileSync(path.join(f.root, 'detail.md'), 'more requirements\n');
   const second = await f.dispatch('spec', [lead({ id: 'second', surfaces: [surface('spec.md')] })], 'lead', { resume: first.receipt.requestId, candidates: undefined, artifactPaths: ['spec.md', 'detail.md'] });

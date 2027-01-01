@@ -474,10 +474,10 @@ for (const hasFinding of [false, true]) {
     store.create({ mechanism: fixtureContinuation(), objective: f.requirements, authority: 'User', controller: actor, controllerClaim: fixtureControllerClaim(actor), tasks: [{ id: f.taskId, title: 'Work', agreement: { source: 'User', outcome: f.requirements } }] });
     const act = request => executeWithFixtureController(f.root, { actor, revision: store.read().revision, taskId: f.taskId, ...request });
     const receiptPath = result => path.relative(f.root, result.receiptFile).split(path.sep).join('/');
-    const dispatch = (kind, assigned, output) => executeWithFixtureController(f.root, { action: 'dispatch', actor, revision: store.read().revision, taskId: f.taskId, review: { ...f, kind, findings: assigned } }, { runAgent: options => mockAgent(options, DIMENSIONS.code, { findings: output, session: kind === 'skeptic' ? 'skeptic' : 'lead' }) });
+    const dispatch = (kind, assigned, output) => executeWithFixtureController(f.root, { action: 'dispatch', actor, revision: store.read().revision, taskId: f.taskId, review: { ...f, kind, ...(assigned ? { findings: assigned } : {}) } }, { runAgent: options => mockAgent(options, DIMENSIONS.code, { findings: output, session: kind === 'skeptic' ? 'skeptic' : 'lead' }) });
     try {
       const claims = hasFinding ? [{ id: 'boundary', severity: 'minor', required: false, consequence: 'Alleged boundary issue', evidence: 'Concrete claim for validation', surfaces: [], basis: [] }] : [];
-      const lead = await dispatch('code', [], claims);
+      const lead = await dispatch('code', null, claims);
       const review = { action: 'review', receipt: receiptPath(lead) };
       await act(review);
       const imported = store.read();
@@ -647,15 +647,19 @@ for (const kind of ['code', 'spec']) {
   });
 }
 
+// What a skeptic is assigned and answers in a dispatch without a run; the other kinds are assigned nothing.
+const assignment = kind => (kind === 'skeptic' ? { findings: [{ id: 'claim', severity: 'important', required: true, consequence: 'The boundary fails', evidence: 'Concrete branch', surfaces: [], basis: [] }] } : {});
+const verdicts = kind => (kind === 'skeptic' ? [{ id: 'claim', verdict: 'refuted', evidence: 'Deciding fixture control', value: 'None', repairProposal: '' }] : []);
+
 for (const kind of ['spec', 'code', 'docs', 'skeptic']) {
   test(`a project edit outside the governing artifacts while a ${kind} assessment runs ${kind === 'skeptic' ? 'discards' : 'keeps'} its result`, async t => {
     const f = fixture(t);
     fs.writeFileSync(path.join(f.root, 'spec.md'), '# Accepted behavior\r\n');
     let attempts = 0;
     const fallback = { candidates: [...f.candidates, { host: 'codex', model: 'gpt-6-astra', effort: 'high' }], substitutionReason: 'Fixture fallback that input drift must not reach' };
-    const dispatched = dispatchReview(f.root, { ...f, ...fallback, kind, findings: [], artifactPaths: ['spec.md'] }, { runAgent: options => {
+    const dispatched = dispatchReview(f.root, { ...f, ...fallback, kind, ...assignment(kind), artifactPaths: ['spec.md'] }, { runAgent: options => {
       attempts++;
-      const result = mockAgent(options, DIMENSIONS[kind === 'skeptic' ? 'code' : kind]);
+      const result = mockAgent(options, DIMENSIONS[kind === 'skeptic' ? 'code' : kind], { findings: verdicts(kind) });
       fs.writeFileSync(path.join(f.root, 'subject.txt'), 'Controller edit during assessment\r\n');
       return result;
     } });
@@ -1113,7 +1117,7 @@ test('skeptic reports must address every finding; missing evidence stays unverif
   assert.equal(validateReport(report, request).findings[1].verdict, 'unverified');
 });
 
-test('dispatch is durable before the agent starts, and a skeptic receipt cannot pass as a lead assessment', async t => {
+test('dispatch is durable before the agent starts, and its phases add no history between its start and its finish', async t => {
   const f = fixture(t);
   const store = new RunStore(f.root, { create: true });
   const actor = { host: 'codex', session: 'controller' };
@@ -1123,7 +1127,7 @@ test('dispatch is durable before the agent starts, and a skeptic receipt cannot 
   const startedPromise = new Promise(resolve => { started = resolve; });
   const paused = new Promise(resolve => { release = resolve; });
   try {
-    const dispatch = executeWithFixtureController(f.root, { action: 'dispatch', actor, revision: 0, taskId: f.taskId, review: { ...f, kind: 'skeptic', findings: [] } }, { runAgent: async options => {
+    const dispatch = executeWithFixtureController(f.root, { action: 'dispatch', actor, revision: 0, taskId: f.taskId, review: f }, { runAgent: async options => {
       started();
       await paused;
       return mockAgent(options);
@@ -1135,14 +1139,12 @@ test('dispatch is durable before the agent starts, and a skeptic receipt cannot 
     assert.ok(inFlight.workers[0].snapshotDigest);
     assert.ok(fs.existsSync(path.join(f.root, inFlight.workers[0].artifactDirectory, 'request.json')));
     release();
-    const result = await dispatch;
+    await dispatch;
     assert.equal(store.read().workers[0].status, 'complete');
     // Progress ticks between the phases write no revision, so the dispatch adds exactly its start and its finish to the history.
     const kinds = store.history(store.read().id).map(entry => entry.kind);
     assert.deepEqual(kinds.filter(kind => kind.startsWith('dispatch-')), ['dispatch-started', 'dispatch-finished']);
     assert.equal(store.read().workers[0].phase, 'finalizing');
-    const relative = path.relative(f.root, result.receiptFile).split(path.sep).join('/');
-    await assert.rejects(executeWithFixtureController(f.root, { action: 'review', actor, revision: store.read().revision, taskId: f.taskId, receipt: relative }), { code: 'wrong-review-kind' });
   } finally { release?.(); store.close(); }
 });
 
@@ -1380,10 +1382,10 @@ for (const interleaved of [true, false]) {
     store.create({ mechanism: fixtureContinuation(), objective: f.requirements, authority: 'User', controller: actor, controllerClaim: fixtureControllerClaim(actor), tasks: [{ id: f.taskId, title: 'Work', agreement: { source: 'User', outcome: f.requirements } }] });
     const act = request => executeWithFixtureController(f.root, { actor, revision: store.read().revision, taskId: f.taskId, ...request });
     const receiptPath = result => path.relative(f.root, result.receiptFile).split(path.sep).join('/');
-    const dispatch = (kind, assigned, output, { review = {}, session } = {}) => executeWithFixtureController(f.root, { action: 'dispatch', actor, revision: store.read().revision, taskId: f.taskId, review: { ...f, kind, findings: assigned, ...review } }, { runAgent: options => mockAgent(options, DIMENSIONS[kind === 'docs' ? 'docs' : 'code'], { findings: output, session: session ?? { skeptic: 'skeptic-session', docs: 'docs-session' }[kind] ?? 'lead-session' }) });
+    const dispatch = (kind, assigned, output, { review = {}, session } = {}) => executeWithFixtureController(f.root, { action: 'dispatch', actor, revision: store.read().revision, taskId: f.taskId, review: { ...f, kind, ...(assigned ? { findings: assigned } : {}), ...review } }, { runAgent: options => mockAgent(options, DIMENSIONS[kind === 'docs' ? 'docs' : 'code'], { findings: output, session: session ?? { skeptic: 'skeptic-session', docs: 'docs-session' }[kind] ?? 'lead-session' }) });
     try {
       const claims = ['first', 'second'].map(id => ({ id, severity: 'important', required: true, consequence: 'Fixture boundary needs correction', evidence: 'Concrete fixture branch', surfaces: [], basis: [] }));
-      const lead = await dispatch('code', [], claims);
+      const lead = await dispatch('code', null, claims);
       await act({ action: 'review', receipt: receiptPath(lead) });
       const findings = store.read().tasks[0].findings;
       const skeptic = await dispatch('skeptic', findings, findings.map(finding => ({ id: finding.id, verdict: 'confirmed', evidence: 'Fixture counterexample checked', value: 'Required accepted behavior', repairProposal: 'Correct the fixture boundary where both branches meet' })));
@@ -1402,15 +1404,15 @@ for (const interleaved of [true, false]) {
       assert.deepEqual(repaired.next[0].review.resumeTargets.map(target => target.requestId), [lead.receipt.requestId]);
       await act({ action: 'check', check: { name: 'Fixture verification', executable: process.execPath, args: ['--version'], paths: ['subject.txt', 'new.txt'] } });
       // The reviewer that raised the findings verifies their repair in its own session; its clean result still needs a fresh lead.
-      const resumed = await dispatch('code', [], [], { review: { resume: lead.receipt.requestId, candidates: undefined } });
+      const resumed = await dispatch('code', null, [], { review: { resume: lead.receipt.requestId, candidates: undefined } });
       const closed = await act({ action: 'review', receipt: receiptPath(resumed) });
       assert.equal(store.read().tasks[0].findings.some(finding => finding.pendingClosure), false);
       assert.equal(closed.next[0].review.next, 'fresh-assessment');
       await assert.rejects(act({ action: 'advance' }), { code: 'review-required' });
-      const assessed = await dispatch('code', [], [], { session: 'fresh-lead-session' });
+      const assessed = await dispatch('code', null, [], { session: 'fresh-lead-session' });
       await act({ action: 'review', receipt: receiptPath(assessed) });
       await act({ action: 'advance' });
-      const documented = await dispatch('docs', [], []);
+      const documented = await dispatch('docs', null, []);
       await act({ action: 'review', receipt: receiptPath(documented) });
       await act({ action: 'advance' });
       await act({ action: 'advance', evidence: 'No additional fixture documentation needed' });
@@ -1582,13 +1584,13 @@ for (const kind of ['spec', 'code', 'skeptic']) {
     fs.writeFileSync(path.join(f.root, '.tmp/rationale.md'), 'Selected deciding rationale\r\n');
     fs.writeFileSync(path.join(f.root, 'private/unrelated.txt'), 'Unrelated private input\r\n');
     const artifactPaths = ['private/proposal.md', '.tmp/rationale.md'];
-    const result = await dispatchReview(f.root, { ...f, kind, artifactPaths, findings: [] }, { runAgent: options => {
+    const result = await dispatchReview(f.root, { ...f, kind, artifactPaths, ...assignment(kind) }, { runAgent: options => {
       const copied = path.join(options.cwd, 'project');
       for (const file of [...artifactPaths, 'subject.txt', 'new.txt']) assert.deepEqual(fs.readFileSync(path.join(copied, file)), fs.readFileSync(path.join(f.root, file)));
       assert.equal(fs.existsSync(path.join(copied, 'private/unrelated.txt')), false);
       const manifest = JSON.parse(fs.readFileSync(path.join(options.cwd, 'context/manifest.json'), 'utf8'));
       for (const file of artifactPaths) assert.ok(manifest.files.some(item => item.path === file && item.sha256));
-      return mockAgent(options, DIMENSIONS[kind === 'spec' ? 'spec' : 'code']);
+      return mockAgent(options, DIMENSIONS[kind === 'spec' ? 'spec' : 'code'], { findings: verdicts(kind) });
     } });
     assert.equal(fresh(f.root, result.receipt.contextSnapshot), true);
     const relative = path.relative(f.root, result.receiptFile).split(path.sep).join('/');
