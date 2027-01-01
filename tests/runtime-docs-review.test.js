@@ -972,7 +972,8 @@ test('a Git failure never waives closing coverage, and outside Git any documenta
     assert.throws(() => broken.act({ action: 'complete' }), { code: 'closing-review-required' });
   });
 
-  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'nightshift-outside-'));
+  // The runtime reads the resolved root, and the scan count below compares paths, so a short temporary folder name must be resolved here.
+  const parent = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'nightshift-outside-')));
   const stores = [];
   // One hook, because the stores must close before their folder can be removed.
   t.after(() => {
