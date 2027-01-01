@@ -57,7 +57,7 @@ A note that places a backlog entry under a step or an item does not schedule tha
 
 ### Step 3b. The closing and exception lifecycle
 
-**Current:** not started. The store cut that it waited for has shipped, so the work is built on the v4 store. The code that the store cut left unreachable is removed for release 4.0.3, which is not yet published. The step has three parts, each with its owner:
+**Current:** not started. The store cut that it waited for has shipped, so the work is built on the v4 store. The code that the store cut left unreachable was removed in release 4.0.3, which is published. The step has three parts, each with its owner:
 
 - The session-close sequence, which starts with the morning report while the run stays open, and continues through the disposition of follow-ups, cleanup, final validation and the publication choice to the completion stamp: [Keep a handed-over run open for triage after delivery](../features/handover-open-for-triage.md). This owner still needs a governing spec. Its record holds the agreed rules, such as that an unanswered publication choice keeps the close pending.
 - Acceptance of unmet obligations at the final gate, with the independently verified reply that VISION.md requires: [Manual gate bypass on the user's responsibility](../features/manual-gate-bypass.md). This owner still needs a governing spec.
@@ -80,6 +80,7 @@ These entries bear on the step:
 - 2026-12-06: two more entries bear on the session-close sequence: [Leave notes for the next controller at delivery close](../FEATURES.md#leave-notes-for-the-next-controller-at-delivery-close), whose notes each close rewrites and the morning report lists, and [Add an optional "What you should know" section to the morning report](../QUICK_WINS.md#add-an-optional-what-you-should-know-section-to-the-morning-report).
 - 2026-12-25: this step follows the repair cycle step above. The user had [Remove the progress and legacy-input code that the store v4 cut left unreachable](../QUICK_WINS_HISTORY.md#remove-the-progress-and-legacy-input-code-that-the-store-v4-cut-left-unreachable) scheduled between the two, because that dead code runs through the closing logic that this step reworks. Two more entries bear on this step. The morning report part of [Bring possible unintended consequences to the user](../features/surface-unintended-consequences.md) belongs with the "What you should know" section named above. The Exploring draft [Ask the user without stopping the run](../FEATURES.md#ask-the-user-without-stopping-the-run) covers how a run closes while the user is away. The governing spec of this step settles that part, and the rest of the draft stays in Exploring.
 - 2026-12-31: the removal that was scheduled before this step is implemented for release 4.0.3. Release 4.0.3 compares the occurrence to decide whether a check or review belongs to the current closing record. A review dispatch preserves a null binding from an earlier closing record for releases that still compare it.
+- 2027-01-01: release 4.0.3 is published, so the Current of this step no longer calls it unpublished.
 
 ### Step 6. Rewrite the operating brief, the skills and the runtime reference
 
