@@ -50,7 +50,7 @@ async function reservedOperation(store, request, work, dependencies = {}) {
   const helperProcess = (dependencies.information ?? processes.information)(process.pid, null, store.root, { onFailure: cause => { inspectionFailure = cause; } });
   requireCondition(helperProcess?.found === true, 'operation-owner-unavailable', 'Cannot reserve execution without its actual helper process identity' + processes.inspectionFailureDetail(inspectionFailure));
   const terminationPath = `.nightshift/runs/operations/${id}/termination.json`;
-  const pending = request.action === 'check' ? { attemptId: id, name: request.check.name, passed: false, pending: true, error: 'Reserved execution has no collected result', snapshot: snapshot(store.root, request.check.paths) } : null;
+  const pending = request.action === 'check' ? { attemptId: id, name: request.check.name, executable: request.check.executable, args: request.check.args, passed: false, pending: true, error: 'Reserved execution has no collected result', snapshot: snapshot(store.root, request.check.paths) } : null;
   const registered = store.update(request.actor, request.revision, 'operation-reserved', state => {
     assertAction(state, request);
     state.workers.push({ id, session: null, role: 'operation', assignment: request.action, action: request.action, taskId: request.taskId, operationName: request.check?.name ?? request.probeId, writes: [], status: 'starting', phase: 'reserved', helperProcess, terminationPath });
@@ -128,11 +128,27 @@ async function reservedOperation(store, request, work, dependencies = {}) {
   }
 }
 
+// What a recorded check must satisfy beyond a probe's command, since its result is evidence. An empty argument makes some test runners
+// run nothing and succeed. A probe may bring its executable along, so its path cannot be judged before its copy exists.
+function requireTestingCommand(root, check) {
+  requireCondition(!check.args.includes(''), 'invalid-check', 'A check cannot pass an empty argument, which can make a test runner run nothing and succeed; remove it, or run a command that needs one through a script');
+  let missing = false;
+  try {
+    // A path starts as given, relative to the project root and without an implied extension.
+    fs.statSync(path.resolve(root, check.executable));
+  } catch (error) {
+    missing = ['ENOENT', 'ENOTDIR'].includes(error.code);
+  }
+  requireCondition(!missing, 'executable-not-found', `No file exists at the check's executable path ${check.executable}`);
+}
+
 async function reservedCheck(store, request, dependencies) {
   const check = prepareCommand(store.root, request.check);
+  requireTestingCommand(store.root, check);
   const before = snapshot(store.root, check.paths);
 
-  return reservedOperation(store, request, async run => {
+  // The reserved run records the resolved command, so a run that never collects a result still says what it ran.
+  return reservedOperation(store, { ...request, check }, async run => {
     const result = await run(store.root, check);
     const after = snapshot(store.root, check.paths);
     const inputsUnchanged = sameSnapshotBytes(before, after);

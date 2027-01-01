@@ -4,7 +4,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
-const { isDeepStrictEqual } = require('node:util');
 const { DIMENSIONS, latestChecks } = require('./lifecycle');
 const { requireCondition, safeDirectory, text } = require('./store');
 const { privateInputsCurrent, fileIdentity, fileSha256, fresh, freshAll, hash, inventorySnapshot, projectFile, snapshot } = require('./evidence');
@@ -22,6 +21,7 @@ const { validateRelevanceRequest, relevancePrompt, relevanceBinding } = require(
 const { reviewModelBrief } = require('./review-model');
 const { DIALOGUE_POSITIONS, coverageText, parseReport, remainingId, validateReport } = require('./review-receipt');
 const { OTHER_REVIEWER, isFreshAssessment } = require('./workers');
+const { checkCommand, commandKey, pathKey, replacedFailure, sameCommand, settled, succeeded } = require('./check-history');
 
 const DEFAULT_REVIEW_TIMEOUT_MS = 900000;
 // Failures that end a dispatch at once rather than passing to the next candidate.
@@ -259,37 +259,12 @@ function acknowledgementBrief(request) {
   return statements.length === 0 ? '' : `Recorded acknowledgements, settled by the governing requirement or the user. Do not raise them again; adjacent issues about how they are carried out remain in scope:\n${statements.map(statement => `- ${statement}`).join('\n')}\n`;
 }
 
-function checkCommand(check) {
-  return [check.executable, ...(check.args ?? [])];
-}
-
-// Windows paths compare without regard to case, so a check's inputs and executable match however they were spelled.
-function pathKey(value) {
-  return process.platform === 'win32' ? value.toLowerCase() : value;
-}
-
-// A record written without an executable, which only the CLI's check operation guarantees, pairs only with another record without one.
-function commandKey(check) {
-  return [typeof check.executable === 'string' ? pathKey(path.normalize(check.executable)) : null, ...(check.args ?? [])];
-}
-
-// A record without an exit code reports its outcome only through passed.
-function succeeded(check) {
-  return !check.error && (check.exitCode === undefined ? check.passed === true : check.exitCode === 0);
-}
-
-// A pending run has no outcome yet, and one that exited cleanly while its inputs changed proves neither a failure nor a pass.
-function settled(check) {
-  return !check.pending && !(succeeded(check) && check.passed === false);
-}
-
 // The reproduction of a passing check, from the earlier settled runs of its name on the same target: every failure of its command
 // in the last unbroken series of failures before it, since the records do not say which of them the controller confirmed fails for
 // the finding's reason, with the number of successful runs between that series and the passing check. A success under any command
 // of that name ends the series, and a failure of another command is no part of it.
 function reproductionOf(history, check) {
-  const command = commandKey(check);
-  const same = item => isDeepStrictEqual(commandKey(item), command);
+  const same = item => sameCommand(item, check);
   const runs = history.slice(0, history.lastIndexOf(check)).filter(item => item.name === check.name && settled(item));
   let index = runs.length - 1;
   let passesSince = 0;
@@ -351,8 +326,21 @@ function attachedChecks(root, targets, { changed = new Set(), judge = freshAll }
   return [...attached.values()];
 }
 
+// Every check of the covered targets that replaced a failed check of its name with another command, with both runs. Unlike the attached
+// checks it does not depend on how the latest run ended or whether its inputs are still current, since it is a notice and no evidence.
+function replacedCheckRuns(targets) {
+  return targets.flatMap(target => latestChecks(target).flatMap(({ name }) => {
+    const replaced = replacedFailure(target.checks, name);
+    return replaced ? [{ taskId: target.id, name, failed: checkRun(replaced.failed, () => ({})), latest: checkRun(replaced.latest, () => ({})) }] : [];
+  }));
+}
+
 function checkBrief(request) {
-  const checks = request.checks ?? [];
+  return passingChecksBrief(request.checks ?? [])
+    + listing('Replaced checks: the latest run of each check below uses another command than a failed run of its name, and the command that failed has not passed under the name since. Judge whether the latest command tests the same thing. This list is a notice and no execution evidence: a latest run counts as evidence only when it is also listed as a passing recorded check.', request.replacedChecks ?? []);
+}
+
+function passingChecksBrief(checks) {
   if (checks.length === 0) return 'No passing recorded check ran on inputs that are unchanged since; execution evidence comes from probe requests.\n';
 
   return listing(`Recorded checks: the controller ran each through the runtime, and every input a passing check declares is unchanged since it ran. Each gives the number of its declared inputs and their digest, and names the inputs this change touches. A passing check on matching inputs is execution evidence: rely on it, and request a probe only for execution these checks do not cover, never to rerun one. A reproduction is the evidence a fix of misbehavior carries: the failures of the same name and command in the last series before the passing run that no successful run of that name interrupts, given as the first of them, with laterFailures listing the outcome of each of up to ${LATER_FAILURES} further failures in that series and omittedFailures counting any after them, since the records do not say which failure the controller confirmed fails for the reason the finding gives; judge from the output tails which one reproduces it. passesSince counts the successful runs between that series and the passing run; reruns after later edits make it nonzero, so it does not show by itself whether the series belongs to the fix under review: judge that from whether the failure output matches the misbehavior that fix addresses, and treat a series that reproduces something else as an earlier fix's reproduction. The first failure names each input whose content differed from the passing run, with its failing and passing hashes and a null hash where that run did not declare the file or the file was missing, which shows what changed between the two runs. A fix of misbehavior whose check lists none needs the reason and stand-in evidence the requirements cite.`, checks);
@@ -473,6 +461,7 @@ async function dispatchReview(root, options, dependencies = {}) {
     const untracked = git(canonical, ['ls-files', '-z', '--others', '--exclude-standard']).split('\0').filter(file => files.includes(file));
     const changed = new Set([...git(canonical, ['diff', '--name-only', '--relative', '--no-renames', '-z', options.baseSha, '--', '.', ...exclusionArgs]).split('\0').filter(Boolean), ...untracked]);
     const checks = attachedChecks(canonical, options.recordedChecks ?? [], { changed });
+    const replacedChecks = replacedCheckRuns(options.recordedChecks ?? []);
     for (const file of untracked) {
       const added = spawnSync('git', ['diff', '--no-index', '--no-ext-diff', '--binary', '--', '/dev/null', file], { cwd: canonical, windowsHide: true, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 30000 });
       requireCondition(!added.error && [0, 1].includes(added.status), 'diff-failed', added.error?.message ?? added.stderr);
@@ -505,7 +494,7 @@ async function dispatchReview(root, options, dependencies = {}) {
     git(workspace, ['init', '--quiet']);
     const request = {
       ...selection,
-      id, workspace: path.relative(canonical, workspace).split(path.sep).join('/'), runId: options.runId, recordKind: options.recordKind ?? 'delivery', taskId: options.taskId, coveredTaskIds: options.coveredTaskIds ?? [options.taskId], commitments: options.commitments ?? {}, resources: options.resources ?? null, controller: options.controller ?? null, kind: options.kind ?? 'code', requirements: text(options.requirements, 'review requirements'), dimensions: DIMENSIONS[lensFor(options)], findings: (options.findings ?? []).map(assignedClaim), probeFiles, probeLeftOut: probeHandoff.leftOut, checks, snapshot: captured, contextSnapshot, baseSha: options.baseSha,
+      id, workspace: path.relative(canonical, workspace).split(path.sep).join('/'), runId: options.runId, recordKind: options.recordKind ?? 'delivery', taskId: options.taskId, coveredTaskIds: options.coveredTaskIds ?? [options.taskId], commitments: options.commitments ?? {}, resources: options.resources ?? null, controller: options.controller ?? null, kind: options.kind ?? 'code', requirements: text(options.requirements, 'review requirements'), dimensions: DIMENSIONS[lensFor(options)], findings: (options.findings ?? []).map(assignedClaim), probeFiles, probeLeftOut: probeHandoff.leftOut, checks, replacedChecks, snapshot: captured, contextSnapshot, baseSha: options.baseSha,
       // A continued dispatch belongs to the lineage of the reviewer it continues; a fresh one starts its own.
       continues: continuesRecord(continuation),
       lineage: continuation?.lineage ?? id,

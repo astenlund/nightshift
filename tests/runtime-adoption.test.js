@@ -446,6 +446,8 @@ test('an unresolvable bare executable is refused before any reservation', async 
 test('an executable named by path is launched unchanged', async t => {
   const f = await fixture(t);
   fs.writeFileSync(path.join(f.root, 'subject.txt'), 'input\n');
+  fs.mkdirSync(path.join(f.root, 'tools'));
+  fs.writeFileSync(path.join(f.root, 'tools/fixture-command.exe'), '');
   const launched = [];
   await f.call({ action: 'check', taskId: 'change', check: { name: 'Relative command', executable: 'tools/fixture-command.exe', args: [], paths: ['subject.txt'] } }, source, recordingLaunch(launched));
   await f.call({ action: 'check', taskId: 'change', check: { name: 'Absolute command', executable: process.execPath, args: [], paths: ['subject.txt'] } }, source, recordingLaunch(launched));

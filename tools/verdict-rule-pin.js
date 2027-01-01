@@ -61,6 +61,7 @@ const EXCLUDED = Object.freeze({
   'internal/unwrap-lock.js': 'locks the publication of review guidance, which no judgment of a saved record performs',
   'internal/releases/processes.js': 'supplies limits.js with the longest time that an operation may run, which bounds a launch and no saved record',
   'internal/runtime/hosts.js': 'supplies review-receipt.js with the shortened text of a refusal message, which decides nothing',
+  'internal/runtime/check-history.js': 'tells status and reviewers which command a failed check was replaced by; no check a verdict vouches for reads it',
   'internal/runtime/probes.js': 'prepares, runs and attaches requested probes, and tells status which of them can still run; no check a verdict vouches for reads it',
   'internal/releases/service.js': 'admits release operations for running work, not a judgment of a saved record',
   'internal/runtime/close.js': 'supplies the close verdict a refusal message names beside the routes of a blocking record, not a judgment of whether a record is discharged',

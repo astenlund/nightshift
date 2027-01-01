@@ -11,6 +11,7 @@ const { withEvidenceComparisons, compareOnce, changedPaths, fileSha256, fresh, f
 const { exhaustedLimit } = require('./limits');
 const { CLOSING_TARGET, unknownActionMessage } = require('./actions');
 const { closureRoute, finishesAssessment, latestOnSession, lineageRoute } = require('./continuation');
+const { checkCommand, replacedFailure } = require('./check-history');
 const { scratchFailure, scratchStatus } = require('./scratch');
 const { forbiddenReviewSessions, isReviewContext, requireDelivery, recordKind } = require('./records');
 const { isClosed } = require('./statuses');
@@ -523,6 +524,17 @@ function staleChecks(root, state) {
   const current = new Map(freshAll(root, passing.map(({ check }) => check.snapshot)).map((isFresh, index) => [passing[index].check, isFresh]));
   const reason = check => (check.pending ? 'pending' : !check.passed ? 'failed' : current.get(check) ? null : 'inputs-changed');
   return latest.map(({ taskId, check }) => ({ taskId, name: check.name, reason: reason(check) })).filter(entry => entry.reason !== null);
+}
+
+// Every check, of every task and of the closing record, that replaced a failed check of its name with another command, with both commands.
+// It only informs, since correcting a command is legitimate, and ends once the command that failed passes under the name.
+function replacedChecks(state) {
+  const targets = state.closing?.docs ? [...state.tasks, state.closing.docs] : state.tasks;
+
+  return targets.flatMap(target => latestChecks(target).flatMap(({ name }) => {
+    const replaced = replacedFailure(target.checks, name);
+    return replaced ? [{ taskId: target.id, name, failedCommand: checkCommand(replaced.failed), latestCommand: checkCommand(replaced.latest) }] : [];
+  }));
 }
 
 // A docs review never makes a task's code assessment required; only its kind or an imported code assessment does.
@@ -2685,6 +2697,7 @@ function buildObligationBrief(state, root, options) {
   const active = state.tasks.filter(task => task.status !== 'complete');
   const ready = active.filter(task => !task.blocker && task.requires.every(id => taskById(state, id).status === 'complete'));
   const notices = reviewNotices(state);
+  const replaced = replacedChecks(state);
   return {
     id: state.id, kind: recordKind(state), ...(isReviewContext(state) ? { reviewContextId: state.id } : {}), revision: state.revision, status: state.status, controller: state.controller,
     objective: state.objective, authority: state.authority, limits: state.limits, publication: state.publication, hold: state.hold ?? null,
@@ -2706,6 +2719,7 @@ function buildObligationBrief(state, root, options) {
     ...(state.docsGate || isReviewContext(state) ? { docsExemptions: state.tasks.filter(task => task.docsExemption).map(task => ({ taskId: task.id, reason: task.docsExemption.reason, revision: task.docsExemption.revision, current: options.verifyFreshness === false ? 'reconcile at acceptance' : fresh(root, task.docsExemption.snapshot) })) } : {}),
     assessmentApplicability: options.verifyFreshness === false ? 'unevaluated' : assessmentApplicability(root, state),
     staleChecks: options.verifyFreshness === false ? 'reconcile at acceptance' : staleChecks(root, state),
+    ...(replaced.length > 0 ? { replacedChecks: replaced } : {}),
     ...(!isReviewContext(state) ? { specReadiness: specReadinessStatus(state, options, task => specAcceptanceStatus(root, task, options)) } : {}),
     finalReconciliationPending: !isReviewContext(state) && state.status === 'running' && active.length === 0,
     ...(!isReviewContext(state) ? { userDecisions: decisionStatus(root, state, options) } : {}),
