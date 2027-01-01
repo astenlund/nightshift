@@ -1017,6 +1017,12 @@ Split out at the user's inbox triage of 2026-12-30, from the maintainer inbox re
 
 Have `repair` never mark a finding as repaired again while its earlier repair still stands. A finding whose repair no longer stands, because it was validated again, stays open to a new repair. Settle in the readback whether `repair` refuses a request that names a finding whose earlier repair still stands, or records the rest of the batch and reports what it left out. Keep the present protection, which stops a repeated request from moving a repair past a running reviewer. Runtime changes ship with a version increase. Tracking does not authorize implementation.
 
+### Refuse a folder as the executable of a check
+
+Reported as minor and optional by the code review `f732d54d` of delivery `f46a2b98` on 2027-01-01, and tracked by the user's triage decision. Since 4.0.5, `requireTestingCommand` in `internal/runtime/operations.js` refuses a recorded check when nothing exists at the path of its executable. It accepts a path that names a folder, such as `C:/Program Files/nodejs` without `node.exe`. The runtime then records the check as started, and the launch fails with an error that names the path. When the controller repeats the check with the right path, the notice about a replaced check keeps showing the folder path as the failed command for the rest of the run, because that command can never pass. The notice blocks nothing.
+
+Have `requireTestingCommand` also refuse a path that exists but does not name a file, before anything is recorded. Add a folder to the paths in the existing test of a missing executable in `tests/runtime-refused-checks.test.js`, and have [the runtime reference](../internal/runtime/REFERENCE.md) say that the path must name a file. Probes stay outside the rule, as the user agreed for 4.0.5. Runtime changes ship with a version increase. Tracking does not authorize implementation.
+
 ## History
 
 Implemented quick wins are archived in [`QUICK_WINS_HISTORY.md`](QUICK_WINS_HISTORY.md), consulted only on demand so the active backlog above stays scannable. When a quick win lands or is retired, append its entry there rather than to this file.
