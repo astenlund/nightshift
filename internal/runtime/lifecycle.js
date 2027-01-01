@@ -73,8 +73,10 @@ function leadKindsFor(target) {
 // is not a dialogue reply, and on a delivery's closing record its worker belongs to the current record, or hands over findings
 // from a replaced one.
 function admitReviewReceipt(root, state, taskId, receipt) {
-  const review = require('./review-receipt').readReceipt(root, receipt, state, taskId);
+  // Only skeptic and dialogue receipts compare their files when they are read, and both are refused here whatever the files hold.
+  const review = require('./review-receipt').readReceipt(root, receipt, state, taskId, { scopesFor: null });
   const task = targetById(state, taskId);
+  requireCondition(review.kind !== 'skeptic', 'wrong-review-kind', 'This is the receipt of a skeptic; record each of its verdicts with validate, naming the finding in findingId');
   requireCondition(leadKindsFor(task).includes(review.kind), 'wrong-review-kind', 'Receipt kind does not match the lead-assessment boundary');
   requireCondition(!review.dialogue, 'dialogue-receipt', 'A dialogue reply is evidence, not an assessment: import a reviewer reply with dialogue and a skeptic reply with validate');
   if (task.kind === 'closing' && !isReviewContext(state)) {
@@ -96,11 +98,13 @@ function reviewedReplacedRecord(state, target, worker) {
 // status: the receipt reads back current for that finding's own scope, it is a skeptic's, and it gives that finding a verdict, which
 // it returns with the receipt.
 function admitValidationReceipt(root, state, taskId, receipt, findingId) {
+  requireCondition(findingId !== undefined && findingId !== null && findingId !== '', 'invalid-request', 'validate needs findingId, the full id of the recorded finding whose verdict it records');
   const validated = targetById(state, taskId).findings.find(finding => finding.id === findingId);
+  requireCondition(validated, 'unknown-finding', `Task ${taskId} holds no finding with the id ${findingId}; take the full id from the task's findings`);
   // A finding whose own inputs changed since it was raised takes no verdict, a dialogue reply's included, and that refusal, which names both
   // ways forward, comes before the receipt's own currency check, which would name only the generic ones.
-  requireRaisedInputs(root, [validated].filter(Boolean));
-  const read = require('./review-receipt').readReceipt(root, receipt, state, taskId, { scopesFor: () => [validated ? require('./finding-scope').scopeOf(validated) : null] });
+  requireRaisedInputs(root, [validated]);
+  const read = require('./review-receipt').readReceipt(root, receipt, state, taskId, { scopesFor: () => [require('./finding-scope').scopeOf(validated)] });
   requireCondition(read.kind === 'skeptic', 'skeptic-required', 'Validation needs a skeptic assignment');
   const verdict = read.findings.find(finding => finding.id === findingId);
   requireCondition(verdict, 'missing-validation', 'Skeptic report did not validate this finding');
